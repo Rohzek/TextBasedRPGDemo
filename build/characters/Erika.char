@@ -1,0 +1,57 @@
+{
+  "name": "Erika",
+  "gender": "Non-Binary",
+  "health": {
+    "current": 9,
+    "max": 9
+  },
+  "mana": {
+    "current": 9,
+    "max": 9
+  },
+  "ac": 13,
+  "level": 1,
+  "experience": 0,
+  "stats": {
+    "core": {
+      "strength": 7,
+      "dexterity": 17,
+      "constitution": 8,
+      "intelligence": 5,
+      "wisdom": 11,
+      "charisma": 7,
+      "initiative": 0
+    },
+    "abilities": {
+      "firstAid": 0
+    }
+  },
+  "race": {
+    "name": "Human",
+    "age": 20,
+    "weight": 128.84,
+    "heightCentimeters": 163.84,
+    "traits": [],
+    "languages": [
+      "Common",
+      "Elvish"
+    ]
+  },
+  "class": {
+    "name": "Paladin",
+    "god": "Wee Jas",
+    "alignment": "Lawful Good"
+  },
+  "magicks": [],
+  "inventory": {
+    "platinum": 0,
+    "gold": 0,
+    "silver": 0,
+    "copper": 0,
+    "items": [],
+    "main_hand": "",
+    "off_hand": "",
+    "armor": []
+  },
+  "battles": 0
+}
