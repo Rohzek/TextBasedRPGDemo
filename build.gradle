@@ -44,6 +44,19 @@ application {
     applicationName = 'TextBasedRPGDemo'
 }
 
+// Ship the friendly launchers at the root of the distZip/distTar,
+// next to bin/ and lib/. They find the jar in lib/ there, next to
+// themselves when downloaded alongside the jar, or in build/libs/
+// in a dev checkout.
+distributions {
+    main {
+        contents {
+            from('run.bat')
+            from('run.sh')
+        }
+    }
+}
+
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.compilerArgs << '-Xlint:all'
