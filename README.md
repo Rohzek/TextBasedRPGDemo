@@ -32,6 +32,23 @@ java -jar TextBasedRPGDemo.jar --help
 
 Type `quit` at the enemy prompt to exit.
 
+### Launcher scripts
+
+`run.bat` (Windows) and `run.sh` (Linux/Raspberry Pi) ship alongside the
+jar for double-click convenience:
+
+- **Windows:** double-click `run.bat`. It opens the game in Windows
+  Terminal when that's available (the tab stays open after you quit), and
+  falls back to the current console otherwise.
+- **Linux/Pi:** `./run.sh` (run `chmod +x run.sh` first if your unzip
+  didn't preserve the executable bit).
+
+Both look for `TextBasedRPGDemo.jar` next to the script first, then in
+`build/libs/` (so they also work from a dev checkout after
+`./gradlew jar`), then in `lib/` (the `distZip` layout). Extra arguments
+pass straight through, e.g. `run.bat --seed 42` or `./run.sh --seed 42`.
+If Java isn't on your PATH, they say so instead of failing silently.
+
 Works in Windows Terminal, legacy `cmd.exe`, Linux, and Raspberry Pi
 terminals; the game detects which kind of console it's in and uses the
 right clear-screen/title mechanism for each (legacy cmd doesn't understand
@@ -66,7 +83,7 @@ to load that character.
 ./gradlew jar        # build/libs/TextBasedRPGDemo.jar (self-contained)
 ./gradlew test       # unit tests
 ./gradlew run        # run from source
-./gradlew distZip    # application distribution with launch scripts
+./gradlew distZip    # application distribution, incl. run.bat/run.sh
 ```
 
 On Windows use `gradlew.bat` instead of `./gradlew`. The only runtime
