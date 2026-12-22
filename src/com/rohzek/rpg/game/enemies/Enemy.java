@@ -3,18 +3,17 @@ package com.rohzek.rpg.game.enemies;
 import java.util.Arrays;
 import java.util.List;
 
-import com.rohzek.rpg.RPGGame;
 import com.rohzek.rpg.game.character.Inventory;
 import com.rohzek.rpg.game.character.alignment.Alignment;
 import com.rohzek.rpg.game.character.stats.Core;
 import com.rohzek.rpg.game.enemies.actions.EAction;
-import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.Items;
+import com.rohzek.rpg.util.Rng;
 
 public class Enemy
 {
 	public String name = "";
-	public Enemy.EnemyType type;
+	public EnemyType type;
 	Alignment alignment;
 	public int hp = 0;
 	public String hitDie = "";
@@ -25,41 +24,27 @@ public class Enemy
 	public List<EAction> actions;
 	public Inventory inventory;
 
-	public Enemy(String name, Enemy.EnemyType type, Alignment alignment, String hp, int ac, int xp, int[] stats,
+	public Enemy(String name, EnemyType type, Alignment alignment, String hp, int ac, int xp, int[] stats,
 			int speed, Inventory inventory, EAction[] actions)
 	{
-		this.name = name;
-		this.type = type;
-		this.alignment = alignment;
-
-		for (this.hitDie = hp; this.hp < 1; this.hp = RPGGame.dice.Roll(this.hitDie))
-		{
-		}
-
-		this.ac = ac;
-		this.xp = xp;
-		this.stats = new Core(stats);
-		this.speed = speed;
-		this.inventory = inventory;
-		this.actions = Arrays.asList(actions);
+		this(name, type, alignment, hp, ac, xp, new Core(stats), speed, inventory, Arrays.asList(actions));
 	}
 
-	public Enemy(String name, Enemy.EnemyType type, Alignment alignment, String hp, int ac, int xp, Core stats,
+	public Enemy(String name, EnemyType type, Alignment alignment, String hp, int ac, int xp, Core stats,
 			int speed, Inventory inventory, List<EAction> actions)
 	{
 		this.name = name;
 		this.type = type;
 		this.alignment = alignment;
-
-		for (this.hitDie = hp; this.hp < 1; this.hp = RPGGame.dice.Roll(this.hitDie))
+		this.hitDie = hp;
+		while (this.hp < 1)
 		{
+			this.hp = Rng.roll(this.hitDie);
 		}
-
 		this.ac = ac;
 		this.xp = xp;
 		this.stats = stats;
 		this.speed = speed;
-		this.actions = actions;
 		this.inventory = inventory;
 		this.actions = actions;
 	}
@@ -72,30 +57,30 @@ public class Enemy
 
 	public void RandomizeInventory()
 	{
-		if (this.name.toLowerCase().equals("treasure chest"))
+		if (this.name.equalsIgnoreCase("treasure chest"))
 		{
-			this.inventory.platinum = RPGGame.random.nextInt(1);
-			this.inventory.gold = RPGGame.random.nextInt(10);
-			this.inventory.silver = RPGGame.random.nextInt(200);
-			this.inventory.copper = RPGGame.random.nextInt(300);
-			this.inventory.items.add((Item) Items.ITEMS.get(RPGGame.random.nextInt(Items.ITEMS.size())));
+			this.inventory.platinum = Rng.nextInt(1);
+			this.inventory.gold = Rng.nextInt(10);
+			this.inventory.silver = Rng.nextInt(200);
+			this.inventory.copper = Rng.nextInt(300);
+			this.inventory.items.add(Items.ITEMS.get(Rng.nextInt(Items.ITEMS.size())));
 		}
 
-		if (this.name.toLowerCase().equals("hobgoblin") || this.name.toLowerCase().equals("gnoll"))
+		if (this.name.equalsIgnoreCase("hobgoblin") || this.name.equalsIgnoreCase("gnoll"))
 		{
-			this.inventory.gold = RPGGame.random.nextInt(1);
-			this.inventory.silver = RPGGame.random.nextInt(200);
-			this.inventory.copper = RPGGame.random.nextInt(300);
-			this.inventory.items.add((Item) Items.ITEMS.get(RPGGame.random.nextInt(Items.ITEMS.size())));
+			this.inventory.gold = Rng.nextInt(1);
+			this.inventory.silver = Rng.nextInt(200);
+			this.inventory.copper = Rng.nextInt(300);
+			this.inventory.items.add(Items.ITEMS.get(Rng.nextInt(Items.ITEMS.size())));
 		}
 
-		if (this.name.toLowerCase().equals("kobold") || this.name.toLowerCase().equals("goblin"))
+		if (this.name.equalsIgnoreCase("kobold") || this.name.equalsIgnoreCase("goblin"))
 		{
-			this.inventory.silver = RPGGame.random.nextInt(50);
-			this.inventory.copper = RPGGame.random.nextInt(100);
+			this.inventory.silver = Rng.nextInt(50);
+			this.inventory.copper = Rng.nextInt(100);
 		}
 
-		int r = RPGGame.random.nextInt(100);
+		int r = Rng.nextInt(100);
 		if (r < 50)
 		{
 			this.inventory.items.add(Items.LESSER_POTION_OF_HEALING);
@@ -105,7 +90,6 @@ public class Enemy
 		{
 			this.inventory.items.add(Items.LESSER_POTION_OF_HEALING);
 		}
-
 	}
 
 	public String toString()
@@ -113,8 +97,8 @@ public class Enemy
 		return this.name;
 	}
 
-	public static enum EnemyType
+	public enum EnemyType
 	{
-		SHAPECHANGER, GOBLINOID, KOBOLD, GNOLL;
+		SHAPECHANGER, GOBLINOID, KOBOLD, GNOLL
 	}
 }

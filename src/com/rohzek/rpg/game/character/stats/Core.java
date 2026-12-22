@@ -3,7 +3,7 @@ package com.rohzek.rpg.game.character.stats;
 import java.util.Arrays;
 import java.util.List;
 
-import com.rohzek.rpg.RPGGame;
+import com.rohzek.rpg.util.Rng;
 import com.rohzek.rpg.game.character.Character;
 
 public class Core
@@ -53,15 +53,15 @@ public class Core
 	public int GetInitiative()
 	{
 		int dex = this.GetDexterityMod();
-		this.initiative = RPGGame.dice.Roll("d20") + dex;
+		this.initiative = Rng.roll("d20") + dex;
 		return this.initiative;
 	}
 
 	public int GetAttackRoll()
 	{
 		int str = this.GetStrengthMod();
-		return this.character == null ? RPGGame.dice.Roll("d20") + str
-				: RPGGame.dice.Roll("d20") + str + this.character.CalculateProficiency();
+		return this.character == null ? Rng.roll("d20") + str
+				: Rng.roll("d20") + str + this.character.CalculateProficiency();
 	}
 
 	public int GetStrengthMod()

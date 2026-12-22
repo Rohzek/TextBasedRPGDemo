@@ -10,13 +10,12 @@ import com.rohzek.rpg.game.enemies.actions.EActions;
 
 public class Enemies
 {
-	public static Enemy KOBOLD;
-	public static Enemy GOBLIN;
-	public static Enemy HOBGOBLIN;
-	public static Enemy GNOLL;
-	public static Enemy MIMIC;
-	private static Enemy[] enemies;
-	public static List<Enemy> ENEMIES;
+	public static final Enemy KOBOLD;
+	public static final Enemy GOBLIN;
+	public static final Enemy HOBGOBLIN;
+	public static final Enemy GNOLL;
+	public static final Enemy MIMIC;
+	public static final List<Enemy> ENEMIES;
 
 	static
 	{
@@ -37,8 +36,6 @@ public class Enemies
 				new int[]
 				{ 17, 12, 15, 5, 13, 8 }, 15, new Inventory(), new EAction[]
 				{ EActions.BITE, EActions.PSEUDOPOD });
-		enemies = new Enemy[]
-		{ KOBOLD, GOBLIN, HOBGOBLIN, GNOLL, MIMIC };
-		ENEMIES = Arrays.asList(enemies);
+		ENEMIES = Arrays.asList(KOBOLD, GOBLIN, HOBGOBLIN, GNOLL, MIMIC);
 	}
 }

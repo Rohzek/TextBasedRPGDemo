@@ -1,97 +1,119 @@
 package com.rohzek.rpg;
 
-import java.io.File;
 import java.io.IOException;
-import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
-import java.util.Scanner;
+import java.util.stream.Stream;
 
-import com.rohzek.rpg.game.character.Character;
-import com.rohzek.rpg.game.Combat;
 import com.rohzek.rpg.game.Game;
-import com.rohzek.rpg.game.dice.Dice;
-import com.rohzek.rpg.game.dungeon.Dungeon;
+import com.rohzek.rpg.util.AppPaths;
+import com.rohzek.rpg.util.ConsoleIO;
+import com.rohzek.rpg.util.GameIO;
+import com.rohzek.rpg.util.Rng;
 import com.rohzek.rpg.util.Settings;
 import com.rohzek.rpg.util.Typewriter;
-import com.rohzek.rpg.util.WindowTitle;
 
+/**
+ * Entry point for the downloadable app. The game itself lives in
+ * {@link Game}; this class only wires up the console front end, settings,
+ * save discovery, and command-line options:
+ *
+ * <pre>
+ *   --seed &lt;number&gt;   reproducible randomness (tests, bug reports)
+ *   --home &lt;path&gt;     where settings/ and characters/ live
+ *                         (default: next to the jar, see AppPaths)
+ *   --help              show usage
+ * </pre>
+ */
 public class RPGGame
 {
-	public static Scanner scanner;
-	public static Random random;
-	public static Dice dice;
-	public static String game_name;
-	public static File directory;
-	public static List<File> saves;
-	public static Character character = null;
-	public static Dungeon dungeon;
-	public static Combat combat;
+	public static final String GAME_NAME = "RPG";
+	public static final String VERSION = "0.0.6-alpha";
 
-	@SuppressWarnings({ "rawtypes", "unchecked" })
-	public static void main(String[] args) throws URISyntaxException
+	private static GameIO io = new ConsoleIO();
+
+	public static GameIO io()
 	{
-		WindowTitle.Set("RPG Combat Test 0.0.6-alpha");
-		scanner = new Scanner(System.in);
-		random = new Random();
-		dice = new Dice();
-		game_name = "RPG";
-		File jarFile = new File(RPGGame.class.getProtectionDomain().getCodeSource().getLocation().toURI().getPath());
-		directory = new File(jarFile.getParent() + "\\settings");
-		Settings.Check();
-		directory = new File(jarFile.getParent() + "\\characters");
-		if (!directory.exists())
-		{
-			directory.mkdirs();
-		}
+		return io;
+	}
 
-		saves = new ArrayList();
-		String[] contents = directory.list();
-		String[] var6 = contents;
-		int var5 = contents.length;
+	public static void setIO(GameIO newIO)
+	{
+		io = newIO;
+	}
 
-		for (int var4 = 0; var4 < var5; ++var4)
+	public static void main(String[] args)
+	{
+		for (int i = 0; i < args.length; i++)
 		{
-			String entry = var6[var4];
-			if (entry.contains(".char"))
+			switch (args[i])
 			{
-				saves.add(new File(entry));
+			case "--seed":
+				if (i + 1 < args.length)
+				{
+					Rng.seed(Long.parseLong(args[++i]));
+				}
+				break;
+			case "--home":
+				if (i + 1 < args.length)
+				{
+					System.setProperty("rpg.home", args[++i]);
+				}
+				break;
+			case "--help":
+			case "-h":
+				System.out.println("Usage: java -jar TextBasedRPGDemo.jar [--seed <number>] [--home <path>]");
+				System.out.println("Saves and settings live next to the jar unless --home says otherwise.");
+				return;
+			default:
+				System.out.println("Unknown option: " + args[i] + " (try --help)");
+				return;
 			}
 		}
 
-		clrscr();
-		new Game();
+		io.setTitle("RPG Combat Test " + VERSION);
+		Settings.Check();
+
+		List<Path> saves = findSaves(AppPaths.charactersDir());
+
+		io.clearScreen();
+		new Game(io, saves).StartGame();
 		Typewriter.Type("\nThanks for playing!");
+	}
+
+	private static List<Path> findSaves(Path charactersDir)
+	{
+		List<Path> saves = new ArrayList<>();
+		try
+		{
+			Files.createDirectories(charactersDir);
+			try (Stream<Path> entries = Files.list(charactersDir))
+			{
+				entries.filter(path -> path.getFileName().toString().contains(".char")).sorted()
+						.forEach(saves::add);
+			}
+		} catch (IOException e)
+		{
+			e.printStackTrace();
+		}
+		return saves;
 	}
 
 	public static void DeleteSave(String character)
 	{
-		File save = new File(directory + "\\" + character + ".char");
-		if (save.exists())
+		try
 		{
-			save.delete();
+			Files.deleteIfExists(AppPaths.charactersDir().resolve(character + ".char"));
+		} catch (IOException e)
+		{
+			e.printStackTrace();
 		}
-
 	}
 
 	public static void clrscr()
 	{
-		Typewriter.Type("\n");
-
-		try
-		{
-			if (System.getProperty("os.name").contains("Windows"))
-			{
-				(new ProcessBuilder(new String[]
-				{ "cmd", "/c", "cls" })).inheritIO().start().waitFor();
-			} else
-			{
-				Runtime.getRuntime().exec("clear");
-			}
-		} catch (InterruptedException | IOException var1)
-		{
-		}
-
+		io.clearScreen();
 	}
 }

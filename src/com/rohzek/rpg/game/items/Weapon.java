@@ -19,13 +19,13 @@ public class Weapon extends Item
 		this.offhand = offhand;
 	}
 
-	public static enum DamageType
+	public enum DamageType
 	{
-		NONE, BLUDGEONING, PIERCING, POISON, SLASHING;
+		NONE, BLUDGEONING, PIERCING, POISON, SLASHING
 	}
 
-	public static enum Enchantment
+	public enum Enchantment
 	{
-		NONE;
+		NONE
 	}
 }

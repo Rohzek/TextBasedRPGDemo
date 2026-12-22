@@ -7,14 +7,13 @@ import com.rohzek.rpg.game.items.Armor;
 import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.Items;
 
-@SuppressWarnings({ "unchecked", "rawtypes" })
 public class Inventory
 {
 	public int platinum = 0;
 	public int gold = 0;
 	public int silver = 0;
 	public int copper = 0;
-	public List<Item> items = new ArrayList();
+	public List<Item> items = new ArrayList<>();
 	public Item main_hand;
 	public Item off_hand;
 	public List<Armor> armor;
@@ -23,26 +22,17 @@ public class Inventory
 	{
 		this.main_hand = Items.NOTHING;
 		this.off_hand = Items.NOTHING;
-		this.armor = new ArrayList();
+		this.armor = new ArrayList<>();
 	}
 
 	public Inventory(int pp, int gp, int sp, int cp, List<Item> items)
 	{
-		this.main_hand = Items.NOTHING;
-		this.off_hand = Items.NOTHING;
-		this.armor = new ArrayList();
-		this.platinum = pp;
-		this.gold = gp;
-		this.silver = sp;
-		this.copper = cp;
-		this.items = items;
+		this(pp, gp, sp, cp, items, Items.NOTHING, Items.NOTHING, new ArrayList<>());
 	}
 
-	public Inventory(int pp, int gp, int sp, int cp, List<Item> items, Item main_hand, Item off_hand, List<Armor> armor)
+	public Inventory(int pp, int gp, int sp, int cp, List<Item> items, Item main_hand, Item off_hand,
+			List<Armor> armor)
 	{
-		this.main_hand = Items.NOTHING;
-		this.off_hand = Items.NOTHING;
-		this.armor = new ArrayList();
 		this.platinum = pp;
 		this.gold = gp;
 		this.silver = sp;

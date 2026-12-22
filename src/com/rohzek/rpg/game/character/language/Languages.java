@@ -5,21 +5,18 @@ import java.util.List;
 
 public class Languages
 {
-	public static String COMMON = "Common";
-	public static String DRACONIC = "Draconic";
-	public static String DWARVISH = "Dwarvish";
-	public static String ELVISH = "Elvish";
-	public static String GNOMISH = "Gnomish";
-	public static String HALFLING = "Halfling";
-	public static String ORC = "Orc";
-	public static String INFERNAL = "Infernal";
-	private static String[] languages;
-	public static List<String> LANGUAGES;
+	public static final String COMMON = "Common";
+	public static final String DRACONIC = "Draconic";
+	public static final String DWARVISH = "Dwarvish";
+	public static final String ELVISH = "Elvish";
+	public static final String GNOMISH = "Gnomish";
+	public static final String HALFLING = "Halfling";
+	public static final String ORC = "Orc";
+	public static final String INFERNAL = "Infernal";
+	public static final List<String> LANGUAGES;
 
 	static
 	{
-		languages = new String[]
-		{ COMMON, DRACONIC, DWARVISH, ELVISH, GNOMISH, HALFLING, ORC, INFERNAL };
-		LANGUAGES = Arrays.asList(languages);
+		LANGUAGES = Arrays.asList(COMMON, DRACONIC, DWARVISH, ELVISH, GNOMISH, HALFLING, ORC, INFERNAL);
 	}
 }

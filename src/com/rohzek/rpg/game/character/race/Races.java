@@ -3,23 +3,22 @@ package com.rohzek.rpg.game.character.race;
 import java.util.Arrays;
 import java.util.List;
 
-import com.rohzek.rpg.RPGGame;
+import com.rohzek.rpg.util.Rng;
 import com.rohzek.rpg.game.character.language.Languages;
 import com.rohzek.rpg.game.character.traits.Traits;
 
 public class Races
 {
-	public static Race DRAGONBORN;
-	public static Race DWARF;
-	public static Race ELF;
-	public static Race GNOME;
-	public static Race HALF_ELF;
-	public static Race HALFLING;
-	public static Race HALF_ORC;
-	public static Race HUMAN;
-	public static Race TIEFLING;
-	private static Race[] races;
-	public static List<Race> RACES;
+	public static final Race DRAGONBORN;
+	public static final Race DWARF;
+	public static final Race ELF;
+	public static final Race GNOME;
+	public static final Race HALF_ELF;
+	public static final Race HALFLING;
+	public static final Race HALF_ORC;
+	public static final Race HUMAN;
+	public static final Race TIEFLING;
+	public static final List<Race> RACES;
 
 	static
 	{
@@ -49,176 +48,63 @@ public class Races
 		TIEFLING = new Race("Tiefling", 0, 0.0F, "", Race.RaceSize.MEDIUM, 0.0F, 30,
 				Arrays.asList(Traits.DARKVISION, Traits.HELLISH_RESISTANCE, Traits.INFERNAL_LEGACY),
 				Arrays.asList(Languages.COMMON, Languages.INFERNAL));
-		races = new Race[]
-		{ DRAGONBORN, DWARF, ELF, GNOME, HALF_ELF, HALFLING, HALF_ORC, HUMAN, TIEFLING };
-		RACES = Arrays.asList(races);
+		RACES = Arrays.asList(DRAGONBORN, DWARF, ELF, GNOME, HALF_ELF, HALFLING, HALF_ORC, HUMAN, TIEFLING);
 	}
 
 	public static void GeneratePhysicalProperties(Race race)
 	{
-		label47:
+		// NOTE (known quirk, intentionally preserved): the "half elf" and
+		// "half orc" cases use spaces, but the race names are "Half-Elf" and
+		// "Half-Orc", so those two races fall through to the default ranges.
+		switch (race.name.toLowerCase())
 		{
-			float minimum;
-			float maximum;
-			byte aMin;
-			int aMax;
-			String var5;
-			switch ((var5 = race.name.toLowerCase()).hashCode())
-			{
-			case -607930404:
-				if (var5.equals("dragonborn"))
-				{
-					minimum = 198.12F;
-					maximum = 274.32F - minimum;
-					race.heightCentimeters = Generate(minimum, maximum);
-					minimum = 200.0F;
-					maximum = 250.0F - minimum;
-					race.weight = Generate(minimum, maximum);
-					aMin = 13;
-					aMax = 25 - aMin;
-					race.age = RPGGame.random.nextInt(aMax) + aMin;
-					break label47;
-				}
-				break;
-			case -55606478:
-				if (var5.equals("half elf"))
-				{
-					minimum = 152.4F;
-					maximum = 182.88F - minimum;
-					race.heightCentimeters = Generate(minimum, maximum);
-					minimum = 90.0F;
-					maximum = 250.0F - minimum;
-					race.weight = Generate(minimum, maximum);
-					aMin = 18;
-					aMax = 35 - aMin;
-					race.age = RPGGame.random.nextInt(aMax) + aMin;
-					break label47;
-				}
-				break;
-			case -55596685:
-				if (var5.equals("half orc"))
-				{
-					minimum = 152.4F;
-					maximum = 250.0F - minimum;
-					race.heightCentimeters = Generate(minimum, maximum);
-					minimum = 150.0F;
-					maximum = 250.0F - minimum;
-					race.weight = Generate(minimum, maximum);
-					aMin = 12;
-					aMax = 27 - aMin;
-					race.age = RPGGame.random.nextInt(aMax) + aMin;
-					break label47;
-				}
-				break;
-			case -53338455:
-				if (var5.equals("halfling"))
-				{
-					minimum = 76.2F;
-					maximum = 106.68F - minimum;
-					race.heightCentimeters = Generate(minimum, maximum);
-					race.size = Race.RaceSize.SMALL;
-					minimum = 15.0F;
-					maximum = 250.0F - minimum;
-					race.weight = Generate(minimum, maximum);
-					aMin = 18;
-					aMax = 100 - aMin;
-					race.age = RPGGame.random.nextInt(aMax) + aMin;
-					break label47;
-				}
-				break;
-			case 100511:
-				if (var5.equals("elf"))
-				{
-					minimum = 137.16F;
-					maximum = 198.12F - minimum;
-					race.heightCentimeters = Generate(minimum, maximum);
-					minimum = 100.0F;
-					maximum = 250.0F - minimum;
-					race.weight = Generate(minimum, maximum);
-					aMin = 18;
-					aMax = 135 - aMin;
-					race.age = RPGGame.random.nextInt(aMax) + aMin;
-					break label47;
-				}
-				break;
-			case 95994082:
-				if (var5.equals("dwarf"))
-				{
-					minimum = 121.92F;
-					maximum = 152.4F - minimum;
-					race.heightCentimeters = Generate(minimum, maximum);
-					minimum = 100.0F;
-					maximum = 250.0F - minimum;
-					race.weight = Generate(minimum, maximum);
-					aMin = 18;
-					aMax = 75 - aMin;
-					race.age = RPGGame.random.nextInt(aMax) + aMin;
-					break label47;
-				}
-				break;
-			case 98509824:
-				if (var5.equals("gnome"))
-				{
-					minimum = 91.44F;
-					maximum = 121.92F - minimum;
-					race.heightCentimeters = Generate(minimum, maximum);
-					race.size = Race.RaceSize.SMALL;
-					minimum = 15.0F;
-					maximum = 250.0F - minimum;
-					race.weight = Generate(minimum, maximum);
-					aMin = 18;
-					aMax = 170 - aMin;
-					race.age = RPGGame.random.nextInt(aMax) + aMin;
-					break label47;
-				}
-				break;
-			case 99639597:
-				if (var5.equals("human"))
-				{
-					minimum = 152.4F;
-					maximum = 182.88F - minimum;
-					race.heightCentimeters = Generate(minimum, maximum);
-					minimum = 90.0F;
-					maximum = 250.0F - minimum;
-					race.weight = Generate(minimum, maximum);
-					aMin = 16;
-					aMax = 35 - aMin;
-					race.age = RPGGame.random.nextInt(aMax) + aMin;
-					break label47;
-				}
-				break;
-			case 1990207180:
-				if (var5.equals("tiefling"))
-				{
-					minimum = 152.4F;
-					maximum = 182.88F - minimum;
-					race.heightCentimeters = Generate(minimum, maximum);
-					minimum = 90.0F;
-					maximum = 250.0F - minimum;
-					race.weight = Generate(minimum, maximum);
-					aMin = 16;
-					aMax = 35 - aMin;
-					race.age = RPGGame.random.nextInt(aMax) + aMin;
-					break label47;
-				}
-			}
-
-			minimum = 152.4F;
-			maximum = 182.88F - minimum;
-			race.heightCentimeters = Generate(minimum, maximum);
-			minimum = 90.0F;
-			maximum = 250.0F - minimum;
-			race.weight = Generate(minimum, maximum);
-			aMin = 16;
-			aMax = 35 - aMin;
-			race.age = RPGGame.random.nextInt(aMax) + aMin;
+		case "dragonborn":
+			generate(race, 198.12F, 274.32F, 200.0F, 250.0F, 13, 25);
+			break;
+		case "half elf":
+			generate(race, 152.4F, 182.88F, 90.0F, 250.0F, 18, 35);
+			break;
+		case "half orc":
+			generate(race, 152.4F, 250.0F, 150.0F, 250.0F, 12, 27);
+			break;
+		case "halfling":
+			race.size = Race.RaceSize.SMALL;
+			generate(race, 76.2F, 106.68F, 15.0F, 250.0F, 18, 100);
+			break;
+		case "elf":
+			generate(race, 137.16F, 198.12F, 100.0F, 250.0F, 18, 135);
+			break;
+		case "dwarf":
+			generate(race, 121.92F, 152.4F, 100.0F, 250.0F, 18, 75);
+			break;
+		case "gnome":
+			race.size = Race.RaceSize.SMALL;
+			generate(race, 91.44F, 121.92F, 15.0F, 250.0F, 18, 170);
+			break;
+		case "human":
+			generate(race, 152.4F, 182.88F, 90.0F, 250.0F, 16, 35);
+			break;
+		case "tiefling":
+			generate(race, 152.4F, 182.88F, 90.0F, 250.0F, 16, 35);
+			break;
+		default:
+			generate(race, 152.4F, 182.88F, 90.0F, 250.0F, 16, 35);
+			break;
 		}
 
 		race.centimetersToFeetInches(race.heightCentimeters);
 	}
 
+	private static void generate(Race race, float heightMin, float heightMax, float weightMin, float weightMax,
+			int ageMin, int ageMax)
+	{
+		race.heightCentimeters = Generate(heightMin, heightMax - heightMin);
+		race.weight = Generate(weightMin, weightMax - weightMin);
+		race.age = Rng.nextInt(ageMax - ageMin) + ageMin;
+	}
+
 	public static float Generate(float minimum, float maximum)
 	{
-		return Float.valueOf(RPGGame.random.nextInt((int) maximum) + (int) minimum + "." + RPGGame.random.nextInt(100));
+		return Float.valueOf(Rng.nextInt((int) maximum) + (int) minimum + "." + Rng.nextInt(100));
 	}
 }

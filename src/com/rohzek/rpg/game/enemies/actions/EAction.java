@@ -31,8 +31,8 @@ public class EAction
 		return this.name;
 	}
 
-	public static enum ActionType
+	public enum ActionType
 	{
-		MELEE_WEAPON_ATTACK, RANGED_WEAPON_ATTACK;
+		MELEE_WEAPON_ATTACK, RANGED_WEAPON_ATTACK
 	}
 }

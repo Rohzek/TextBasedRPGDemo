@@ -2,9 +2,17 @@ package com.rohzek.rpg.game.dungeon;
 
 import java.util.Arrays;
 
-import com.rohzek.rpg.RPGGame;
+import com.rohzek.rpg.util.Rng;
 
-@SuppressWarnings("unused")
+/**
+ * Dungeon generation, as recovered. Known bugs, deliberately NOT fixed in
+ * the cleanup pass (fixing them is the next phase, with exploration):
+ * MakePath stair-steps south on every step toward the boss column, so it
+ * can run off the bottom of the grid or overshoot the boss row and never
+ * connect; the straight-line sections link rooms to themselves
+ * (current.west = current); the size 10 is hard-coded in ConnectRoomsSE;
+ * rooms have no contents yet (enemies, loot, descriptions, visited).
+ */
 public class Dungeon
 {
 	int x;
@@ -67,22 +75,22 @@ public class Dungeon
 				Room current = this.layout[i][j];
 				if (current.active == 1)
 				{
-					Room eval;
+					Room neighbor;
 					if (j < 9)
 					{
-						eval = this.layout[i][j + 1];
-						if (eval.active == 1)
+						neighbor = this.layout[i][j + 1];
+						if (neighbor.active == 1)
 						{
-							current.east = eval;
+							current.east = neighbor;
 						}
 					}
 
 					if (i < 9)
 					{
-						eval = this.layout[i + 1][j];
-						if (eval.active == 1)
+						neighbor = this.layout[i + 1][j];
+						if (neighbor.active == 1)
 						{
-							current.south = eval;
+							current.south = neighbor;
 						}
 					}
 				}
@@ -101,22 +109,22 @@ public class Dungeon
 				Room current = this.layout[i][j];
 				if (current.active == 1)
 				{
-					Room eval;
+					Room neighbor;
 					if (j > 0)
 					{
-						eval = this.layout[i][j - 1];
-						if (eval.active == 1)
+						neighbor = this.layout[i][j - 1];
+						if (neighbor.active == 1)
 						{
-							current.west = eval;
+							current.west = neighbor;
 						}
 					}
 
 					if (i > 0)
 					{
-						eval = this.layout[i - 1][j];
-						if (eval.active == 1)
+						neighbor = this.layout[i - 1][j];
+						if (neighbor.active == 1)
 						{
-							current.north = eval;
+							current.north = neighbor;
 						}
 					}
 				}
@@ -135,7 +143,7 @@ public class Dungeon
 
 		while (!bossChosen)
 		{
-			int bossRoomNumber = RPGGame.random.nextInt(maximum) + minimum;
+			int bossRoomNumber = Rng.nextInt(maximum) + minimum;
 
 			for (int i = this.x - 1; i > 0; --i)
 			{
@@ -164,7 +172,7 @@ public class Dungeon
 
 		while (!chosen)
 		{
-			int startRoomNumber = RPGGame.random.nextInt(maximum) + minimum;
+			int startRoomNumber = Rng.nextInt(maximum) + minimum;
 
 			for (int i = 0; i < this.x; ++i)
 			{
@@ -282,7 +290,7 @@ public class Dungeon
 		return this.layout;
 	}
 
-	private String FormatPrint()
+	String FormatPrint()
 	{
 		String output = "\n";
 		output = output + Arrays.deepToString(this.layout).replace("[", "");

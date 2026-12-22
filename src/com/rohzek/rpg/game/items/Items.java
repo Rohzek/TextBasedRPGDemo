@@ -1,55 +1,52 @@
 package com.rohzek.rpg.game.items;
 
 import java.util.Arrays;
-import java.util.Iterator;
 import java.util.List;
 
-@SuppressWarnings("rawtypes")
 public class Items
 {
-	public static Armor LEATHER_HELMET;
-	public static Armor LEATHER_PAULDRONS;
-	public static Armor LEATHER_BREASTPLATE;
-	public static Armor LEATHER_COUTER;
-	public static Armor LEATHER_BRACERS;
-	public static Armor LEATHER_GLOVES;
-	public static Armor LEATHER_GREAVES;
-	public static Armor LEATHER_BOOTS;
-	public static List<Armor> LEATHER_SET;
-	public static List<Armor> ARMORS;
-	public static Weapon NOTHING;
-	public static Weapon LONGSWORD;
-	public static Weapon LONGSWORD_1;
-	public static Weapon LONGSWORD_2;
-	public static Weapon LONGSWORD_3;
-	public static Shield IRON_BUCKLER;
-	public static Shield LEATHER_BUCKLER;
-	public static Shield WOODEN_BUCKLER;
-	public static Shield IRON_HEATER;
-	public static Shield LEATHER_HEATER;
-	public static Shield WOODEN_HEATER;
-	public static Shield IRON_KITE;
-	public static Shield LEATHER_KITE;
-	public static Shield WOODEN_KITE;
-	public static Shield IRON_GREATSHIELD;
-	public static Shield LEATHER_GREATSHIELD;
-	public static Shield WOODEN_GREATSHIELD;
-	public static List<Shield> BUCKLER_SET;
-	public static List<Shield> HEATER_SET;
-	public static List<Shield> KITE_SET;
-	public static List<Shield> GREATSHIELD_SET;
-	public static ItemPotion LESSER_POTION_OF_HEALING;
-	public static ItemPotion SMALL_POTION_OF_HEALING;
-	public static ItemPotion POTION_OF_HEALING;
-	public static ItemPotion LARGE_POTION_OF_HEALING;
-	public static ItemPotion GREATER_POTION_OF_HEALING;
-	public static ItemPotion LESSER_POTION_OF_MANA;
-	public static ItemPotion SMALL_POTION_OF_MANA;
-	public static ItemPotion POTION_OF_MANA;
-	public static ItemPotion LARGE_POTION_OF_MANA;
-	public static ItemPotion GREATER_POTION_OF_MANA;
-	private static Item[] items;
-	public static List<Item> ITEMS;
+	public static final Armor LEATHER_HELMET;
+	public static final Armor LEATHER_PAULDRONS;
+	public static final Armor LEATHER_BREASTPLATE;
+	public static final Armor LEATHER_COUTER;
+	public static final Armor LEATHER_BRACERS;
+	public static final Armor LEATHER_GLOVES;
+	public static final Armor LEATHER_GREAVES;
+	public static final Armor LEATHER_BOOTS;
+	public static final List<Armor> LEATHER_SET;
+	public static final List<Armor> ARMORS;
+	public static final Weapon NOTHING;
+	public static final Weapon LONGSWORD;
+	public static final Weapon LONGSWORD_1;
+	public static final Weapon LONGSWORD_2;
+	public static final Weapon LONGSWORD_3;
+	public static final Shield IRON_BUCKLER;
+	public static final Shield LEATHER_BUCKLER;
+	public static final Shield WOODEN_BUCKLER;
+	public static final Shield IRON_HEATER;
+	public static final Shield LEATHER_HEATER;
+	public static final Shield WOODEN_HEATER;
+	public static final Shield IRON_KITE;
+	public static final Shield LEATHER_KITE;
+	public static final Shield WOODEN_KITE;
+	public static final Shield IRON_GREATSHIELD;
+	public static final Shield LEATHER_GREATSHIELD;
+	public static final Shield WOODEN_GREATSHIELD;
+	public static final List<Shield> BUCKLER_SET;
+	public static final List<Shield> HEATER_SET;
+	public static final List<Shield> KITE_SET;
+	public static final List<Shield> GREATSHIELD_SET;
+	public static final ItemPotion LESSER_POTION_OF_HEALING;
+	public static final ItemPotion SMALL_POTION_OF_HEALING;
+	public static final ItemPotion POTION_OF_HEALING;
+	public static final ItemPotion LARGE_POTION_OF_HEALING;
+	public static final ItemPotion GREATER_POTION_OF_HEALING;
+	public static final ItemPotion LESSER_POTION_OF_MANA;
+	public static final ItemPotion SMALL_POTION_OF_MANA;
+	public static final ItemPotion POTION_OF_MANA;
+	public static final ItemPotion LARGE_POTION_OF_MANA;
+	public static final ItemPotion GREATER_POTION_OF_MANA;
+	public static final List<Item> ITEMS;
 
 	static
 	{
@@ -114,8 +111,7 @@ public class Items
 				ItemPotion.PotionLevel.LARGE);
 		GREATER_POTION_OF_MANA = new ItemPotion("Greater Potion of Mana", 3.0D, 1.0F, ItemPotion.PotionType.MANA_POTION,
 				ItemPotion.PotionLevel.GREATER);
-		items = new Item[]
-		{ LEATHER_HELMET, LEATHER_PAULDRONS, LEATHER_BREASTPLATE, LEATHER_COUTER, LEATHER_BRACERS, LEATHER_GLOVES,
+		ITEMS = Arrays.asList(LEATHER_HELMET, LEATHER_PAULDRONS, LEATHER_BREASTPLATE, LEATHER_COUTER, LEATHER_BRACERS, LEATHER_GLOVES,
 				LEATHER_GREAVES, LEATHER_BOOTS, LONGSWORD, LONGSWORD_1, LONGSWORD_2, LONGSWORD_3, IRON_BUCKLER,
 				LEATHER_BUCKLER, WOODEN_BUCKLER, IRON_HEATER, LEATHER_HEATER, WOODEN_HEATER, IRON_KITE, LEATHER_KITE,
 				WOODEN_KITE, IRON_GREATSHIELD, LEATHER_GREATSHIELD, WOODEN_GREATSHIELD, LESSER_POTION_OF_HEALING,
@@ -192,17 +188,14 @@ public class Items
 				new Weapon("Warhammer+2", 6.0D, 2.0F, "1d8+2", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE,
 						2, false),
 				new Weapon("Warhammer+3", 8.0D, 2.0F, "1d8+3", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE,
-						2, false) };
-		ITEMS = Arrays.asList(items);
+						2, false));
+
 	}
 
 	public static Item Get(String name)
 	{
-		Iterator var2 = ITEMS.iterator();
-
-		while (var2.hasNext())
+		for (Item item : ITEMS)
 		{
-			Item item = (Item) var2.next();
 			if (item.name.toLowerCase().contains(name))
 			{
 				return item;

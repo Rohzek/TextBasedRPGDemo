@@ -1,0 +1,71 @@
+plugins {
+    id 'java'
+    id 'application'
+}
+
+group = 'com.rohzek'
+version = '0.0.6-alpha'
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // The only runtime dependency. Gson writes the .char save files and
+    // settings.json; it also parses them now (org.json and JNA are gone).
+    implementation 'com.google.code.gson:gson:2.10.1'
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// The recovered Eclipse layout is kept (src/, tests/) so the cleanup diff
+// stays reviewable instead of being 47 file moves.
+sourceSets {
+    main {
+        java {
+            srcDirs = ['src']
+        }
+    }
+    test {
+        java {
+            srcDirs = ['tests']
+        }
+    }
+}
+
+application {
+    mainClass = 'com.rohzek.rpg.RPGGame'
+    applicationName = 'TextBasedRPGDemo'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs << '-Xlint:all'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+// The downloadable: one self-contained jar, runnable anywhere with
+// Java 17+:  java -jar TextBasedRPGDemo.jar
+jar {
+    archiveFileName = 'TextBasedRPGDemo.jar'
+    manifest {
+        attributes 'Main-Class': 'com.rohzek.rpg.RPGGame'
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from {
+        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+    }
+}
+
+tasks.wrapper {
+    validateDistributionUrl = false
+}

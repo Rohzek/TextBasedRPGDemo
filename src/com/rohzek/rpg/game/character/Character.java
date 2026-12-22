@@ -1,9 +1,7 @@
 package com.rohzek.rpg.game.character;
 
-import java.util.Iterator;
 import java.util.List;
 
-import com.rohzek.rpg.RPGGame;
 import com.rohzek.rpg.game.character.alignment.Alignment;
 import com.rohzek.rpg.game.character.alignment.Alignments;
 import com.rohzek.rpg.game.character.classes.Classes;
@@ -15,12 +13,11 @@ import com.rohzek.rpg.game.character.race.Race;
 import com.rohzek.rpg.game.character.race.Races;
 import com.rohzek.rpg.game.character.religion.God;
 import com.rohzek.rpg.game.character.religion.Gods;
-import com.rohzek.rpg.game.character.stats.Core;
 import com.rohzek.rpg.game.character.stats.Stats;
+import com.rohzek.rpg.util.Rng;
 import com.rohzek.rpg.util.Settings;
 import com.rohzek.rpg.util.Typewriter;
 
-@SuppressWarnings("rawtypes")
 public class Character
 {
 	public String name = "";
@@ -77,21 +74,19 @@ public class Character
 		{
 			this.LevelUp();
 		}
-
 	}
 
 	private int CalculateExperience()
 	{
 		int scale = 150;
-		return (int) ((double) scale * Math.pow((double) (this.level + 1), 2.0D) - (double) (scale * (this.level + 1)));
+		return (int) (scale * Math.pow(this.level + 1, 2.0) - scale * (this.level + 1));
 	}
 
 	public void LevelUp()
 	{
-		++this.level;
-		int increase = RPGGame.dice.Roll(this.character_class.getHitDice());
-		Health var10000 = this.health;
-		var10000.max += increase;
+		this.level++;
+		int increase = Rng.roll(this.character_class.getHitDice());
+		this.health.max += increase;
 		this.health.Restore(increase);
 		Typewriter.Type(this.name + " has leveled up!");
 		Typewriter.Type(this.name + " is now level " + this.level);
@@ -99,7 +94,7 @@ public class Character
 
 	public int CalculateProficiency()
 	{
-		return (int) Math.floor(2.0D + 0.25D * (double) (this.level - 2));
+		return (int) Math.floor(2.0 + 0.25 * (this.level - 2));
 	}
 
 	public void CalculateBaseAC()
@@ -109,59 +104,54 @@ public class Character
 
 	public void ChooseClass(String className)
 	{
-		Iterator var3 = Classes.CLASSES.iterator();
-
-		while (var3.hasNext())
+		for (IClass cls : Classes.CLASSES)
 		{
-			IClass cls = (IClass) var3.next();
-			if (cls.getName().toLowerCase().equals(className.toLowerCase()))
+			if (cls.getName().equalsIgnoreCase(className))
 			{
 				this.character_class = cls;
 				return;
 			}
 		}
 
-		this.character_class = (IClass) Classes.CLASSES.get(RPGGame.random.nextInt(Classes.CLASSES.size()));
+		this.character_class = Classes.CLASSES.get(Rng.nextInt(Classes.CLASSES.size()));
 	}
 
 	public void ChooseName(String name)
 	{
 		if (name.length() < 1)
 		{
-			String[] randomMaleNames = new String[]
-			{ "Alexandre", "Rey", "Kyle", "Normas", "Gunter", "Guy", "Conrad", "Gilbert", "Chad", "Jean" };
-			String[] randomFemaleNames = new String[]
-			{ "Heather", "Oriel", "Katherine", "Juliana", "Eloise", "Eleanor", "Griella", "Emma", "Eva", "Elizabeth" };
-			if (this.gender.toLowerCase().equals("male"))
+			String[] randomMaleNames = { "Alexandre", "Rey", "Kyle", "Normas", "Gunter", "Guy", "Conrad", "Gilbert",
+					"Chad", "Jean" };
+			String[] randomFemaleNames = { "Heather", "Oriel", "Katherine", "Juliana", "Eloise", "Eleanor",
+					"Griella", "Emma", "Eva", "Elizabeth" };
+			if (this.gender.equalsIgnoreCase("male"))
 			{
-				this.name = randomMaleNames[RPGGame.random.nextInt(randomMaleNames.length)];
-			} else if (this.gender.toLowerCase().equals("female"))
+				this.name = randomMaleNames[Rng.nextInt(randomMaleNames.length)];
+			} else if (this.gender.equalsIgnoreCase("female"))
 			{
-				this.name = randomFemaleNames[RPGGame.random.nextInt(randomFemaleNames.length)];
+				this.name = randomFemaleNames[Rng.nextInt(randomFemaleNames.length)];
 			} else
 			{
-				int ran = RPGGame.random.nextInt(100) + 1;
+				int ran = Rng.nextInt(100) + 1;
 				if (ran > 51)
 				{
-					this.name = randomMaleNames[RPGGame.random.nextInt(randomMaleNames.length)];
+					this.name = randomMaleNames[Rng.nextInt(randomMaleNames.length)];
 				} else
 				{
-					this.name = randomFemaleNames[RPGGame.random.nextInt(randomFemaleNames.length)];
+					this.name = randomFemaleNames[Rng.nextInt(randomFemaleNames.length)];
 				}
 			}
 		} else
 		{
 			this.name = name;
 		}
-
 	}
 
 	public void ChooseGender(String name)
 	{
-		int number;
 		if (name.length() < 1)
 		{
-			number = RPGGame.random.nextInt(100) + 1;
+			int number = Rng.nextInt(100) + 1;
 			if (number < 51)
 			{
 				this.gender = "Female";
@@ -177,47 +167,34 @@ public class Character
 			this.gender = "Male";
 		} else
 		{
-			number = RPGGame.random.nextInt(100) + 1;
-			String g;
-			if (number < 51)
-			{
-				g = "Female";
-			} else
-			{
-				g = "Male";
-			}
-
-			g = "Non-Binary";
-			
-			this.gender = g;
+			this.gender = "Non-Binary";
 		}
-
 	}
 
 	public void ChooseRace(String name)
 	{
-		Iterator var3 = Races.RACES.iterator();
-
-		Race race;
-		do
+		for (Race race : Races.RACES)
 		{
-			if (!var3.hasNext())
+			boolean halfElfAlias = name.equalsIgnoreCase("half elf") && race.name.equalsIgnoreCase("half-elf");
+			boolean halfOrcAlias = name.equalsIgnoreCase("half orc") && race.name.equalsIgnoreCase("half-orc");
+			if (halfElfAlias || halfOrcAlias || race.name.equalsIgnoreCase(name))
 			{
-				this.GenerateRandomRace();
+				this.race = race.copy();
+				Races.GeneratePhysicalProperties(this.race);
 				return;
 			}
+		}
 
-			race = (Race) var3.next();
-		} while ((!name.toLowerCase().equals("half elf") || !race.name.toLowerCase().equals("half-elf"))
-				&& (!name.toLowerCase().equals("half orc") || !race.name.toLowerCase().equals("half-orc"))
-				&& !race.name.toLowerCase().equals(name.toLowerCase()));
-
-		this.race = race.copy();
-		Races.GeneratePhysicalProperties(this.race);
+		this.GenerateRandomRace();
 	}
 
 	public void AddRacialStats(Race race)
 	{
+		// NOTE (known bug, intentionally not fixed in the cleanup pass):
+		// ChooseRace stores a copy, so these identity comparisons against
+		// the Races table never match, and GenerateStats re-rolls every
+		// stat afterwards anyway. Racial bonuses currently have no effect.
+		// Fixing that changes game balance, so it belongs in its own change.
 		if (race == Races.DRAGONBORN)
 		{
 			this.AddBonusStats("strength", 2);
@@ -260,156 +237,70 @@ public class Character
 			this.AddBonusStats("charisma", 2);
 			this.AddBonusStats("intelligence", 1);
 		}
-
 	}
 
 	public void AddLanguage(String name)
 	{
-		Iterator var3 = Languages.LANGUAGES.iterator();
-
-		String language;
-		do
+		for (String language : Languages.LANGUAGES)
 		{
-			if (!var3.hasNext())
+			for (String known : this.race.languages)
 			{
-				this.GenerateRandomLanguage();
-				return;
-			}
-
-			language = (String) var3.next();
-			Iterator var5 = this.race.languages.iterator();
-
-			while (var5.hasNext())
-			{
-				String lng = (String) var5.next();
-				if (lng.toLowerCase().equals(name.toLowerCase()))
+				if (known.equalsIgnoreCase(name))
 				{
 					this.GenerateRandomLanguage();
 					return;
 				}
 			}
-		} while (!language.toLowerCase().equals(name.toLowerCase()));
+			if (language.equalsIgnoreCase(name))
+			{
+				this.race.languages.add(language);
+				return;
+			}
+		}
 
-		this.race.languages.add(language);
+		this.GenerateRandomLanguage();
 	}
 
 	public void AddBonusStats(String names)
 	{
-		String[] statList = names.toLowerCase().split("\\s+");
-		String[] var6 = statList;
-		int var5 = statList.length;
-
-		for (int var4 = 0; var4 < var5; ++var4)
-		{
-			String stat = var6[var4];
-			switch (stat.hashCode())
-			{
-			case -1405564421:
-				if (stat.equals("constitution"))
-				{
-					++this.stats.core.constitution;
-				}
-				break;
-			case -787603007:
-				if (stat.equals("wisdom"))
-				{
-					++this.stats.core.wisdom;
-				}
-				break;
-			case 797998783:
-				if (stat.equals("intelligence"))
-				{
-					++this.stats.core.intelligence;
-				}
-				break;
-			case 1436184724:
-				if (stat.equals("charisma"))
-				{
-					++this.stats.core.charisma;
-				}
-				break;
-			case 1791316033:
-				if (stat.equals("strength"))
-				{
-					++this.stats.core.strength;
-				}
-				break;
-			case 2117382084:
-				if (stat.equals("dexterity"))
-				{
-					++this.stats.core.dexterity;
-				}
-			}
-		}
-
+		AddBonusStats(names, 1);
 	}
 
 	public void AddBonusStats(String names, int amount)
 	{
-		String[] statList = names.toLowerCase().split("\\s+");
-		String[] var7 = statList;
-		int var6 = statList.length;
-
-		for (int var5 = 0; var5 < var6; ++var5)
+		for (String stat : names.toLowerCase().split("\\s+"))
 		{
-			String stat = var7[var5];
-			Core var10000;
-			switch (stat.hashCode())
+			switch (stat)
 			{
-			case -1405564421:
-				if (stat.equals("constitution"))
-				{
-					var10000 = this.stats.core;
-					var10000.constitution += amount;
-				}
+			case "constitution":
+				this.stats.core.constitution += amount;
 				break;
-			case -787603007:
-				if (stat.equals("wisdom"))
-				{
-					var10000 = this.stats.core;
-					var10000.wisdom += amount;
-				}
+			case "wisdom":
+				this.stats.core.wisdom += amount;
 				break;
-			case 797998783:
-				if (stat.equals("intelligence"))
-				{
-					var10000 = this.stats.core;
-					var10000.intelligence += amount;
-				}
+			case "intelligence":
+				this.stats.core.intelligence += amount;
 				break;
-			case 1436184724:
-				if (stat.equals("charisma"))
-				{
-					var10000 = this.stats.core;
-					var10000.charisma += amount;
-				}
+			case "charisma":
+				this.stats.core.charisma += amount;
 				break;
-			case 1791316033:
-				if (stat.equals("strength"))
-				{
-					var10000 = this.stats.core;
-					var10000.strength += amount;
-				}
+			case "strength":
+				this.stats.core.strength += amount;
 				break;
-			case 2117382084:
-				if (stat.equals("dexterity"))
-				{
-					var10000 = this.stats.core;
-					var10000.dexterity += amount;
-				}
+			case "dexterity":
+				this.stats.core.dexterity += amount;
+				break;
+			default:
+				break;
 			}
 		}
-
 	}
 
 	public void setGod(String name)
 	{
-		Iterator var3 = Gods.GODS.iterator();
-
-		while (var3.hasNext())
+		for (God god : Gods.GODS)
 		{
-			God god = (God) var3.next();
-			if (god.name.toLowerCase().equals(name.toLowerCase()))
+			if (god.name.equalsIgnoreCase(name))
 			{
 				this.character_class.setGod(god);
 				return;
@@ -421,12 +312,9 @@ public class Character
 
 	public void setAlignment(String name)
 	{
-		Iterator var3 = Alignments.ALIGNMENTS.iterator();
-
-		while (var3.hasNext())
+		for (Alignment alignment : Alignments.ALIGNMENTS)
 		{
-			Alignment alignment = (Alignment) var3.next();
-			if (alignment.name.toLowerCase().equals(name.toLowerCase()))
+			if (alignment.name.equalsIgnoreCase(name))
 			{
 				this.character_class.setAlignment(alignment);
 				return;
@@ -438,9 +326,9 @@ public class Character
 
 	private void GenerateRandomGod()
 	{
-		if (this.character_class.getName().toLowerCase().equals("paladin"))
+		if (this.character_class.getName().equalsIgnoreCase("paladin"))
 		{
-			int number = RPGGame.random.nextInt(100) + 1;
+			int number = Rng.nextInt(100) + 1;
 			if (number >= 50)
 			{
 				this.character_class.setGod(Gods.PELOR);
@@ -450,66 +338,50 @@ public class Character
 			}
 		} else
 		{
-			this.character_class.setGod((God) Gods.GODS.get(RPGGame.random.nextInt(Gods.GODS.size())));
+			this.character_class.setGod(Gods.GODS.get(Rng.nextInt(Gods.GODS.size())));
 		}
-
 	}
 
 	private void GenerateRandomAlignment()
 	{
-		if (this.character_class.getName().toLowerCase().equals("paladin"))
+		if (this.character_class.getName().equalsIgnoreCase("paladin"))
 		{
 			this.character_class.setAlignment(Alignments.LAWFUL_GOOD);
 		} else
 		{
-			this.character_class.setAlignment(
-					(Alignment) Alignments.ALIGNMENTS.get(RPGGame.random.nextInt(Alignments.ALIGNMENTS.size())));
+			this.character_class
+					.setAlignment(Alignments.ALIGNMENTS.get(Rng.nextInt(Alignments.ALIGNMENTS.size())));
 		}
-
 	}
 
 	private void GenerateRandomRace()
 	{
-		this.race = ((Race) Races.RACES.get(RPGGame.random.nextInt(Races.RACES.size()))).copy();
+		this.race = Races.RACES.get(Rng.nextInt(Races.RACES.size())).copy();
 		Races.GeneratePhysicalProperties(this.race);
 	}
 
 	public void GenerateRandomLanguage()
 	{
-		String language = (String) Languages.LANGUAGES.get(RPGGame.random.nextInt(Languages.LANGUAGES.size()));
-		Iterator var3 = this.race.languages.iterator();
-
-		while (true)
+		String language = Languages.LANGUAGES.get(Rng.nextInt(Languages.LANGUAGES.size()));
+		// Bug fix: this compared strings with ==, so it could hand out a
+		// language the character already knew.
+		while (this.race.languages.contains(language))
 		{
-			String lang;
-			do
-			{
-				if (!var3.hasNext())
-				{
-					this.race.languages.add(language);
-					return;
-				}
-
-				lang = (String) var3.next();
-			} while (language != lang);
-
-			while (language == lang)
-			{
-				language = (String) Languages.LANGUAGES.get(RPGGame.random.nextInt(Languages.LANGUAGES.size()));
-			}
+			language = Languages.LANGUAGES.get(Rng.nextInt(Languages.LANGUAGES.size()));
 		}
+		this.race.languages.add(language);
 	}
 
 	public void GenerateStats()
 	{
 		this.level = 1;
 		this.experience = 0;
-		this.stats.core.strength = RPGGame.dice.Roll("d20");
-		this.stats.core.dexterity = RPGGame.dice.Roll("d20");
-		this.stats.core.constitution = RPGGame.dice.Roll("d20");
-		this.stats.core.intelligence = RPGGame.dice.Roll("d20");
-		this.stats.core.wisdom = RPGGame.dice.Roll("d20");
-		this.stats.core.charisma = RPGGame.dice.Roll("d20");
+		this.stats.core.strength = Rng.roll("d20");
+		this.stats.core.dexterity = Rng.roll("d20");
+		this.stats.core.constitution = Rng.roll("d20");
+		this.stats.core.intelligence = Rng.roll("d20");
+		this.stats.core.wisdom = Rng.roll("d20");
+		this.stats.core.charisma = Rng.roll("d20");
 		this.GenerateVitality();
 		this.CalculateBaseAC();
 	}
@@ -526,12 +398,11 @@ public class Character
 
 	public String toString()
 	{
-		String output = "\nName: " + this.name + '\n' + "Gender: " + this.gender + '\n' + "Race: " + this.race + '\n'
+		return "\nName: " + this.name + '\n' + "Gender: " + this.gender + '\n' + "Race: " + this.race + '\n'
 				+ "Class: " + this.character_class + "\n" + "Age: " + this.race.age + "\n" + "Height: "
 				+ this.race.getHeight(Settings.measurements) + "\n" + "Weight: "
-				+ this.race.getWeight(Settings.measurements) + "\n" + "\n" + "Languages: " + this.race.languages + "\n"
-				+ "HP: " + this.health.current + "\n" + "MP: " + this.mana.current + "\n" + "Level: " + this.level
-				+ "\n" + "Experience: " + this.experience + "\n" + this.stats;
-		return output;
+				+ this.race.getWeight(Settings.measurements) + "\n" + "\n" + "Languages: " + this.race.languages
+				+ "\n" + "HP: " + this.health.current + "\n" + "MP: " + this.mana.current + "\n" + "Level: "
+				+ this.level + "\n" + "Experience: " + this.experience + "\n" + this.stats;
 	}
 }

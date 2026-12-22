@@ -1,6 +1,6 @@
 package com.rohzek.rpg.game.dungeon;
 
-import com.rohzek.rpg.RPGGame;
+import com.rohzek.rpg.util.Rng;
 
 public class Room
 {
@@ -23,7 +23,7 @@ public class Room
 
 	private void Generate()
 	{
-		int number = RPGGame.random.nextInt(100) + 1;
+		int number = Rng.nextInt(100) + 1;
 		if (number < 65)
 		{
 			this.active = 1;

@@ -1,16 +1,14 @@
 package com.rohzek.rpg.util.savegame;
 
-import java.io.FileWriter;
 import java.io.IOException;
-import java.util.Iterator;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonIOException;
 import com.google.gson.JsonObject;
-import com.rohzek.rpg.RPGGame;
 import com.rohzek.rpg.game.character.Character;
 import com.rohzek.rpg.game.character.race.Race;
 import com.rohzek.rpg.game.character.stats.Abilities;
@@ -18,55 +16,69 @@ import com.rohzek.rpg.game.character.stats.Core;
 import com.rohzek.rpg.game.character.traits.Trait;
 import com.rohzek.rpg.game.items.Armor;
 import com.rohzek.rpg.game.items.Item;
+import com.rohzek.rpg.util.AppPaths;
 
-@SuppressWarnings("rawtypes")
+/**
+ * Writes characters as plain JSON {@code .char} files, the same format the
+ * original game used (an old save like examples/Erika.char still loads).
+ * {@link #toJson} is the storage-free core: the web version will keep the
+ * same JSON in localStorage or the site database instead of a file.
+ */
 public class Save
 {
-	public static void Write(Character character, String path)
+	/** Save into the characters folder under the given file name. */
+	public static void Write(Character character, String fileName)
 	{
-		path = RPGGame.directory + "\\" + path;
-		Gson gson = (new GsonBuilder()).serializeNulls().setPrettyPrinting().create();
+		write(character, AppPaths.charactersDir().resolve(fileName));
+	}
+
+	public static void write(Character character, Path file)
+	{
+		try
+		{
+			Files.createDirectories(file.getParent());
+			Files.writeString(file, toJson(character), StandardCharsets.UTF_8);
+		} catch (IOException e)
+		{
+			e.printStackTrace();
+		}
+	}
+
+	public static String toJson(Character character)
+	{
 		JsonObject json = new JsonObject();
 		json.addProperty("name", character.name);
 		json.addProperty("gender", character.gender);
 		json.add("health", health(character));
 		json.add("mana", mana(character));
-		json.addProperty("ac", (Number) character.ac);
-		json.addProperty("level", (Number) character.level);
-		json.addProperty("experience", (Number) character.experience);
+		json.addProperty("ac", character.ac);
+		json.addProperty("level", character.level);
+		json.addProperty("experience", character.experience);
 		json.add("stats", stats(character));
 		json.add("race", race(character));
-		json.add("class", classs(character));
+		json.add("class", characterClass(character));
 		json.add("magicks", magicks(character));
 		json.add("inventory", inventory(character));
-		json.addProperty("battles", (Number) character.battles);
+		json.addProperty("battles", character.battles);
 
-		try
-		{
-			FileWriter writer = new FileWriter(path, false);
-			gson.toJson((JsonElement) json, (Appendable) writer);
-			writer.flush();
-			writer.close();
-		} catch (IOException | JsonIOException var6)
-		{
-			var6.printStackTrace();
-		}
-
+		Gson gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
+		return gson.toJson(json);
 	}
 
 	private static JsonObject health(Character character)
 	{
 		JsonObject health = new JsonObject();
-		health.addProperty("current", (Number) character.health.current);
-		health.addProperty("max", (Number) character.health.max);
+		health.addProperty("current", character.health.current);
+		health.addProperty("max", character.health.max);
 		return health;
 	}
 
 	private static JsonObject mana(Character character)
 	{
+		// Bug fix: this used to write the health values into the mana fields.
 		JsonObject mana = new JsonObject();
-		mana.addProperty("current", (Number) character.health.current);
-		mana.addProperty("max", (Number) character.health.max);
+		mana.addProperty("current", character.mana.current);
+		mana.addProperty("max", character.mana.max);
 		return mana;
 	}
 
@@ -74,27 +86,27 @@ public class Save
 	{
 		JsonObject stats = new JsonObject();
 		stats.add("core", core(character.stats.core));
-		stats.add("abilities", abilites(character.stats.abilities));
+		stats.add("abilities", abilities(character.stats.abilities));
 		return stats;
 	}
 
 	private static JsonObject core(Core core)
 	{
 		JsonObject coreObj = new JsonObject();
-		coreObj.addProperty("strength", (Number) core.strength);
-		coreObj.addProperty("dexterity", (Number) core.dexterity);
-		coreObj.addProperty("constitution", (Number) core.constitution);
-		coreObj.addProperty("intelligence", (Number) core.intelligence);
-		coreObj.addProperty("wisdom", (Number) core.wisdom);
-		coreObj.addProperty("charisma", (Number) core.charisma);
-		coreObj.addProperty("initiative", (Number) core.initiative);
+		coreObj.addProperty("strength", core.strength);
+		coreObj.addProperty("dexterity", core.dexterity);
+		coreObj.addProperty("constitution", core.constitution);
+		coreObj.addProperty("intelligence", core.intelligence);
+		coreObj.addProperty("wisdom", core.wisdom);
+		coreObj.addProperty("charisma", core.charisma);
+		coreObj.addProperty("initiative", core.initiative);
 		return coreObj;
 	}
 
-	private static JsonObject abilites(Abilities abilities)
+	private static JsonObject abilities(Abilities abilities)
 	{
 		JsonObject abilitiesObj = new JsonObject();
-		abilitiesObj.addProperty("firstAid", (Number) abilities.firstAid);
+		abilitiesObj.addProperty("firstAid", abilities.firstAid);
 		return abilitiesObj;
 	}
 
@@ -102,9 +114,9 @@ public class Save
 	{
 		JsonObject race = new JsonObject();
 		race.addProperty("name", character.race.name);
-		race.addProperty("age", (Number) character.race.age);
-		race.addProperty("weight", (Number) character.race.weight);
-		race.addProperty("heightCentimeters", (Number) character.race.heightCentimeters);
+		race.addProperty("age", character.race.age);
+		race.addProperty("weight", character.race.weight);
+		race.addProperty("heightCentimeters", character.race.heightCentimeters);
 		race.add("traits", traits(character.race));
 		race.add("languages", languages(character.race));
 		return race;
@@ -113,74 +125,61 @@ public class Save
 	private static JsonArray traits(Race race)
 	{
 		JsonArray traits = new JsonArray();
-		Iterator var3 = race.traits.iterator();
-
-		while (var3.hasNext())
+		for (Trait trait : race.traits)
 		{
-			Trait trait = (Trait) var3.next();
 			traits.add(trait.name);
 		}
-
 		return traits;
 	}
 
 	private static JsonArray languages(Race race)
 	{
 		JsonArray languages = new JsonArray();
-		Iterator var3 = race.languages.iterator();
-
-		while (var3.hasNext())
+		for (String language : race.languages)
 		{
-			String l = (String) var3.next();
-			languages.add(l);
+			languages.add(language);
 		}
-
 		return languages;
 	}
 
-	private static JsonObject classs(Character character)
+	private static JsonObject characterClass(Character character)
 	{
-		JsonObject classs = new JsonObject();
-		classs.addProperty("name", character.character_class.getName());
-		classs.addProperty("god", character.character_class.getGod().name);
-		classs.addProperty("alignment", character.character_class.getAlignment().name);
-		return classs;
+		JsonObject characterClass = new JsonObject();
+		characterClass.addProperty("name", character.character_class.getName());
+		characterClass.addProperty("god", character.character_class.getGod().name);
+		characterClass.addProperty("alignment", character.character_class.getAlignment().name);
+		return characterClass;
 	}
 
 	private static JsonArray magicks(Character character)
 	{
-		JsonArray magicks = new JsonArray();
-		return magicks;
+		// Magic was never implemented; the field stays for save compatibility.
+		return new JsonArray();
 	}
 
 	private static JsonObject inventory(Character character)
 	{
 		JsonObject inventory = new JsonObject();
-		inventory.addProperty("platinum", (Number) character.inventory.platinum);
-		inventory.addProperty("gold", (Number) character.inventory.gold);
-		inventory.addProperty("silver", (Number) character.inventory.silver);
-		inventory.addProperty("copper", (Number) character.inventory.copper);
-		JsonArray items = new JsonArray();
-		Iterator var4 = character.inventory.items.iterator();
+		inventory.addProperty("platinum", character.inventory.platinum);
+		inventory.addProperty("gold", character.inventory.gold);
+		inventory.addProperty("silver", character.inventory.silver);
+		inventory.addProperty("copper", character.inventory.copper);
 
-		while (var4.hasNext())
+		JsonArray items = new JsonArray();
+		for (Item item : character.inventory.items)
 		{
-			Item item = (Item) var4.next();
 			items.add(item.name);
 		}
-
 		inventory.add("items", items);
+
 		inventory.addProperty("main_hand", character.inventory.main_hand.name);
 		inventory.addProperty("off_hand", character.inventory.off_hand.name);
+
 		JsonArray armors = new JsonArray();
-		Iterator var5 = character.inventory.armor.iterator();
-
-		while (var5.hasNext())
+		for (Armor armor : character.inventory.armor)
 		{
-			Armor item = (Armor) var5.next();
-			armors.add(item.name);
+			armors.add(armor.name);
 		}
-
 		inventory.add("armor", armors);
 		return inventory;
 	}
