@@ -32,6 +32,11 @@ java -jar TextBasedRPGDemo.jar --help
 
 Type `quit` at the enemy prompt to exit.
 
+Works in Windows Terminal, legacy `cmd.exe`, Linux, and Raspberry Pi
+terminals; the game detects which kind of console it's in and uses the
+right clear-screen/title mechanism for each (legacy cmd doesn't understand
+ANSI escapes, so it gets `cls`/`title` instead).
+
 ### Saves and settings
 
 Portable by default: a `characters/` folder (one JSON `.char` file per
