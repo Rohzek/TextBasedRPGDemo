@@ -3,16 +3,14 @@ package com.rohzek.rpg.util.savegame;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Paths;
+import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-
-import com.rohzek.rpg.RPGGame;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.rohzek.rpg.game.character.Character;
 import com.rohzek.rpg.game.character.Inventory;
 import com.rohzek.rpg.game.character.Magic;
@@ -34,116 +32,142 @@ import com.rohzek.rpg.game.character.traits.Traits;
 import com.rohzek.rpg.game.items.Armor;
 import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.Items;
+import com.rohzek.rpg.util.AppPaths;
 
-@SuppressWarnings({ "rawtypes", "unchecked" })
+/**
+ * Reads {@code .char} JSON saves (see {@link Save}). {@link #fromJson} is
+ * the storage-free core the web version will reuse. Returns null when a
+ * save can't be read, so the game can fall back to character generation
+ * (the original returned a blank character, which then crashed combat).
+ */
 public class Load
 {
-	public static Character Read(String path)
+	/** Load from the characters folder under the given file name. */
+	public static Character Read(String fileName)
 	{
-		Character character = new Character();
-		path = RPGGame.directory + "\\" + path;
+		return read(AppPaths.charactersDir().resolve(fileName));
+	}
 
+	public static Character read(Path file)
+	{
 		try
 		{
-			String text = new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8);
-			JSONObject json = new JSONObject(text);
-			String name = json.getString("name");
-			String gender = json.getString("gender");
-			Health health = health(json.getJSONObject("health"));
-			Mana mana = mana(json.getJSONObject("mana"));
-			int ac = json.getInt("ac");
-			int level = json.getInt("level");
-			int experience = json.getInt("experience");
-			Stats stats = stats(json.getJSONObject("stats"));
-			Race race = race(json.getJSONObject("race"));
-			IClass character_class = classs(json.getJSONObject("class"));
-			List<Magic> magicks = magicks(json.getJSONArray("magicks"));
-			Inventory inventory = inventory(json.getJSONObject("inventory"));
-			int battles = json.getInt("battles");
-			character = new Character(name, gender, health, mana, ac, level, experience, stats, race, character_class,
-					magicks, inventory, battles);
-		} catch (JSONException | IOException var17)
+			return fromJson(Files.readString(file, StandardCharsets.UTF_8));
+		} catch (IOException e)
 		{
-			var17.printStackTrace();
+			e.printStackTrace();
+			return null;
 		}
-
-		return character;
 	}
 
-	private static Health health(JSONObject json) throws JSONException
+	public static Character fromJson(String text)
 	{
-		int current = json.getInt("current");
-		int max = json.getInt("max");
-		return new Health(current, max);
+		try
+		{
+			JsonObject json = JsonParser.parseString(text).getAsJsonObject();
+			String name = getString(json, "name");
+			String gender = getString(json, "gender");
+			Health health = health(json.getAsJsonObject("health"));
+			Mana mana = mana(json.getAsJsonObject("mana"));
+			int ac = getInt(json, "ac");
+			int level = getInt(json, "level");
+			int experience = getInt(json, "experience");
+			Stats stats = stats(json.getAsJsonObject("stats"));
+			Race race = race(json.getAsJsonObject("race"));
+			IClass characterClass = characterClass(json.getAsJsonObject("class"));
+			List<Magic> magicks = magicks(json.getAsJsonArray("magicks"));
+			Inventory inventory = inventory(json.getAsJsonObject("inventory"));
+			int battles = getInt(json, "battles");
+
+			if (race == null || characterClass == null)
+			{
+				return null;
+			}
+			return new Character(name, gender, health, mana, ac, level, experience, stats, race, characterClass,
+					magicks, inventory, battles);
+		} catch (RuntimeException e)
+		{
+			e.printStackTrace();
+			return null;
+		}
 	}
 
-	private static Mana mana(JSONObject json) throws JSONException
+	private static String getString(JsonObject json, String key)
 	{
-		int current = json.getInt("current");
-		int max = json.getInt("max");
-		return new Mana(current, max);
+		return json.get(key).getAsString();
 	}
 
-	private static Stats stats(JSONObject json) throws JSONException
+	private static int getInt(JsonObject json, String key)
 	{
-		return new Stats(core(json.getJSONObject("core")), abilities(json.getJSONObject("abilities")));
+		return json.get(key).getAsInt();
 	}
 
-	private static Core core(JSONObject json) throws JSONException
+	private static Health health(JsonObject json)
 	{
-		Core core = new Core(json.getInt("strength"), json.getInt("dexterity"), json.getInt("constitution"),
-				json.getInt("intelligence"), json.getInt("wisdom"), json.getInt("charisma"));
-		core.initiative = json.getInt("initiative");
+		return new Health(getInt(json, "current"), getInt(json, "max"));
+	}
+
+	private static Mana mana(JsonObject json)
+	{
+		return new Mana(getInt(json, "current"), getInt(json, "max"));
+	}
+
+	private static Stats stats(JsonObject json)
+	{
+		return new Stats(core(json.getAsJsonObject("core")), abilities(json.getAsJsonObject("abilities")));
+	}
+
+	private static Core core(JsonObject json)
+	{
+		Core core = new Core(getInt(json, "strength"), getInt(json, "dexterity"), getInt(json, "constitution"),
+				getInt(json, "intelligence"), getInt(json, "wisdom"), getInt(json, "charisma"));
+		core.initiative = getInt(json, "initiative");
 		return core;
 	}
 
-	private static Abilities abilities(JSONObject json) throws JSONException
+	private static Abilities abilities(JsonObject json)
 	{
-		return new Abilities(json.getInt("firstAid"));
+		return new Abilities(getInt(json, "firstAid"));
 	}
 
-	private static Race race(JSONObject json) throws JSONException
+	private static Race race(JsonObject json)
 	{
 		Race race = null;
-		String name = json.getString("name");
-		Iterator var4 = Races.RACES.iterator();
-
-		while (var4.hasNext())
+		String name = getString(json, "name");
+		for (Race candidate : Races.RACES)
 		{
-			Race rce = (Race) var4.next();
-			if (rce.name.toLowerCase().equals(name.toLowerCase()))
+			if (candidate.name.equalsIgnoreCase(name))
 			{
-				race = rce.copy();
+				race = candidate.copy();
 			}
 		}
-
-		race.age = json.getInt("age");
-		race.weight = (float) json.getDouble("weight");
-		race.heightCentimeters = (float) json.getDouble("heightCentimeters");
-		race.centimetersToFeetInches(race.heightCentimeters);
-		JSONArray traitz = json.getJSONArray("traits");
-		List<Trait> traits = new ArrayList();
-
-		for (int i = 0; i < traitz.length(); ++i)
+		if (race == null)
 		{
-			Iterator var7 = Traits.TRAITS.iterator();
+			return null;
+		}
 
-			while (var7.hasNext())
+		race.age = getInt(json, "age");
+		race.weight = json.get("weight").getAsFloat();
+		race.heightCentimeters = json.get("heightCentimeters").getAsFloat();
+		race.centimetersToFeetInches(race.heightCentimeters);
+
+		List<Trait> traits = new ArrayList<>();
+		for (JsonElement element : json.getAsJsonArray("traits"))
+		{
+			String traitName = element.getAsString();
+			for (Trait trait : Traits.TRAITS)
 			{
-				Trait trait = (Trait) var7.next();
-				if (trait.name.toLowerCase().equals(traitz.getString(i).toLowerCase()))
+				if (trait.name.equalsIgnoreCase(traitName))
 				{
 					traits.add(trait);
 				}
 			}
 		}
 
-		JSONArray lang = json.getJSONArray("languages");
-		ArrayList<String> languages = new ArrayList();
-
-		for (int i = 0; i < lang.length(); ++i)
+		ArrayList<String> languages = new ArrayList<>();
+		for (JsonElement element : json.getAsJsonArray("languages"))
 		{
-			languages.add(lang.getString(i));
+			languages.add(element.getAsString());
 		}
 
 		race.traits = traits;
@@ -151,124 +175,102 @@ public class Load
 		return race;
 	}
 
-	private static IClass classs(JSONObject json) throws JSONException
+	private static IClass characterClass(JsonObject json)
 	{
-		IClass character_class = null;
-		String name = json.getString("name");
-		Iterator var4 = Classes.CLASSES.iterator();
-
-		while (var4.hasNext())
+		IClass characterClass = null;
+		String name = getString(json, "name");
+		for (IClass candidate : Classes.CLASSES)
 		{
-			IClass c = (IClass) var4.next();
-			if (c.getName().toLowerCase().equals(name.toLowerCase()))
+			if (candidate.getName().equalsIgnoreCase(name))
 			{
-				character_class = c.copy();
+				characterClass = candidate.copy();
 			}
+		}
+		if (characterClass == null)
+		{
+			return null;
 		}
 
 		God god = null;
-		String godn = json.getString("god");
-		Iterator var6 = Gods.GODS.iterator();
-
-		while (var6.hasNext())
+		String godName = getString(json, "god");
+		for (God candidate : Gods.GODS)
 		{
-			God g = (God) var6.next();
-			if (g.name.toLowerCase().equals(godn.toLowerCase()))
+			if (candidate.name.equalsIgnoreCase(godName))
 			{
-				god = g.copy();
+				god = candidate.copy();
 			}
 		}
 
 		Alignment alignment = null;
-		String align = json.getString("alignment");
-		Iterator var8 = Alignments.ALIGNMENTS.iterator();
-
-		while (var8.hasNext())
+		String alignmentName = getString(json, "alignment");
+		for (Alignment candidate : Alignments.ALIGNMENTS)
 		{
-			Alignment a = (Alignment) var8.next();
-			if (a.name.toLowerCase().equals(align.toLowerCase()))
+			if (candidate.name.equalsIgnoreCase(alignmentName))
 			{
-				alignment = a.copy();
+				alignment = candidate.copy();
 			}
 		}
 
-		character_class.setGod(god);
-		character_class.setAlignment(alignment);
-		return character_class;
+		characterClass.setGod(god);
+		characterClass.setAlignment(alignment);
+		return characterClass;
 	}
 
-	private static List<Magic> magicks(JSONArray json)
+	private static List<Magic> magicks(JsonArray json)
 	{
-		List<Magic> magicks = new ArrayList();
-		return magicks;
+		// Magic was never implemented; the field stays for save compatibility.
+		return new ArrayList<>();
 	}
 
-	private static Inventory inventory(JSONObject json) throws JSONException
+	private static Inventory inventory(JsonObject json)
 	{
-		int platinum = json.getInt("platinum");
-		int gold = json.getInt("gold");
-		int silver = json.getInt("silver");
-		int copper = json.getInt("copper");
-		JSONArray itms = json.getJSONArray("items");
-		List<Item> items = new ArrayList();
+		int platinum = getInt(json, "platinum");
+		int gold = getInt(json, "gold");
+		int silver = getInt(json, "silver");
+		int copper = getInt(json, "copper");
 
-		for (int i = 0; i < itms.length(); ++i)
+		List<Item> items = new ArrayList<>();
+		for (JsonElement element : json.getAsJsonArray("items"))
 		{
-			Iterator var9 = Items.ITEMS.iterator();
-
-			while (var9.hasNext())
+			String itemName = element.getAsString();
+			for (Item item : Items.ITEMS)
 			{
-				Item item = (Item) var9.next();
-				if (item.name.toLowerCase().equals(itms.getString(i).toLowerCase()))
+				if (item.name.equalsIgnoreCase(itemName))
 				{
 					items.add(item);
 				}
 			}
 		}
 
-		String main_hand_name = json.getString("main_hand");
-		Item main_hand = Items.NOTHING;
-		Iterator var10 = Items.ITEMS.iterator();
+		Item mainHand = findItem(getString(json, "main_hand"));
+		Item offHand = findItem(getString(json, "off_hand"));
 
-		while (var10.hasNext())
+		List<Armor> armors = new ArrayList<>();
+		for (JsonElement element : json.getAsJsonArray("armor"))
 		{
-			Item item = (Item) var10.next();
-			if (item.name.toLowerCase().equals(main_hand_name.toLowerCase()))
+			String armorName = element.getAsString();
+			for (Armor armor : Items.ARMORS)
 			{
-				main_hand = item;
-			}
-		}
-
-		String off_hand_name = json.getString("off_hand");
-		Item off_hand = Items.NOTHING;
-		Iterator var12 = Items.ITEMS.iterator();
-
-		while (var12.hasNext())
-		{
-			Item item = (Item) var12.next();
-			if (item.name.toLowerCase().equals(off_hand_name.toLowerCase()))
-			{
-				off_hand = item;
-			}
-		}
-
-		JSONArray armr = json.getJSONArray("armor");
-		List<Armor> armors = new ArrayList();
-
-		for (int i = 0; i < armr.length(); ++i)
-		{
-			Iterator var15 = Items.ARMORS.iterator();
-
-			while (var15.hasNext())
-			{
-				Armor armor = (Armor) var15.next();
-				if (armr.getString(i).toLowerCase().equals(armor.name.toLowerCase()))
+				if (armor.name.equalsIgnoreCase(armorName))
 				{
 					armors.add(armor);
 				}
 			}
 		}
 
-		return new Inventory(platinum, gold, silver, copper, items, (Item) main_hand, (Item) off_hand, armors);
+		return new Inventory(platinum, gold, silver, copper, items, mainHand, offHand, armors);
+	}
+
+	private static Item findItem(String name)
+	{
+		Item found = Items.NOTHING;
+		for (Item item : Items.ITEMS)
+		{
+			if (item.name.equalsIgnoreCase(name))
+			{
+				found = item;
+			}
+		}
+		return found;
 	}
 }

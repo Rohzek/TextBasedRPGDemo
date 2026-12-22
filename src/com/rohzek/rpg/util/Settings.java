@@ -1,83 +1,91 @@
 package com.rohzek.rpg.util;
 
-import java.io.File;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Paths;
-
-import org.json.JSONException;
-import org.json.JSONObject;
+import java.nio.file.Path;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonIOException;
 import com.google.gson.JsonObject;
-import com.rohzek.rpg.RPGGame;
+import com.google.gson.JsonParser;
 
+/**
+ * Player settings, stored as settings/settings.json next to the jar
+ * (see {@link AppPaths}). Same file format as the original:
+ * {@code {"measurements": "imperial", "type_speed": 20}}.
+ */
 public class Settings
 {
 	public static String measurements = "imperial";
-	public static long type_speed = 20L;
-	static File settings;
+	public static long typeSpeed = 20L;
 
+	private static Path settingsFile;
+
+	/** Load settings from the default location, creating defaults if missing. */
 	public static void Check()
 	{
-		settings = new File(RPGGame.directory.getName());
-		if (!settings.exists())
+		Check(AppPaths.settingsDir());
+	}
+
+	public static void Check(Path settingsDir)
+	{
+		settingsFile = settingsDir.resolve("settings.json");
+		try
 		{
-			settings.mkdirs();
+			Files.createDirectories(settingsDir);
+		} catch (IOException e)
+		{
+			e.printStackTrace();
 		}
 
-		settings = new File(RPGGame.directory + "\\settings.json");
-		if (settings.exists())
+		if (Files.exists(settingsFile))
 		{
 			Load();
 		} else
 		{
 			Save();
 		}
-
 	}
 
 	public static void Save()
 	{
-		Gson gson = (new GsonBuilder()).serializeNulls().setPrettyPrinting().create();
 		JsonObject json = new JsonObject();
 		json.addProperty("measurements", measurements);
-		json.addProperty("type_speed", (Number) type_speed);
+		json.addProperty("type_speed", typeSpeed);
 
+		Gson gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
 		try
 		{
-			FileWriter writer = new FileWriter(settings, false);
-			gson.toJson((JsonElement) json, (Appendable) writer);
-			writer.flush();
-			writer.close();
-		} catch (IOException | JsonIOException var4)
+			Files.createDirectories(settingsFile.getParent());
+			Files.writeString(settingsFile, gson.toJson(json), StandardCharsets.UTF_8);
+		} catch (IOException e)
 		{
-			var4.printStackTrace();
+			e.printStackTrace();
 		}
-
 	}
 
 	public static void Load()
 	{
 		try
 		{
-			String text = new String(Files.readAllBytes(Paths.get(settings.getAbsolutePath())), StandardCharsets.UTF_8);
-			JSONObject json = new JSONObject(text);
-			measurements = json.getString("measurements");
-			type_speed = json.getLong("type_speed");
-			if (!measurements.toLowerCase().equals("imperial") && !measurements.toLowerCase().equals("metric"))
+			String text = Files.readString(settingsFile, StandardCharsets.UTF_8);
+			JsonObject json = JsonParser.parseString(text).getAsJsonObject();
+			if (json.has("measurements"))
+			{
+				measurements = json.get("measurements").getAsString();
+			}
+			if (json.has("type_speed"))
+			{
+				typeSpeed = json.get("type_speed").getAsLong();
+			}
+			if (!measurements.equalsIgnoreCase("imperial") && !measurements.equalsIgnoreCase("metric"))
 			{
 				measurements = "imperial";
 			}
-		} catch (JSONException | IOException var2)
+		} catch (IOException | RuntimeException e)
 		{
-			var2.printStackTrace();
+			e.printStackTrace();
 		}
-
 	}
 }

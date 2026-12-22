@@ -12,8 +12,8 @@ public class Shield extends Item
 		this.armorClass = ac;
 	}
 
-	public static enum ShieldMaterial
+	public enum ShieldMaterial
 	{
-		IRON, LEATHER, WOODEN;
+		IRON, LEATHER, WOODEN
 	}
 }

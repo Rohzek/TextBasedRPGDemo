@@ -1,27 +1,22 @@
 package com.rohzek.rpg.util;
 
+import com.rohzek.rpg.RPGGame;
+
+/**
+ * Output facade kept from the original code. Engine classes (character
+ * level-ups, combat narration) print through here, and it delegates to
+ * whichever {@link GameIO} front end is active, so the game logic itself
+ * never touches System.out. The typewriter effect lives in ConsoleIO.
+ */
 public class Typewriter
 {
 	public static void Type()
 	{
-		System.out.println();
+		RPGGame.io().print("");
 	}
 
 	public static void Type(String message)
 	{
-		for (int i = 0; i < message.length(); ++i)
-		{
-			System.out.print(message.charAt(i));
-
-			try
-			{
-				Thread.sleep(Settings.type_speed);
-			} catch (InterruptedException var3)
-			{
-				var3.printStackTrace();
-			}
-		}
-
-		System.out.println();
+		RPGGame.io().print(message);
 	}
 }

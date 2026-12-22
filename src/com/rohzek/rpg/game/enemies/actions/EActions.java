@@ -7,20 +7,19 @@ import com.rohzek.rpg.game.items.Weapon;
 
 public class EActions
 {
-	public static EAction ACID;
-	public static EAction BITE;
-	public static EAction BITE_MIMIC;
-	public static EAction DAGGER;
-	public static EAction LONGSWORD;
-	public static EAction LONG_BOW;
-	public static EAction PSEUDOPOD;
-	public static EAction SCIMITAR;
-	public static EAction SHORT_BOW;
-	public static EAction SLING;
-	public static EAction SPEAR;
-	public static EAction SPEAR_RANGED;
-	private static EAction[] actions;
-	public static List<EAction> ACTIONS;
+	public static final EAction ACID;
+	public static final EAction BITE;
+	public static final EAction BITE_MIMIC;
+	public static final EAction DAGGER;
+	public static final EAction LONGSWORD;
+	public static final EAction LONG_BOW;
+	public static final EAction PSEUDOPOD;
+	public static final EAction SCIMITAR;
+	public static final EAction SHORT_BOW;
+	public static final EAction SLING;
+	public static final EAction SPEAR;
+	public static final EAction SPEAR_RANGED;
+	public static final List<EAction> ACTIONS;
 
 	static
 	{
@@ -45,9 +44,7 @@ public class EActions
 		SPEAR = new EAction("Spear", "1d6+2", EAction.ActionType.MELEE_WEAPON_ATTACK, Weapon.DamageType.PIERCING, 5, 1);
 		SPEAR_RANGED = new EAction("Spear", "1d6+2", EAction.ActionType.RANGED_WEAPON_ATTACK,
 				Weapon.DamageType.PIERCING, 20, 1);
-		actions = new EAction[]
-		{ ACID, BITE, BITE_MIMIC, DAGGER, LONGSWORD, LONG_BOW, PSEUDOPOD, SCIMITAR, SHORT_BOW, SLING, SPEAR,
-				SPEAR_RANGED };
-		ACTIONS = Arrays.asList(actions);
+		ACTIONS = Arrays.asList(ACID, BITE, BITE_MIMIC, DAGGER, LONGSWORD, LONG_BOW, PSEUDOPOD, SCIMITAR, SHORT_BOW, SLING, SPEAR,
+				SPEAR_RANGED);
 	}
 }

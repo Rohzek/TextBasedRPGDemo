@@ -14,13 +14,13 @@ public class Armor extends Item
 		this.slot = slot;
 	}
 
-	public static enum ArmorMaterial
+	public enum ArmorMaterial
 	{
-		LEATHER, LEATHER_STUDDED, IRON;
+		LEATHER, LEATHER_STUDDED, IRON
 	}
 
-	public static enum ArmorSlot
+	public enum ArmorSlot
 	{
-		HEAD, SHOULDERS, CHEST, ARMS, WRISTS, HANDS, LEGS, FEET;
+		HEAD, SHOULDERS, CHEST, ARMS, WRISTS, HANDS, LEGS, FEET
 	}
 }

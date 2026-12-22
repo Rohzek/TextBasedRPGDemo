@@ -1,6 +1,6 @@
 package com.rohzek.rpg.game.dice;
 
-import com.rohzek.rpg.RPGGame;
+import java.util.Random;
 
 public class Die
 {
@@ -17,33 +17,33 @@ public class Die
 	{
 	}
 
-	public Die(int si, int c, int m, int d, int a, int su)
+	public Die(int size, int count, int multiplication, int division, int addition, int subtraction)
 	{
-		this.size = si;
-		this.count = c;
-		this.multiplication = m;
-		this.division = d;
-		this.addition = a;
-		this.subtraction = su;
+		this.size = size;
+		this.count = count;
+		this.multiplication = multiplication;
+		this.division = division;
+		this.addition = addition;
+		this.subtraction = subtraction;
 	}
 
-	public int[] Roll()
+	/** Returns {raw roll total, modified total}. */
+	public int[] Roll(Random random)
 	{
-		int[] results = new int[2];
 		int rolls = 0;
 		int number = 0;
-		int total = 0;
 
-		for (int i = 0; i < this.count; ++i)
+		for (int i = 0; i < this.count; i++)
 		{
-			number = 1 + RPGGame.random.nextInt(this.size);
+			number = 1 + random.nextInt(this.size);
 			rolls += number;
 		}
 
-		total = rolls;
-		
+		int total = rolls;
+
 		if (this.multiplication > 1)
 		{
+			// Original behavior: only the last die rolled is multiplied.
 			total = number * this.multiplication;
 		}
 
@@ -62,11 +62,9 @@ public class Die
 			total -= this.subtraction;
 		}
 
-		results[0] = rolls;
-		results[1] = total;
 		this.last_roll = rolls;
 		this.last_total = total;
-		return results;
+		return new int[] { rolls, total };
 	}
 
 	public String toString()

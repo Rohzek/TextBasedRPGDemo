@@ -1,40 +1,42 @@
 package com.rohzek.rpg.game.dice;
 
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
+import java.util.Random;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-@SuppressWarnings({ "unchecked", "rawtypes" })
+/**
+ * Parses and rolls dice notation: "d20", "2d6", "2d6-2", "1d8+3",
+ * and the original's multiplication/division forms like "2d6*2".
+ */
 public class Dice
 {
+	private final Random random;
+
+	public Dice(Random random)
+	{
+		this.random = random;
+	}
+
 	public int Roll(String input)
 	{
 		Die die = Convert(input);
-		int[] numbers = die.Roll();
+		int[] numbers = die.Roll(random);
 		return numbers[1];
 	}
 
 	public List<Die> Roll(String input, int number)
 	{
-		String[] inputs = input.split("\\s+");
-		List<Die> dice = new ArrayList();
-		String[] var8 = inputs;
-		int var7 = inputs.length;
-
-		for (int var6 = 0; var6 < var7; ++var6)
+		List<Die> dice = new ArrayList<>();
+		for (String in : input.split("\\s+"))
 		{
-			String in = var8[var6];
 			dice.add(Convert(in));
 		}
 
-		Iterator var10 = dice.iterator();
-
-		while (var10.hasNext())
+		for (Die die : dice)
 		{
-			Die die = (Die) var10.next();
-			die.Roll();
+			die.Roll(random);
 		}
 
 		return dice;
@@ -42,57 +44,24 @@ public class Dice
 
 	private static Die Convert(String input)
 	{
-		Pattern patternCount = Pattern.compile("\\d+[dD]");
-		Pattern patternSize = Pattern.compile("[dD]\\d+");
-		Pattern patternAddition = Pattern.compile("\\+\\d+");
-		Pattern patternSubtraction = Pattern.compile("\\-\\d+");
-		Pattern patternMultiplication = Pattern.compile("\\*\\d+");
-		Pattern patternDivision = Pattern.compile("\\/\\d+");
-		int size = 1;
-		int count = 1;
-		int multiplication = 0;
-		int division = 1;
-		int addition = 0;
-		int subtraction = 0;
-
-		Matcher match;
-		String result;
-		for (match = patternCount.matcher(input); match.find(); count = Integer.parseInt(result))
-		{
-			result = match.group(0);
-			result = result.toLowerCase().replaceAll("([a-z])", "");
-		}
-
-		for (match = patternSize.matcher(input); match.find(); size = Integer.parseInt(result))
-		{
-			result = match.group(0);
-			result = result.toLowerCase().replaceAll("([a-z])", "");
-		}
-
-		for (match = patternAddition.matcher(input); match.find(); addition = Integer.parseInt(result))
-		{
-			result = match.group(0);
-			result = result.replace("+", "");
-		}
-
-		for (match = patternSubtraction.matcher(input); match.find(); subtraction = Integer.parseInt(result))
-		{
-			result = match.group(0);
-			result = result.replace("-", "");
-		}
-
-		for (match = patternMultiplication.matcher(input); match.find(); multiplication = Integer.parseInt(result))
-		{
-			result = match.group(0);
-			result = result.replace("*", "");
-		}
-
-		for (match = patternDivision.matcher(input); match.find(); division = Integer.parseInt(result))
-		{
-			result = match.group(0);
-			result = result.replace("/", "");
-		}
-
+		int count = findInt(input, "\\d+[dD]", 1);
+		int size = findInt(input, "[dD]\\d+", 1);
+		int addition = findInt(input, "\\+\\d+", 0);
+		int subtraction = findInt(input, "\\-\\d+", 0);
+		int multiplication = findInt(input, "\\*\\d+", 0);
+		int division = findInt(input, "\\/\\d+", 1);
 		return new Die(size, count, multiplication, division, addition, subtraction);
+	}
+
+	/** Last number matched by the pattern, ignoring its non-digit characters. */
+	private static int findInt(String input, String regex, int defaultValue)
+	{
+		int value = defaultValue;
+		Matcher match = Pattern.compile(regex).matcher(input);
+		while (match.find())
+		{
+			value = Integer.parseInt(match.group(0).replaceAll("[^0-9]", ""));
+		}
+		return value;
 	}
 }

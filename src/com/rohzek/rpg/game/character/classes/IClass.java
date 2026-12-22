@@ -9,15 +9,15 @@ public interface IClass
 
 	String getDescription();
 
-	void setDescription(String var1);
+	void setDescription(String description);
 
 	God getGod();
 
-	void setGod(God var1);
+	void setGod(God god);
 
 	Alignment getAlignment();
 
-	void setAlignment(Alignment var1);
+	void setAlignment(Alignment alignment);
 
 	String getHitDice();
 
