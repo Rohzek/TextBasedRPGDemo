@@ -28,7 +28,7 @@ import com.rohzek.rpg.game.enemies.Enemy;
 import com.rohzek.rpg.game.enemies.EnemyFactory;
 import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.Items;
-import com.rohzek.rpg.game.town.Merchant;
+import com.rohzek.rpg.game.town.Town;
 import com.rohzek.rpg.util.GameIO;
 import com.rohzek.rpg.util.Rng;
 import com.rohzek.rpg.util.Settings;
@@ -63,10 +63,10 @@ class PlaytestNotesTest
 	@Test
 	void merchantStockStartsSmallAndImprovesWithBosses()
 	{
-		Merchant merchant = new Merchant();
-		Character character = freshCharacter();
-
-		List<String> tier1 = names(merchant.stock(character));
+		// Town overhaul: Rose's stock is finite and shipments arrive
+		// once, when the town's best boss count crosses thresholds.
+		Town town = new Town();
+		List<String> tier1 = town.stockNames();
 		assertTrue(tier1.size() >= 6 && tier1.size() <= 9, tier1.toString());
 		assertTrue(tier1.contains("Leather Breastplate"));
 		assertTrue(tier1.contains("Shortsword"));
@@ -74,20 +74,21 @@ class PlaytestNotesTest
 		assertFalse(tier1.stream().anyMatch(n -> n.contains("Kite")), "no kite shield at first start");
 		assertFalse(tier1.stream().anyMatch(n -> n.contains("Studded")), "no studded at first start");
 		assertFalse(tier1.contains("Small Potion of Healing"), "no better potions at first start");
+		assertEquals(10, town.stockQuantity("Lesser Potion of Healing"));
 
-		character.bossesBeaten = 1;
-		assertTrue(names(merchant.stock(character)).contains("Longsword"));
-		character.bossesBeaten = 2;
-		assertTrue(names(merchant.stock(character)).contains("Studded Leather Breastplate"));
-		character.bossesBeaten = 3;
-		assertTrue(names(merchant.stock(character)).contains("Iron Breastplate"));
-		character.bossesBeaten = 99;
-		assertEquals(Merchant.MAX_TIER, Merchant.tierFor(character));
-		for (int tier = 1; tier <= Merchant.MAX_TIER; tier++)
-		{
-			assertTrue(merchant.stockForTier(tier).size() <= 9, "tier " + tier + " stock too big");
-		}
-		assertTrue(merchant.tierHint(freshCharacter()).contains("boss"));
+		assertTrue(town.noteBossesBeaten(1));
+		assertTrue(town.stockNames().contains("Longsword"));
+		assertEquals(1, town.stockQuantity("Longsword"), "exactly one longsword, ever");
+		assertFalse(town.noteBossesBeaten(1), "shipments arrive once");
+		assertEquals(1, town.stockQuantity("Longsword"));
+		town.noteBossesBeaten(2);
+		assertTrue(town.stockNames().contains("Studded Leather Breastplate"));
+		town.noteBossesBeaten(3);
+		assertTrue(town.stockNames().contains("Iron Breastplate"));
+		town.noteBossesBeaten(99);
+		assertEquals(Town.MAX_TIER, town.shipmentsDelivered);
+		assertFalse(town.tierHint(freshCharacter()).isBlank());
+		assertTrue(new Town().tierHint(freshCharacter()).contains("boss"));
 	}
 
 	@Test
@@ -122,8 +123,12 @@ class PlaytestNotesTest
 	@Test
 	void nameMatcherHandlesRealTyping()
 	{
-		Merchant merchant = new Merchant();
-		List<Item> stock = merchant.stockForTier(1);
+		Town town = new Town();
+		List<Item> stock = new ArrayList<>();
+		for (String name : town.stockNames())
+		{
+			stock.add(Items.byName(name));
+		}
 		assertEquals("Leather Breastplate", Items.matchIn(stock, "leather breastplate").item.name);
 		assertEquals("Leather Breastplate", Items.matchIn(stock, "Leather Breast Plate").item.name);
 		assertEquals("Leather Breastplate", Items.matchIn(stock, "breastplate leather").item.name);

@@ -38,7 +38,7 @@ class DungeonGenerationTest
 			assertFalse(start.hasLiveEnemy(), "seed " + seed + " start not safe");
 			assertEquals(Room.Kind.BOSS, boss.kind);
 			assertTrue(boss.boss && boss.hasLiveEnemy(), "seed " + seed + " boss missing");
-			assertTrue(boss.enemyLootCopper > 0, "seed " + seed + " boss has no guaranteed gold");
+			assertTrue(boss.enemyLootCoins.totalCopper() > 0, "seed " + seed + " boss has no guaranteed gold");
 
 			// Nothing brutal adjacent to start: no combat/boss next door.
 			for (Direction direction : start.exits)

@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
+import com.rohzek.rpg.game.character.Coins;
 import com.rohzek.rpg.game.enemies.Enemy;
 import com.rohzek.rpg.game.enemies.EnemyFactory;
 import com.rohzek.rpg.game.dungeon.Room.Kind;
@@ -483,16 +484,16 @@ public class Dungeon
 				break;
 			case LOOT:
 				room.lootItems.add(rollLootItem(dungeon.floor, random, false));
-				room.lootCopper = rollCurrency(dungeon.floor, random);
+				room.lootCoins = rollCurrency(dungeon.floor, random);
 				break;
 			case HIDDEN:
 				room.hiddenItems.add(rollLootItem(dungeon.floor, random, true));
-				room.hiddenCopper = rollCurrency(dungeon.floor, random);
+				room.hiddenCoins = rollCurrency(dungeon.floor, random);
 				break;
 			case FEATURE:
 				room.feature = FEATURES[random.nextInt(FEATURES.length)];
 				room.hiddenItems.add(rollLootItem(dungeon.floor, random, true));
-				room.hiddenCopper = rollCurrency(dungeon.floor, random);
+				room.hiddenCoins = rollCurrency(dungeon.floor, random);
 				if (room.feature.equals("chest") && random.nextInt(100) < 25)
 				{
 					room.mimic = true;
@@ -560,8 +561,7 @@ public class Dungeon
 		{
 			room.enemyLootItems.add(item.name);
 		}
-		room.enemyLootCopper = enemy.inventory.platinum * 1000 + enemy.inventory.gold * 100
-				+ enemy.inventory.silver * 10 + enemy.inventory.copper;
+		room.enemyLootCoins = enemy.inventory.coins();
 	}
 
 
@@ -592,9 +592,25 @@ public class Dungeon
 	}
 
 	/** Loose currency in copper: a few silver's worth early, more deeper. */
-	static int rollCurrency(int floor, Random random)
+	/**
+	 * A loose pile of individual coins, mixed denominations -- mostly
+	 * copper and silver, the odd electrum or gold on deeper floors.
+	 * Picked up exactly as found; only a banker condenses it.
+	 */
+	static Coins rollCurrency(int floor, Random random)
 	{
-		return (random.nextInt(40) + 5) * floor + random.nextInt(50);
+		Coins coins = new Coins();
+		coins.add(Coins.CP, random.nextInt(40) + 5);
+		coins.add(Coins.SP, random.nextInt(10 * floor));
+		if (random.nextInt(100) < 25 + floor * 5)
+		{
+			coins.add(Coins.EP, 1 + random.nextInt(2 * floor));
+		}
+		if (floor >= 2 && random.nextInt(100) < 20 + floor * 5)
+		{
+			coins.add(Coins.GP, 1 + random.nextInt(floor));
+		}
+		return coins;
 	}
 
 	// ------------------------------------------------------------------

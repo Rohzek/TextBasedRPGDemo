@@ -10,12 +10,15 @@ homes in mind:
 2. **A web version** — planned as a TypeScript port playable in the browser
    on [rohzek.com](https://rohzek.com). See [docs/WEB_PORT.md](docs/WEB_PORT.md).
 
-As of 0.1.1-alpha the dungeon is playable: character generation (race, age,
-class, god, alignment, languages, stats), a town with a merchant, and
-randomly generated dungeon floors you explore Zork-style -- rooms with
+As of 0.2.0-alpha the dungeon is playable: character generation (race, age,
+class, god, alignment, languages, stats), a persistent town you walk
+around tile by tile (Rose the Merchant, Elior the Banker, Erika the
+Innkeeper -- who remember every character you've ever been), and randomly
+generated dungeon floors you explore Zork-style -- rooms with
 descriptions, hidden loot, feature interactions, NPCs, and a boss guarding
 the way out. The original combat test loop is still there behind
-`--combat-test`.
+`--combat-test`. See [docs/TOWN.md](docs/TOWN.md) for the town, currency,
+and NPC rules.
 
 ## Play (downloadable)
 
@@ -38,16 +41,21 @@ java -jar TextBasedRPGDemo.jar --help
 
 A new character starts with **a dagger and a randomized purse**
 ((2d6+2) x 5 gold, plus a little silver and copper -- the roll is shown at
-creation). No armor, no test loadout. Spend the purse at Marta the
+creation). No armor, no test loadout. Spend the purse at Rose the
 Merchant in town first if the roll was kind; if it wasn't, the dagger and
 your wits will have to do.
 
-The loop: **town** (merchant buys at item value, sells your loot back at
-half; equip/unequip gear; rest) -> **enter the dungeon** -> explore ->
-Marta's stock is small at first -- basics only -- and improves each time
-you beat a boss, so the good gear has to be earned.
-**kill the boss** -> choose to **descend** to a harder floor (small rest
-heal) or **leave** and bank your loot, money, and XP in town.
+The loop: **walk the town** (Rose's shop southwest, Elior's bank by the
+gate, Erika's inn northeast; equip/unequip gear; rest) -> **enter the
+dungeon at the town gate** -> explore -> **kill the boss** -> choose to
+**descend** to a harder floor (small rest heal) or **leave** and bank your
+loot, money, and XP in town. Rose's stock is finite -- ten potions, one
+longsword, ever, unless someone sells her more -- and better stock
+arrives as one-time shipments when bosses fall. Elior converts coin and,
+for a one-time 5 gp, keeps an account that outlives your characters.
+Erika rents the inn room for 2 gp per character; what's stored there
+outlives you too. The town persists across characters and deaths: stock
+depletes, opinions sour, and the NPCs remember. They always remember.
 
 > **Death is permanent.** If your character dies in the dungeon, the
 > character and everything they carried are deleted. Leaving is only
@@ -62,8 +70,11 @@ runs are alike.
 
 ### Commands
 
-In town: `merchant`, `equip`, `inventory`, `character`, `dungeon`,
-`save and quit` (also `equip <item>` directly).
+In town you walk tile to tile (`walk north`, `n`, `look around`); each
+tile lists its actions. Services live on their tiles: `shop` at Rose's,
+`bank` at Elior's, `inn` at Erika's, `enter dungeon` at the gate.
+`talk` shows an NPC's character sheet. There may be other things you can
+try typing near an NPC. The game won't list them.
 
 In the dungeon (each room lists its actions; `help` shows all):
 
@@ -136,8 +147,10 @@ ANSI escapes, so it gets `cls`/`title` instead).
 
 Portable by default: a `characters/` folder (one JSON `.char` file per
 character, plus a `.run` file while a dungeon run is in progress -- seed,
-floor, room graph, position, and a character snapshot) and a `settings/`
-folder (`settings.json`) are created **next to the jar**, so the whole game can live on a USB stick or a Pi SD card. Use
+floor, room graph, position, and a character snapshot), a `town.json`
+file (the persistent town: Rose's stock and till, Elior's bank, Erika's
+inn storage, NPC opinions and lives, loot pools, town history), and a
+`settings/` folder (`settings.json`) are created **next to the jar**, so the whole game can live on a USB stick or a Pi SD card. Use
 `--home`, `-Drpg.home=<path>`, or the `RPG_HOME` environment variable to put
 them somewhere else.
 
@@ -155,7 +168,9 @@ them somewhere else.
 `type_speed` is the typewriter delay in milliseconds per character; set it
 to `0` for instant text. `color` toggles semantic text color (default on
 where the terminal supports it; `NO_COLOR` in the environment wins).
-Older settings files without a key keep the default. An example save and settings file are in
+Older settings files without a key keep the default. Deleting
+`town.json` resets the town completely -- stock, bank, inn storage,
+opinions, and any NPC who died. That is the only way they come back. An example save and settings file are in
 [`examples/`](examples/) — copy `Erika.char` into your `characters/` folder
 to load that character.
 

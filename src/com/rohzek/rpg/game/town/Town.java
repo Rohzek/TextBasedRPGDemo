@@ -1,0 +1,668 @@
+package com.rohzek.rpg.game.town;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.rohzek.rpg.game.character.Character;
+import com.rohzek.rpg.game.character.Coins;
+import com.rohzek.rpg.game.character.Money;
+import com.rohzek.rpg.game.items.Item;
+import com.rohzek.rpg.game.items.Items;
+import com.rohzek.rpg.util.AppPaths;
+
+/**
+ * The town, persistent across characters and runs. One JSON file
+ * ({@code town.json} in the game home) holds everything that outlives
+ * a character:
+ *
+ * <ul>
+ * <li>Rose's finite stock and till. Buying depletes, selling adds --
+ * forever, across characters. Better stock arrives as one-time
+ * shipments when the town's best-ever boss count crosses thresholds
+ * (the old per-character merchant tiers, made persistent), then is
+ * finite like everything else. There is exactly one longsword in
+ * her shop unless somebody sells her another.</li>
+ * <li>Elior's bank: a one-time 5 gp account (once ever, not per
+ * character), the stored balance as individual coins, and his
+ * conversion reserve. Conversion itself needs no account.</li>
+ * <li>Erika's inn room storage. Access is 2 gp per character for
+ * that character's lifetime (flag on the .char); the stored items
+ * themselves persist across deaths.</li>
+ * <li>Each NPC's life, current HP, and opinion of "you" -- opinion
+ * persists across characters, because they know. Low opinion means
+ * higher prices and fees and worse sell-back.</li>
+ * <li>Town history: who has been seen, who died, how many bosses
+ * the town has watched fall. Fuel for fourth-wall dialogue.</li>
+ * </ul>
+ *
+ * Killing an NPC is permanent: their services and store are gone
+ * until the player deletes town.json (documented in the README --
+ * that file IS the town). A corrupt town.json is backed up to
+ * town.json.corrupt and a fresh town starts, never silently wiped.
+ */
+public class Town
+{
+	public static final int VERSION = 1;
+	public static final int BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp, once ever
+	public static final int INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
+
+	/** Shipments by tier: item name -> quantity delivered, once. */
+	private static final Object[][][] SHIPMENTS =
+	{
+			// Tier 1: opening stock. Basics, finite.
+			{ { "Lesser Potion of Healing", 10 }, { "Lesser Potion of Mana", 10 },
+					{ "Dagger", 3 }, { "Shortsword", 2 }, { "Leather Breastplate", 1 },
+					{ "Leather Greaves", 1 }, { "Leather Helmet", 1 }, { "Wooden Buckler", 2 } },
+			// Tier 2: after the town's first boss falls.
+			{ { "Small Potion of Healing", 10 }, { "Lesser Potion of Healing", 10 },
+					{ "Small Potion of Mana", 5 }, { "Longsword", 1 }, { "Mace", 1 },
+					{ "Leather Pauldrons", 1 }, { "Leather Gloves", 1 }, { "Leather Boots", 1 },
+					{ "Leather Buckler", 1 } },
+			// Tier 3: after the second boss.
+			{ { "Potion of Healing", 5 }, { "Small Potion of Healing", 5 },
+					{ "Studded Leather Breastplate", 1 }, { "Studded Leather Greaves", 1 },
+					{ "Studded Leather Helmet", 1 }, { "Iron Buckler", 1 },
+					{ "Wooden Kite Shield", 1 }, { "Light Hammer", 1 }, { "Quarterstaff", 1 } },
+			// Tier 4: after the third boss. Still not endgame.
+			{ { "Large Potion of Healing", 5 }, { "Potion of Healing", 5 },
+					{ "Longsword+1", 1 }, { "Iron Breastplate", 1 }, { "Iron Greaves", 1 },
+					{ "Iron Helmet", 1 }, { "Leather Kite Shield", 1 },
+					{ "Studded Leather Boots", 1 } },
+	};
+	public static final int MAX_TIER = SHIPMENTS.length;
+
+	private static final String[] TIER_HINTS =
+	{
+			"\"That's the lot, {name}. Everything on these shelves is everything there is. "
+					+ "Kill a boss down there and I'll order in the good stock.\"",
+			"\"Better, eh, {name}? One boss down. Another and I'll show you what I keep in the back.\"",
+			"\"One more boss, {name}, and you get the top shelf. Mind you don't die first. "
+					+ "Again.\"",
+			"\"Top shelf, {name}. Anything finer than this, you'll have to pry off something dead.\"",
+	};
+
+	// Rose's shop.
+	public final Map<String, Integer> roseStock = new LinkedHashMap<>();
+	public Coins roseTill = new Coins(100, 50, 10, 20, 0);
+	/** Highest shipment tier delivered (1-based). */
+	public int shipmentsDelivered = 0;
+
+	// Elior's bank.
+	public boolean bankAccountOpen = false;
+	public Coins bankBalance = new Coins();
+	/** Elior's own coin stock, swapped against for conversions/change. */
+	public Coins bankReserve = new Coins(500, 200, 50, 50, 5);
+
+	// Erika's inn.
+	public final List<String> innStorage = new ArrayList<>();
+	public Coins innTill = new Coins(50, 20, 4, 5, 0);
+
+	/**
+	 * Loot pools by tile id: everything a dead NPC had -- gear, coins,
+	 * store stock and till, vault contents, inn storage -- lands here
+	 * and stays, across characters and deaths, until a player chooses
+	 * to take it piece by piece. Nothing is auto-looted.
+	 */
+	public final Map<String, LootPool> lootPools = new LinkedHashMap<>();
+
+	public static class LootPool
+	{
+		public final List<String> items = new ArrayList<>();
+		public Coins coins = new Coins();
+
+		public boolean isEmpty()
+		{
+			return items.isEmpty() && coins.isEmpty();
+		}
+	}
+
+	public LootPool lootPool(String tileId)
+	{
+		return this.lootPools.computeIfAbsent(tileId, id -> new LootPool());
+	}
+
+	// NPC state, keyed by TownNpc name.
+	public final Map<String, NpcState> npcs = new LinkedHashMap<>();
+
+	// History the town remembers.
+	public final List<String> charactersSeen = new ArrayList<>();
+	public String lastCharacterName = "";
+	public String lastDeathName = "";
+	public int deaths = 0;
+	/** Best bosses-beaten count of any character the town has seen. */
+	public int townBossesBeaten = 0;
+
+	public static class NpcState
+	{
+		public boolean alive = true;
+		public int opinion = 0;
+		public int currentHp;
+
+		NpcState(int maxHp)
+		{
+			this.currentHp = maxHp;
+		}
+	}
+
+	public Town()
+	{
+		for (TownNpc npc : TownNpc.values())
+		{
+			this.npcs.put(npc.name, new NpcState(npc.maxHp));
+		}
+		deliverShipmentsUpTo(1);
+	}
+
+	// ------------------------------------------------------------------
+	// NPC state and opinion
+	// ------------------------------------------------------------------
+
+	public NpcState state(TownNpc npc)
+	{
+		return this.npcs.get(npc.name);
+	}
+
+	public boolean alive(TownNpc npc)
+	{
+		return state(npc).alive;
+	}
+
+	public int opinion(TownNpc npc)
+	{
+		return state(npc).opinion;
+	}
+
+	public void adjustOpinion(TownNpc npc, int delta)
+	{
+		NpcState state = state(npc);
+		state.opinion = Math.max(-100, Math.min(100, state.opinion + delta));
+	}
+
+	public static String opinionLabel(int opinion)
+	{
+		if (opinion >= 20)
+		{
+			return "fond of you";
+		}
+		if (opinion >= 0)
+		{
+			return "neutral";
+		}
+		if (opinion >= -19)
+		{
+			return "wary of you";
+		}
+		if (opinion >= -49)
+		{
+			return "hostile to you";
+		}
+		return "furious with you";
+	}
+
+	/**
+	 * Price multiplier from opinion: fond -5%, neutral list price,
+	 * wary +10%, hostile +25%, furious +50%. Applies to Rose's prices
+	 * and to bank/inn fees.
+	 */
+	public double priceMultiplier(TownNpc npc)
+	{
+		int opinion = opinion(npc);
+		if (opinion >= 20)
+		{
+			return 0.95;
+		}
+		if (opinion >= 0)
+		{
+			return 1.0;
+		}
+		if (opinion >= -19)
+		{
+			return 1.10;
+		}
+		if (opinion >= -49)
+		{
+			return 1.25;
+		}
+		return 1.50;
+	}
+
+	/** Sell-back fraction of value: 50% at neutral, worse when disliked. */
+	public double sellFraction(TownNpc npc)
+	{
+		int opinion = opinion(npc);
+		if (opinion >= 20)
+		{
+			return 0.55;
+		}
+		if (opinion >= 0)
+		{
+			return 0.50;
+		}
+		if (opinion >= -19)
+		{
+			return 0.45;
+		}
+		if (opinion >= -49)
+		{
+			return 0.35;
+		}
+		return 0.25;
+	}
+
+	public int buyPriceCopper(Item item)
+	{
+		return Math.max(1, (int) Math.ceil(Money.priceCopper(item) * priceMultiplier(TownNpc.ROSE) - 1e-9));
+	}
+
+	public int sellPriceCopper(Item item)
+	{
+		return Math.max(1, (int) Math.floor(Money.priceCopper(item) * sellFraction(TownNpc.ROSE) + 1e-9));
+	}
+
+	public int feeCopper(TownNpc npc, int baseCopper)
+	{
+		return Math.max(1, (int) Math.ceil(baseCopper * priceMultiplier(npc) - 1e-9));
+	}
+
+	// ------------------------------------------------------------------
+	// Rose's finite stock and shipments
+	// ------------------------------------------------------------------
+
+	/** Deliver any shipments the town's boss count has earned. */
+	public void deliverShipmentsUpTo(int tier)
+	{
+		int target = Math.max(1, Math.min(MAX_TIER, tier));
+		while (this.shipmentsDelivered < target)
+		{
+			this.shipmentsDelivered++;
+			for (Object[] entry : SHIPMENTS[this.shipmentsDelivered - 1])
+			{
+				String name = (String) entry[0];
+				int quantity = (Integer) entry[1];
+				this.roseStock.merge(name, quantity, Integer::sum);
+			}
+		}
+	}
+
+	/** Note a character's progress; may trigger a shipment. True if one arrived. */
+	public boolean noteBossesBeaten(int bossesBeaten)
+	{
+		if (bossesBeaten <= this.townBossesBeaten)
+		{
+			return false;
+		}
+		this.townBossesBeaten = bossesBeaten;
+		int before = this.shipmentsDelivered;
+		deliverShipmentsUpTo(1 + bossesBeaten);
+		return this.shipmentsDelivered > before;
+	}
+
+	public String tierHint(Character character)
+	{
+		int tier = Math.max(1, Math.min(MAX_TIER, this.shipmentsDelivered));
+		return TIER_HINTS[tier - 1].replace("{name}", character.name);
+	}
+
+	/** Stock listings with quantity > 0, in shelf order. */
+	public List<String> stockNames()
+	{
+		List<String> names = new ArrayList<>();
+		for (Map.Entry<String, Integer> entry : this.roseStock.entrySet())
+		{
+			if (entry.getValue() > 0)
+			{
+				names.add(entry.getKey());
+			}
+		}
+		return names;
+	}
+
+	public int stockQuantity(String itemName)
+	{
+		return this.roseStock.getOrDefault(itemName, 0);
+	}
+
+	/**
+	 * Buy one of a stocked item. Real coins move purse -> till with
+	 * accurate change; stock decrements. Returns a player message.
+	 */
+	public String buyFromRose(Character character, Item stockItem)
+	{
+		if (!alive(TownNpc.ROSE))
+		{
+			return "The shop is empty. Rose is gone.";
+		}
+		if (stockQuantity(stockItem.name) < 1)
+		{
+			return "\"Sold out, " + character.name + ". That was the last one there is.\"";
+		}
+		int price = buyPriceCopper(stockItem);
+		Coins purse = character.inventory.coins();
+		if (purse.totalCopper() < price)
+		{
+			return "\"That's " + Money.describeCopper(price) + ", " + character.name
+					+ ", and your purse says otherwise.\"";
+		}
+		Coins.Transaction transaction = Coins.pay(purse, this.roseTill, price);
+		if (transaction == null)
+		{
+			return "\"I can't make change for that, " + character.name
+					+ ". Smaller coins, or see Elior about breaking them.\"";
+		}
+		character.inventory.setCoins(purse);
+		character.inventory.items.add(stockItem.copy());
+		this.roseStock.merge(stockItem.name, -1, Integer::sum);
+		return "You buy the " + stockItem.name + " for " + Money.describeCopper(price) + ". "
+				+ transaction.describe("You hand over") + " Purse: "
+				+ Money.describePurse(character.inventory) + ".";
+	}
+
+	/**
+	 * Sell a backpack item to Rose. Paid in real coins from her till;
+	 * the item joins her finite stock for the next character.
+	 */
+	public String sellToRose(Character character, Item item)
+	{
+		if (!alive(TownNpc.ROSE))
+		{
+			return "The shop is empty. Rose is gone.";
+		}
+		if (!character.inventory.items.contains(item))
+		{
+			return "\"You'd have to unequip that first, " + character.name + ".\"";
+		}
+		int price = sellPriceCopper(item);
+		Coins purse = character.inventory.coins();
+		Coins.Transaction transaction = Coins.payout(this.roseTill, purse, price);
+		if (transaction == null)
+		{
+			return "\"My till can't cover that right now, " + character.name
+					+ " -- not in coin I can actually hand you. Try me after someone buys something.\"";
+		}
+		character.inventory.setCoins(purse);
+		character.inventory.items.remove(item);
+		this.roseStock.merge(item.name, 1, Integer::sum);
+		return "You sell the " + item.name + " for " + Money.describeCopper(price) + ". "
+				+ transaction.describe("Rose pays") + " Purse: "
+				+ Money.describePurse(character.inventory) + ".";
+	}
+
+	// ------------------------------------------------------------------
+	// History
+	// ------------------------------------------------------------------
+
+	/** Record a character arriving in town. True if the town knows this face. */
+	public boolean noteCharacterSeen(String name)
+	{
+		boolean known = this.charactersSeen.contains(name);
+		if (!known)
+		{
+			this.charactersSeen.add(name);
+		}
+		this.lastCharacterName = name;
+		return known;
+	}
+
+	public void noteDeath(String name)
+	{
+		this.deaths++;
+		this.lastDeathName = name;
+		// Time passes while the next character is rolled up: wounds close.
+		for (TownNpc npc : TownNpc.values())
+		{
+			NpcState state = state(npc);
+			if (state.alive)
+			{
+				state.currentHp = npc.maxHp;
+			}
+		}
+	}
+
+	/** A run ended (left the dungeon): NPCs rest and heal. */
+	public void noteRunEnded()
+	{
+		for (TownNpc npc : TownNpc.values())
+		{
+			NpcState state = state(npc);
+			if (state.alive)
+			{
+				state.currentHp = npc.maxHp;
+			}
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// Persistence: town.json in the game home, atomic write
+	// ------------------------------------------------------------------
+
+	public static Path townFile()
+	{
+		return AppPaths.baseDir().resolve("town.json");
+	}
+
+	public static Town load()
+	{
+		return load(townFile());
+	}
+
+	public static Town load(Path file)
+	{
+		if (!Files.exists(file))
+		{
+			return new Town();
+		}
+		try
+		{
+			return fromJson(Files.readString(file, StandardCharsets.UTF_8));
+		} catch (IOException | RuntimeException e)
+		{
+			// Never silently wipe the town: keep the corrupt file.
+			try
+			{
+				Files.move(file, file.resolveSibling("town.json.corrupt"),
+						StandardCopyOption.REPLACE_EXISTING);
+			} catch (IOException ignored)
+			{
+				// Best effort; a fresh town still starts below.
+			}
+			System.err.println("town.json could not be read (" + e.getMessage()
+					+ "); backed up to town.json.corrupt and a fresh town started.");
+			return new Town();
+		}
+	}
+
+	public void save()
+	{
+		save(townFile());
+	}
+
+	public void save(Path file)
+	{
+		try
+		{
+			Files.createDirectories(file.getParent());
+			Path temp = file.resolveSibling(file.getFileName() + ".tmp");
+			Files.writeString(temp, toJson(), StandardCharsets.UTF_8);
+			try
+			{
+				Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE,
+						StandardCopyOption.REPLACE_EXISTING);
+			} catch (IOException notAtomic)
+			{
+				Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+			}
+		} catch (IOException e)
+		{
+			e.printStackTrace();
+		}
+	}
+
+	public String toJson()
+	{
+		JsonObject json = new JsonObject();
+		json.addProperty("version", VERSION);
+		JsonObject stock = new JsonObject();
+		for (Map.Entry<String, Integer> entry : this.roseStock.entrySet())
+		{
+			stock.addProperty(entry.getKey(), entry.getValue());
+		}
+		json.add("rose_stock", stock);
+		json.add("rose_till", coinsJson(this.roseTill));
+		json.addProperty("shipments_delivered", this.shipmentsDelivered);
+		json.addProperty("bank_account_open", this.bankAccountOpen);
+		json.add("bank_balance", coinsJson(this.bankBalance));
+		json.add("bank_reserve", coinsJson(this.bankReserve));
+		JsonArray storage = new JsonArray();
+		for (String name : this.innStorage)
+		{
+			storage.add(name);
+		}
+		json.add("inn_storage", storage);
+		json.add("inn_till", coinsJson(this.innTill));
+		JsonObject npcsJson = new JsonObject();
+		for (TownNpc npc : TownNpc.values())
+		{
+			NpcState state = state(npc);
+			JsonObject npcJson = new JsonObject();
+			npcJson.addProperty("alive", state.alive);
+			npcJson.addProperty("opinion", state.opinion);
+			npcJson.addProperty("current_hp", state.currentHp);
+			npcsJson.add(npc.name, npcJson);
+		}
+		json.add("npcs", npcsJson);
+		JsonObject pools = new JsonObject();
+		for (Map.Entry<String, LootPool> entry : this.lootPools.entrySet())
+		{
+			JsonObject pool = new JsonObject();
+			JsonArray poolItems = new JsonArray();
+			for (String name : entry.getValue().items)
+			{
+				poolItems.add(name);
+			}
+			pool.add("items", poolItems);
+			pool.add("coins", coinsJson(entry.getValue().coins));
+			pools.add(entry.getKey(), pool);
+		}
+		json.add("loot_pools", pools);
+		JsonArray seen = new JsonArray();
+		for (String name : this.charactersSeen)
+		{
+			seen.add(name);
+		}
+		json.add("characters_seen", seen);
+		json.addProperty("last_character", this.lastCharacterName);
+		json.addProperty("last_death", this.lastDeathName);
+		json.addProperty("deaths", this.deaths);
+		json.addProperty("town_bosses_beaten", this.townBossesBeaten);
+		Gson gson = new GsonBuilder().setPrettyPrinting().create();
+		return gson.toJson(json);
+	}
+
+	public static Town fromJson(String text)
+	{
+		JsonObject json = JsonParser.parseString(text).getAsJsonObject();
+		Town town = new Town();
+		town.roseStock.clear();
+		JsonObject stock = json.getAsJsonObject("rose_stock");
+		for (Map.Entry<String, JsonElement> entry : stock.entrySet())
+		{
+			town.roseStock.put(entry.getKey(), entry.getValue().getAsInt());
+		}
+		town.roseTill = coinsFromJson(json.getAsJsonObject("rose_till"));
+		town.shipmentsDelivered = json.get("shipments_delivered").getAsInt();
+		town.bankAccountOpen = json.get("bank_account_open").getAsBoolean();
+		town.bankBalance = coinsFromJson(json.getAsJsonObject("bank_balance"));
+		town.bankReserve = coinsFromJson(json.getAsJsonObject("bank_reserve"));
+		town.innStorage.clear();
+		for (JsonElement element : json.getAsJsonArray("inn_storage"))
+		{
+			town.innStorage.add(element.getAsString());
+		}
+		town.innTill = coinsFromJson(json.getAsJsonObject("inn_till"));
+		JsonObject npcsJson = json.getAsJsonObject("npcs");
+		for (TownNpc npc : TownNpc.values())
+		{
+			JsonObject npcJson = npcsJson.getAsJsonObject(npc.name);
+			if (npcJson == null)
+			{
+				continue;
+			}
+			NpcState state = town.state(npc);
+			state.alive = npcJson.get("alive").getAsBoolean();
+			state.opinion = npcJson.get("opinion").getAsInt();
+			state.currentHp = npcJson.get("current_hp").getAsInt();
+		}
+		town.lootPools.clear();
+		if (json.has("loot_pools"))
+		{
+			JsonObject pools = json.getAsJsonObject("loot_pools");
+			for (Map.Entry<String, JsonElement> entry : pools.entrySet())
+			{
+				LootPool pool = new LootPool();
+				JsonObject poolJson = entry.getValue().getAsJsonObject();
+				for (JsonElement element : poolJson.getAsJsonArray("items"))
+				{
+					pool.items.add(element.getAsString());
+				}
+				pool.coins = coinsFromJson(poolJson.getAsJsonObject("coins"));
+				town.lootPools.put(entry.getKey(), pool);
+			}
+		}
+		town.charactersSeen.clear();
+		for (JsonElement element : json.getAsJsonArray("characters_seen"))
+		{
+			town.charactersSeen.add(element.getAsString());
+		}
+		town.lastCharacterName = json.get("last_character").getAsString();
+		town.lastDeathName = json.get("last_death").getAsString();
+		town.deaths = json.get("deaths").getAsInt();
+		town.townBossesBeaten = json.get("town_bosses_beaten").getAsInt();
+		return town;
+	}
+
+	static JsonObject coinsJson(Coins coins)
+	{
+		JsonObject json = new JsonObject();
+		json.addProperty("copper", coins.get(Coins.CP));
+		json.addProperty("silver", coins.get(Coins.SP));
+		json.addProperty("electrum", coins.get(Coins.EP));
+		json.addProperty("gold", coins.get(Coins.GP));
+		json.addProperty("platinum", coins.get(Coins.PP));
+		return json;
+	}
+
+	static Coins coinsFromJson(JsonObject json)
+	{
+		if (json == null)
+		{
+			return new Coins();
+		}
+		return new Coins(getOrZero(json, "copper"), getOrZero(json, "silver"),
+				getOrZero(json, "electrum"), getOrZero(json, "gold"), getOrZero(json, "platinum"));
+	}
+
+	private static int getOrZero(JsonObject json, String key)
+	{
+		JsonElement element = json.get(key);
+		return element == null ? 0 : element.getAsInt();
+	}
+
+	/** Resolve a stocked item name to the catalog item, or null. */
+	public static Item catalogItem(String name)
+	{
+		return Items.byName(name);
+	}
+}

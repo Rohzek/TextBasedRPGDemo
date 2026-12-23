@@ -3,14 +3,20 @@ package com.rohzek.rpg.game.character;
 import com.rohzek.rpg.game.items.Item;
 
 /**
- * Currency math for the four denominations already in the save format.
- * Rates are the classic ones: 1 platinum = 10 gold = 100 silver = 1000
- * copper. Item {@code value} is in gold pieces, so prices convert through
- * copper to keep change-making exact.
+ * Currency helpers on top of {@link Coins}. Rates: 10 cp = 1 sp,
+ * 10 sp = 1 gp, 10 gp = 1 pp, 1 pp = 20 ep (1 ep = 5 sp = 50 cp,
+ * 1 gp = 2 ep). Item {@code value} is in gold pieces; prices are
+ * handled in copper so change-making stays exact.
+ *
+ * Nothing here condenses a purse: coins move as individual coins
+ * (see {@link Coins#pay} / {@link Coins#payout}), and only a banker
+ * converts denominations. The one exception is {@link #describeCopper},
+ * which describes a price amount in highest denominations for display.
  */
 public final class Money
 {
 	public static final int COPPER_PER_SILVER = 10;
+	public static final int COPPER_PER_ELECTRUM = 50;
 	public static final int COPPER_PER_GOLD = 100;
 	public static final int COPPER_PER_PLATINUM = 1000;
 
@@ -20,8 +26,7 @@ public final class Money
 
 	public static int totalCopper(Inventory inventory)
 	{
-		return inventory.platinum * COPPER_PER_PLATINUM + inventory.gold * COPPER_PER_GOLD
-				+ inventory.silver * COPPER_PER_SILVER + inventory.copper;
+		return inventory.coins().totalCopper();
 	}
 
 	/** Merchant buy price for an item, in copper. */
@@ -42,70 +47,64 @@ public final class Money
 	}
 
 	/**
-	 * Pay an amount, breaking larger coins and making change as needed.
-	 * The remaining purse is re-denominated canonically (platinum, then
-	 * gold, silver, copper). Returns false, changing nothing, if the
-	 * purse can't cover it.
+	 * Pay an offering with no one to make change (an altar): exact
+	 * coins, smallest first, when possible; otherwise the smallest
+	 * single coin that covers it is left whole. False, changing
+	 * nothing, when the purse can't cover it.
 	 */
-	public static boolean pay(Inventory inventory, int copper)
+	public static boolean payOffering(Inventory inventory, int copper)
 	{
-		int total = totalCopper(inventory);
-		if (copper < 0 || total < copper)
+		Coins purse = inventory.coins();
+		if (purse.totalCopper() < copper)
 		{
 			return false;
 		}
-		setFromCopper(inventory, total - copper);
-		return true;
-	}
-
-	/** Add an amount (loot, selling), re-denominating canonically. */
-	public static void add(Inventory inventory, int copper)
-	{
-		if (copper > 0)
+		Coins exact = Coins.exactFrom(purse, copper, true);
+		if (exact != null)
 		{
-			setFromCopper(inventory, totalCopper(inventory) + copper);
+			purse.subtractAll(exact);
+			inventory.setCoins(purse);
+			return true;
 		}
+		for (int denom = Coins.CP; denom <= Coins.PP; denom++)
+		{
+			if (purse.get(denom) > 0 && Coins.VALUES[denom] >= copper)
+			{
+				purse.add(denom, -1);
+				inventory.setCoins(purse);
+				return true;
+			}
+		}
+		// A mix that overpays least: hand coins smallest-first until covered.
+		int handed = 0;
+		for (int denom = Coins.CP; denom <= Coins.PP && handed < copper; denom++)
+		{
+			while (purse.get(denom) > 0 && handed < copper)
+			{
+				purse.add(denom, -1);
+				handed += Coins.VALUES[denom];
+			}
+		}
+		inventory.setCoins(purse);
+		return handed >= copper;
 	}
 
-	public static void setFromCopper(Inventory inventory, int copper)
-	{
-		int remaining = Math.max(0, copper);
-		inventory.platinum = remaining / COPPER_PER_PLATINUM;
-		remaining %= COPPER_PER_PLATINUM;
-		inventory.gold = remaining / COPPER_PER_GOLD;
-		remaining %= COPPER_PER_GOLD;
-		inventory.silver = remaining / COPPER_PER_SILVER;
-		inventory.copper = remaining % COPPER_PER_SILVER;
-	}
-
-	/** "45 gp, 3 sp, 7 cp" -- zero denominations are omitted. */
+	/** "1 pp, 3 gp, 2 ep, 4 sp, 7 cp" -- the actual coins held. */
 	public static String describe(Inventory inventory)
 	{
-		StringBuilder text = new StringBuilder();
-		append(text, inventory.platinum, "pp");
-		append(text, inventory.gold, "gp");
-		append(text, inventory.silver, "sp");
-		append(text, inventory.copper, "cp");
-		return text.length() == 0 ? "no coins" : text.toString();
+		return inventory.coins().describe();
 	}
 
-	/** A copper amount in the same style, for prices. */
+	/** Purse with coin count and weight: "45 gp, 3 sp (48 coins, 0.96 lb)". */
+	public static String describePurse(Inventory inventory)
+	{
+		Coins purse = inventory.coins();
+		return purse.describe() + " (" + purse.describeWeight() + ")";
+	}
+
+	/** A price amount in highest denominations, for display only. */
 	public static String describeCopper(int copper)
 	{
-		Inventory purse = new Inventory();
-		setFromCopper(purse, copper);
-		return describe(purse);
-	}
-
-	private static void append(StringBuilder text, int amount, String unit)
-	{
-		if (amount > 0)
-		{
-			if (text.length() > 0)
-			{
-				text.append(", ");
-			}
-			text.append(amount).append(' ').append(unit);
-		}
+		return Coins.canonical(copper).describe();
 	}
 }

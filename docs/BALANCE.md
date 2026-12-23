@@ -74,7 +74,7 @@ are the difficulty knobs.
   breaking the curve; enemy attack bonuses scale with floor to match.
 - **Weapons**: damage dice + enchantment. `Weapon.Enchantment`
   exists (only NONE so far); +1 weapons already in the catalog and
-  Marta's top tier. Magic weapons can add dice/effects on top.
+  Rose's top shipment tier. Magic weapons can add dice/effects on top.
 - **Magic**: `Character.magicks` and mana potions exist; spells can
   add attack/damage/healing that gear can't, priced against the
   same enemy attack/AC curve.

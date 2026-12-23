@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 
+import com.rohzek.rpg.game.character.Coins;
+
 /**
  * One dungeon room: grid position, exits, contents, and the state that
  * changes as the player explores (visited, searched, looted, enemy
@@ -46,13 +48,15 @@ public class Room
 	/** "ActionName|hitDice" entries, already floor-scaled. */
 	public List<String> enemyActions = new ArrayList<>();
 	public List<String> enemyLootItems = new ArrayList<>();
-	public int enemyLootCopper;
+	/** Exact coins the enemy carries; never condensed. */
+	public Coins enemyLootCoins = new Coins();
 
 	// Loot lying in the open vs. hidden until searched/interacted.
 	public List<String> lootItems = new ArrayList<>();
-	public int lootCopper;
+	/** Exact loose coins in the open / hidden; never condensed. */
+	public Coins lootCoins = new Coins();
 	public List<String> hiddenItems = new ArrayList<>();
-	public int hiddenCopper;
+	public Coins hiddenCoins = new Coins();
 
 	// NPC (kind NPC): display name and flavor key.
 	public String npcName;
