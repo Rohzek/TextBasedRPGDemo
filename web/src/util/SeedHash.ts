@@ -12,6 +12,13 @@
  * words, decimals, numbers too big for a long -- hashes. Empty
  * input is a friendly error, not a crash: {@link parseSeed}
  * returns null for it and the caller shows the message.
+ *
+ * A word seed can also name a brand-new town:
+ * {@link townNameFromSeed} turns `?seed=Meadowhelm` into the town
+ * name "Meadowhelm" when (and only when) a fresh town is created.
+ * An existing town is never renamed by a seed, and numeric seeds
+ * keep the generated name. The Java game implements the identical
+ * rules; the vectors in the tests pin both sides down.
  */
 const OFFSET_BASIS = 0xcbf29ce484222325n;
 const PRIME = 0x100000001b3n;
@@ -57,6 +64,95 @@ export function parseSeed(s: string): bigint | null
 }
 
 /**
+ * The town name a word seed asks for, or null when the seed should
+ * not name the town (numeric seed, or a word that does not look
+ * like a place name -- it still seeds the run via {@link parseSeed},
+ * it just does not get on the sign).
+ *
+ * Rules, identical in the Java game: whitespace is trimmed and
+ * collapsed; the result must be 2-24 characters of letters, spaces,
+ * hyphens, and apostrophes, starting and ending with a letter, with
+ * no doubled or space-adjacent punctuation. Capitalization: a
+ * segment (split on spaces/hyphens) typed in mixed case is
+ * preserved as typed ("McDonald", "MeadowHelm"); an all-lower or
+ * all-upper segment is title-cased ("meadowhelm"/"MEADOWHELM" ->
+ * "Meadowhelm", "ember fall" -> "Ember Fall",
+ * "o'brien" -> "O'Brien").
+ */
+export function townNameFromSeed(text: string | null | undefined): string | null
+{
+	if (text == null)
+	{
+		return null;
+	}
+	const collapsed = text.trim().replace(/\s+/g, " ").replace(/\u2019/g, "'");
+	if (collapsed.length < 2 || collapsed.length > 24)
+	{
+		return null;
+	}
+	// Numeric seeds (including numbers too big for a long) never
+	// name the town; the generated name stands.
+	if (/^[+-]?[0-9]+$/.test(collapsed))
+	{
+		return null;
+	}
+	const chars = [...collapsed];
+	let letters = 0;
+	for (const ch of chars)
+	{
+		if (/\p{L}/u.test(ch))
+		{
+			letters++;
+		}
+		else if (ch !== " " && ch !== "-" && ch !== "'")
+		{
+			return null;
+		}
+	}
+	if (letters < 2 || !/\p{L}/u.test(chars[0])
+			|| !/\p{L}/u.test(chars[chars.length - 1]))
+	{
+		return null;
+	}
+	// No doubled punctuation, none hugging a space.
+	for (let i = 1; i < collapsed.length; i++)
+	{
+		const prev = collapsed[i - 1];
+		const here = collapsed[i];
+		const prevPunct = prev === "-" || prev === "'";
+		const herePunct = here === "-" || here === "'";
+		if ((prevPunct && (herePunct || here === " "))
+				|| (herePunct && prev === " "))
+		{
+			return null;
+		}
+	}
+	return collapsed.split(/([ -])/).map((part) =>
+		part === " " || part === "-" ? part : titleSegment(part)).join("");
+}
+
+/** One space/hyphen-delimited segment, capitalized per the rules. */
+function titleSegment(segment: string): string
+{
+	const chars = [...segment];
+	const hasUpper = chars.some((ch) => ch.toUpperCase() === ch
+		&& ch.toLowerCase() !== ch);
+	const hasLower = chars.some((ch) => ch.toLowerCase() === ch
+		&& ch.toUpperCase() !== ch);
+	if (hasUpper && hasLower)
+	{
+		// Typed with intent ("McDonald"): keep it exactly.
+		return segment;
+	}
+	return chars.map((ch, index) =>
+		// First letter up; also the letter after a leading
+		// apostrophe segment ("o'brien" -> "O'Brien", but
+		// "don't" -> "Don't", not "Don'T").
+		index === 0 || (index === 2 && chars[1] === "'")
+			? ch.toUpperCase() : ch.toLowerCase()).join("");
+}
+
+/**
  * Class-shaped alias mirroring Java's `SeedHash.fromString(String)`,
  * for callers that prefer the Java spelling.
  */
@@ -84,5 +180,10 @@ export class SeedHash
 	static parseSeed(s: string): bigint | null
 	{
 		return parseSeed(s);
+	}
+
+	static townNameFromSeed(s: string | null | undefined): string | null
+	{
+		return townNameFromSeed(s);
 	}
 }

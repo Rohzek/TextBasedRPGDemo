@@ -136,8 +136,26 @@ export class Town {
     "\"Top shelf, {name}. Anything finer than this, you'll have to pry off something dead.\"",
   ];
 
-  /** Generated once at town creation; persisted, never renamed. */
-  name: string = TownName.generate();
+  /**
+   * Town name a word seed asked for (`?seed=Meadowhelm`), set by
+   * the entry point before the town first loads. Used only when a
+   * fresh town is created -- no stored town yet, or right after a
+   * town reset deletes it. An existing town keeps its name
+   * forever; a seed never renames it. Null (the default, and every
+   * numeric seed) means the generated name stands.
+   */
+  private static seedTownName: string | null = null;
+
+  /** Record (or clear, with null) the word seed's town name. */
+  static setSeedTownName(name: string | null): void {
+    Town.seedTownName = name;
+  }
+
+  /**
+   * Chosen once at town creation -- the word seed's name when one
+   * was given, otherwise generated; persisted, never renamed.
+   */
+  name: string = Town.seedTownName ?? TownName.generate();
 
   // Rose's shop.
   readonly roseStock: Map<string, number> = new Map();

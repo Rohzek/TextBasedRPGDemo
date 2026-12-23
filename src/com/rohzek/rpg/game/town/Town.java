@@ -105,8 +105,28 @@ public class Town
 			"\"Top shelf, {name}. Anything finer than this, you'll have to pry off something dead.\"",
 	};
 
-	/** Generated once at town creation; persisted, never renamed. */
-	public String name = TownName.generate();
+	/**
+	 * Town name a word seed asked for ({@code --seed Meadowhelm}),
+	 * set by the entry point before the town first loads. Used only
+	 * when a fresh town is created -- no town.json yet, or right
+	 * after a town reset deletes it. An existing town keeps its
+	 * name forever; a seed never renames it. Null (the default, and
+	 * every numeric seed) means the generated name stands.
+	 */
+	private static String seedTownName;
+
+	/** Record (or clear, with null) the word seed's town name. */
+	public static void setSeedTownName(String name)
+	{
+		seedTownName = name;
+	}
+
+	/**
+	 * Chosen once at town creation -- the word seed's name when one
+	 * was given, otherwise generated; persisted, never renamed.
+	 */
+	public String name = seedTownName != null
+			? seedTownName : TownName.generate();
 
 	// Rose's shop.
 	public final Map<String, Integer> roseStock = new LinkedHashMap<>();

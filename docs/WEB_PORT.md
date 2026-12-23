@@ -154,5 +154,9 @@ The TypeScript port lives in `web/` and mirrors the Java packages file
 for file. Guest saves are the same JSON documents in `localStorage`
 (`rpg:` keys) behind the SaveStorage seam; account/database saves are a
 later phase. Word seeds (`?seed=Meadowhelm`) hash identically in both
-versions (FNV-1a 64, `util/SeedHash`). See `web/README.md` for build
+versions (FNV-1a 64, `util/SeedHash`), and a word seed also names a
+brand-new town (`SeedHash.townNameFromSeed`, identical
+sanitize/capitalize rules both sides, vectors in the tests): fresh
+town or post-reset only, an existing town is never renamed, and
+numeric seeds keep the generated name. See `web/README.md` for build
 and deploy, `web/PARITY.md` for the parity checklist and evidence.

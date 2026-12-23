@@ -2,6 +2,7 @@ package com.rohzek.rpg.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -82,5 +83,53 @@ class SeedHashTest
 		}
 		assertThrows(IllegalArgumentException.class, () -> SeedHash.fromString(null));
 		assertThrows(IllegalArgumentException.class, () -> SeedHash.parseSeed(null));
+	}
+
+	/**
+	 * Word seed -> town name vectors. The TypeScript port asserts
+	 * the identical table; change one side, change both.
+	 */
+	@Test
+	void wordSeedNamesTheTown()
+	{
+		assertEquals("Meadowhelm", SeedHash.townNameFromSeed("Meadowhelm"));
+		assertEquals("Meadowhelm", SeedHash.townNameFromSeed("meadowhelm"));
+		assertEquals("Meadowhelm", SeedHash.townNameFromSeed("MEADOWHELM"));
+		assertEquals("Meadowhelm", SeedHash.townNameFromSeed("  meadowhelm  "));
+		assertEquals("Ember Fall", SeedHash.townNameFromSeed("Ember Fall"));
+		assertEquals("Ember Fall", SeedHash.townNameFromSeed("ember   fall"));
+		assertEquals("Ember-Fall", SeedHash.townNameFromSeed("ember-fall"));
+		// Mixed case is typed with intent and preserved.
+		assertEquals("McDonald", SeedHash.townNameFromSeed("McDonald"));
+		assertEquals("MeadowHelm", SeedHash.townNameFromSeed("MeadowHelm"));
+		assertEquals("O'Brien", SeedHash.townNameFromSeed("o'brien"));
+		assertEquals("Don't", SeedHash.townNameFromSeed("don't"));
+		assertEquals("Café", SeedHash.townNameFromSeed("café"));
+		assertEquals("Abcdefghijklmnopqrstuvwx",
+				SeedHash.townNameFromSeed("abcdefghijklmnopqrstuvwx"));
+	}
+
+	@Test
+	void unsuitableSeedsDoNotNameTheTown()
+	{
+		// Numeric seeds keep the generated name, huge ones included.
+		assertNull(SeedHash.townNameFromSeed("42"));
+		assertNull(SeedHash.townNameFromSeed("-42"));
+		assertNull(SeedHash.townNameFromSeed("99999999999999999999999"));
+		assertNull(SeedHash.townNameFromSeed(null));
+		assertNull(SeedHash.townNameFromSeed(""));
+		assertNull(SeedHash.townNameFromSeed("   "));
+		assertNull(SeedHash.townNameFromSeed("a"));
+		// Symbols, digits, and stray punctuation seed the run but
+		// do not get on the town sign.
+		assertNull(SeedHash.townNameFromSeed("Meadowhelm!"));
+		assertNull(SeedHash.townNameFromSeed("42abc"));
+		assertNull(SeedHash.townNameFromSeed("meadow_helm"));
+		assertNull(SeedHash.townNameFromSeed("-Meadowhelm"));
+		assertNull(SeedHash.townNameFromSeed("Meadowhelm-"));
+		assertNull(SeedHash.townNameFromSeed("ember--fall"));
+		assertNull(SeedHash.townNameFromSeed("ember - fall"));
+		// One past the 24-character cap.
+		assertNull(SeedHash.townNameFromSeed("abcdefghijklmnopqrstuvwxy"));
 	}
 }

@@ -44,7 +44,11 @@ java -jar TextBasedRPGDemo.jar --help
 (`--seed 42` is seed 42, negatives included), and any other text is
 hashed into a seed, so `--seed Meadowhelm` always makes the same run
 -- here and in the web version, which hashes words the same way.
-Share the word, share the run.
+Share the word, share the run. A word seed also names a brand-new
+town: `--seed Meadowhelm` founds Meadowhelm, `--seed "Ember Fall"`
+founds Ember Fall. An existing town keeps its name (a seed never
+renames it), resetting the town lets the seed name the new one, and
+numeric seeds keep the generated name.
 
 ## How to play
 
