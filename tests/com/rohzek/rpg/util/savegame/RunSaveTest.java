@@ -47,7 +47,7 @@ class RunSaveTest
 		Room start = dungeon.start();
 		start.visited = true;
 		start.lootItems.add("Dagger");
-		start.lootCopper = 42;
+		start.lootCoins = new com.rohzek.rpg.game.character.Coins(42, 3, 1, 0, 0);
 
 		RunSave run = RunSave.of(character, dungeon, start.id, start.id, false);
 		RunSave loaded = RunSave.fromJson(run.toJson());
@@ -74,7 +74,9 @@ class RunSaveTest
 			assertEquals(expected.hiddenItems, actual.hiddenItems);
 		}
 		assertEquals(3, loaded.dungeon.bossRoom().enemyHp);
-		assertEquals(42, loaded.dungeon.start().lootCopper);
+		assertEquals(42, loaded.dungeon.start().lootCoins.get(com.rohzek.rpg.game.character.Coins.CP));
+		assertEquals(3, loaded.dungeon.start().lootCoins.get(com.rohzek.rpg.game.character.Coins.SP));
+		assertEquals(1, loaded.dungeon.start().lootCoins.get(com.rohzek.rpg.game.character.Coins.EP));
 		// Re-serializing the loaded run gives the same JSON.
 		assertEquals(run.toJson(), loaded.toJson());
 	}

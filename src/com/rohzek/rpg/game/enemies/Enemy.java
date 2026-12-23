@@ -23,6 +23,12 @@ public class Enemy
 	public int xp = 0;
 	/** Bonus on the d20 attack roll against the character's AC. */
 	public int attackBonus = 2;
+	/**
+	 * Town NPCs: combat drops no random loot. Their possessions and
+	 * store are looted by the town code only if they actually die, so
+	 * defusing or fleeing never duplicates anything.
+	 */
+	public boolean fixedLoot = false;
 	public Core stats;
 	public int speed = 30;
 	public List<EAction> actions;
@@ -77,15 +83,18 @@ public class Enemy
 		{
 			this.inventory.platinum += Rng.nextInt(1);
 			this.inventory.gold += Rng.nextInt(10);
+			this.inventory.electrum += Rng.nextInt(10);
 			this.inventory.silver += Rng.nextInt(200);
 			this.inventory.copper += Rng.nextInt(300);
 			this.inventory.items.add(Items.ITEMS.get(Rng.nextInt(Items.ITEMS.size())).copy());
 		} else if (base.equalsIgnoreCase("hobgoblin") || base.equalsIgnoreCase("gnoll"))
 		{
+			this.inventory.electrum += Rng.nextInt(6);
 			this.inventory.silver += Rng.nextInt(200);
 			this.inventory.copper += Rng.nextInt(300);
 		} else if (base.equalsIgnoreCase("kobold") || base.equalsIgnoreCase("goblin"))
 		{
+			this.inventory.electrum += Rng.nextInt(3);
 			this.inventory.silver += Rng.nextInt(50);
 			this.inventory.copper += Rng.nextInt(100);
 		}
@@ -113,6 +122,6 @@ public class Enemy
 
 	public enum EnemyType
 	{
-		SHAPECHANGER, GOBLINOID, KOBOLD, GNOLL
+		SHAPECHANGER, GOBLINOID, KOBOLD, GNOLL, HUMANOID
 	}
 }

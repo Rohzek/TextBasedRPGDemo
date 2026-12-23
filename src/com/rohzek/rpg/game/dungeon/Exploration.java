@@ -247,12 +247,12 @@ public class Exploration
 		{
 			Typewriter.Type("Here you see " + room.npcName + ".", Style.NPC);
 		}
-		if (!room.lootItems.isEmpty() || room.lootCopper > 0)
+		if (!room.lootItems.isEmpty() || !room.lootCoins.isEmpty())
 		{
 			List<String> visible = new ArrayList<>(room.lootItems);
-			if (room.lootCopper > 0)
+			if (!room.lootCoins.isEmpty())
 			{
-				visible.add(Money.describeCopper(room.lootCopper) + " in loose coins");
+				visible.add(room.lootCoins.describe() + " in loose coins");
 			}
 			Typewriter.Type("You can see: " + String.join(", ", visible) + ".", Style.ITEM);
 		}
@@ -302,7 +302,7 @@ public class Exploration
 					+ (room.npcTalked ? ", already spoken with." : ", waiting to see what you'll do."),
 					Style.NPC);
 		}
-		boolean hiddenHere = !room.hiddenItems.isEmpty() || room.hiddenCopper > 0;
+		boolean hiddenHere = !room.hiddenItems.isEmpty() || !room.hiddenCoins.isEmpty();
 		if (hiddenHere && !(room.feature != null && room.feature.equals("chest")))
 		{
 			Typewriter.Type(room.searched
@@ -343,7 +343,7 @@ public class Exploration
 		{
 			actions.add("talk");
 		}
-		if (!room.lootItems.isEmpty() || room.lootCopper > 0)
+		if (!room.lootItems.isEmpty() || !room.lootCoins.isEmpty())
 		{
 			actions.add("take <item>");
 		}
@@ -548,7 +548,7 @@ public class Exploration
 				enemy.inventory.items.add(item.copy());
 			}
 		}
-		Money.setFromCopper(enemy.inventory, room.enemyLootCopper);
+		enemy.inventory.setCoins(room.enemyLootCoins.copy());
 		return enemy;
 	}
 
@@ -642,7 +642,7 @@ public class Exploration
 			autosave();
 			return null;
 		}
-		boolean hasHidden = !room.hiddenItems.isEmpty() || room.hiddenCopper > 0;
+		boolean hasHidden = !room.hiddenItems.isEmpty() || !room.hiddenCoins.isEmpty();
 		int chance = 65 + this.character.stats.core.GetWisdomMod() * 5 - (room.searched ? 20 : 0);
 		chance = Math.max(20, Math.min(90, chance));
 		room.searched = true;
@@ -654,9 +654,10 @@ public class Exploration
 			Typewriter.Type("You search the room but find nothing. (Something might still be here...)");
 		} else if (Rng.nextInt(100) < 15)
 		{
-			int coins = 10 + Rng.nextInt(40) * this.dungeon.floor;
-			room.lootCopper += coins;
-			Typewriter.Type("Tucked in a crack, you find " + Money.describeCopper(coins) + " in old coins.");
+			com.rohzek.rpg.game.character.Coins foundCoins = new com.rohzek.rpg.game.character.Coins(
+					10 + Rng.nextInt(40), Rng.nextInt(5 * this.dungeon.floor), 0, 0, 0);
+			room.lootCoins.addAll(foundCoins);
+			Typewriter.Type("Tucked in a crack, you find " + foundCoins.describe() + " in old coins.");
 		} else
 		{
 			Typewriter.Type("You search the room and find nothing of value.");
@@ -670,11 +671,11 @@ public class Exploration
 		List<String> found = new ArrayList<>(room.hiddenItems);
 		room.lootItems.addAll(room.hiddenItems);
 		room.hiddenItems.clear();
-		if (room.hiddenCopper > 0)
+		if (!room.hiddenCoins.isEmpty())
 		{
-			found.add(Money.describeCopper(room.hiddenCopper) + " in coins");
-			room.lootCopper += room.hiddenCopper;
-			room.hiddenCopper = 0;
+			found.add(room.hiddenCoins.describe() + " in coins");
+			room.lootCoins.addAll(room.hiddenCoins);
+			room.hiddenCoins.clear();
 		}
 		Typewriter.Type(intro + " " + String.join(", ", found) + ".");
 	}
@@ -682,7 +683,7 @@ public class Exploration
 	private void take(Room room, String argument)
 	{
 		String wanted = argument.replaceFirst("^the ", "").trim();
-		if (room.lootItems.isEmpty() && room.lootCopper == 0)
+		if (room.lootItems.isEmpty() && room.lootCoins.isEmpty())
 		{
 			Typewriter.Type("There's nothing here to take.");
 			return;
@@ -699,20 +700,20 @@ public class Exploration
 				}
 			}
 			room.lootItems.clear();
-			if (room.lootCopper > 0)
+			if (!room.lootCoins.isEmpty())
 			{
-				Money.add(this.character.inventory, room.lootCopper);
-				Typewriter.Type("Taken: " + Money.describeCopper(room.lootCopper) + ".");
-				room.lootCopper = 0;
+				this.character.inventory.addCoins(room.lootCoins);
+				Typewriter.Type("Taken: " + room.lootCoins.describe() + ".");
+				room.lootCoins.clear();
 			}
 			return;
 		}
 		if ((wanted.contains("coin") || wanted.contains("gold") || wanted.contains("money"))
-				&& room.lootCopper > 0)
+				&& !room.lootCoins.isEmpty())
 		{
-			Money.add(this.character.inventory, room.lootCopper);
-			Typewriter.Type("Taken: " + Money.describeCopper(room.lootCopper) + ".");
-			room.lootCopper = 0;
+			this.character.inventory.addCoins(room.lootCoins);
+			Typewriter.Type("Taken: " + room.lootCoins.describe() + ".");
+			room.lootCoins.clear();
 			return;
 		}
 		List<Item> visible = new ArrayList<>();
@@ -862,7 +863,7 @@ public class Exploration
 				return combat(room);
 			}
 			Typewriter.Type("You open the chest.");
-			if (!room.hiddenItems.isEmpty() || room.hiddenCopper > 0)
+			if (!room.hiddenItems.isEmpty() || !room.hiddenCoins.isEmpty())
 			{
 				revealHidden(room, "Inside:");
 			} else
@@ -900,7 +901,7 @@ public class Exploration
 			{
 				room.featureResolved = true;
 				Typewriter.Type("You dig through the " + feature + ".");
-				if (!room.hiddenItems.isEmpty() || room.hiddenCopper > 0)
+				if (!room.hiddenItems.isEmpty() || !room.hiddenCoins.isEmpty())
 				{
 					revealHidden(room, "Buried there:");
 				} else
@@ -957,7 +958,7 @@ public class Exploration
 		case "altar":
 			if (Money.totalCopper(this.character.inventory) >= 1000)
 			{
-				Money.pay(this.character.inventory, 1000);
+				Money.payOffering(this.character.inventory, 1000);
 				room.featureResolved = true;
 				int before = this.character.health.current;
 				this.character.health.Restore(Math.max(1, this.character.health.max / 4));
@@ -1060,9 +1061,10 @@ public class Exploration
 					+ " Here, for luck.\"");
 			if (!room.npcTalked)
 			{
-				int coins = 100 + Rng.nextInt(200);
-				Money.add(this.character.inventory, coins);
-				Typewriter.Type("Received: " + Money.describeCopper(coins) + ".");
+				com.rohzek.rpg.game.character.Coins gift = new com.rohzek.rpg.game.character.Coins(
+						Rng.nextInt(20), 5 + Rng.nextInt(10), 1 + Rng.nextInt(3), 0, 0);
+				this.character.inventory.addCoins(gift);
+				Typewriter.Type("Received: " + gift.describe() + ".");
 			}
 			break;
 		default:
@@ -1106,7 +1108,11 @@ public class Exploration
 
 	public static void printInventory(Character character)
 	{
-		Typewriter.Type("\nPurse: " + Money.describe(character.inventory), Style.CURRENCY);
+		Typewriter.Type("\nPurse: " + Money.describePurse(character.inventory), Style.CURRENCY);
+		Typewriter.Type("Carrying: "
+				+ com.rohzek.rpg.game.character.Coins.trimWeight(
+						character.inventory.totalWeightPounds())
+				+ " lb total (coins at 50 to the pound)", Style.ITEM);
 		List<Item> equipped = character.inventory.equipped();
 		Typewriter.Type("Equipped: " + (equipped.isEmpty() ? "nothing" : joinNames(equipped))
 				+ "  (AC " + character.recalculateAC() + ")", Style.ITEM);

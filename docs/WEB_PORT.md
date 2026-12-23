@@ -88,3 +88,25 @@ wholesale in phase 1. The old code is in git history if ever needed.
   store exactly one action (their one weapon).
 - **Balance** is documented in docs/BALANCE.md; the port must match
   the enemy d20-attack model and diminishing armor stacking.
+
+## Town overhaul (0.2.0-alpha)
+
+- **Persistent town** is one JSON document (`town.json`): Rose's finite
+  stock/till and shipment tier, Elior's account/balance/reserve,
+  Erika's inn storage/till, NPC alive/opinion/current HP, per-tile loot
+  pools, and town history. The web port stores the same JSON shape in
+  localStorage (guest) or the site database (account). See docs/TOWN.md.
+- **Currency** is individual coins in five denominations (cp/sp/ep/gp/pp,
+  ep = 50 cp), never condensed; transactions move real coins with
+  change-making and value conservation (`character/Coins`). Coin piles
+  in saves are `{copper, silver, electrum, gold, platinum}` objects.
+- **Town map** is hand-authored tile data (`town/TownMap`) reusing
+  dungeon movement conventions; character position is `town_tile` in
+  the .char. NPC dialogue (`town/TownDialogue`) is data, addressed to
+  the character by name only.
+- **Manage saves** (title screen: delete character, clear dungeon
+  run(s), reset town) talks only to the `savegame/SaveStorage`
+  interface. The web port implements that interface over browser
+  storage so players get the same menu without deleting app storage
+  by hand. Confirmations and warnings live in the menu logic, shared
+  by both front ends.

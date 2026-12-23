@@ -44,11 +44,27 @@ public class Combat
 {
 	public enum Outcome
 	{
-		VICTORY, DEFEAT, FLED, INPUT_ENDED
+		VICTORY, DEFEAT, FLED, INPUT_ENDED,
+		/** Talked a town NPC down; combat ends, opinion suffers. */
+		DEFUSED
+	}
+
+	/**
+	 * How a defuse attempt is judged, for town NPC combat. Returns
+	 * true when the NPC stands down. The town owns the DC, opinion
+	 * changes, and dialogue; combat owns the turn.
+	 */
+	public interface DefuseHandler
+	{
+		boolean attempt(Combat combat, Enemy enemy);
 	}
 
 	private final GameIO io;
 	private final boolean combatTestMode;
+	private DefuseHandler defuseHandler;
+	private boolean defused;
+	/** Damage the player has dealt this fight (defuse gets harder). */
+	public int damageDealt;
 	Character character;
 	Enemy enemy;
 	private boolean fled;
@@ -65,10 +81,18 @@ public class Combat
 		this.combatTestMode = combatTestMode;
 	}
 
+	/** Town NPC combat: adds the Defuse option to the player's turn. */
+	public void setDefuseHandler(DefuseHandler handler)
+	{
+		this.defuseHandler = handler;
+	}
+
 	public Outcome Encounter(Enemy enemy)
 	{
 		this.enemy = enemy;
 		this.fled = false;
+		this.defused = false;
+		this.damageDealt = 0;
 		if (!combatTestMode)
 		{
 			this.character.recalculateAC();
@@ -82,6 +106,10 @@ public class Combat
 		if (outcome != null)
 		{
 			return outcome;
+		}
+		if (this.defused)
+		{
+			return Outcome.DEFUSED;
 		}
 		if (this.fled)
 		{
@@ -125,13 +153,13 @@ public class Combat
 	{
 		UpdateTitleWindow();
 
-		while (this.character.health.current > 0 && this.enemy.hp > 0 && !this.fled)
+		while (this.character.health.current > 0 && this.enemy.hp > 0 && !this.fled && !this.defused)
 		{
 			if (!PlayerTurn())
 			{
 				return Outcome.INPUT_ENDED;
 			}
-			if (this.enemy.hp > 0 && !this.fled)
+			if (this.enemy.hp > 0 && !this.fled && !this.defused)
 			{
 				EnemyTurn();
 				if (!pauseAndClear("\n\nPress Enter to continue..."))
@@ -148,7 +176,7 @@ public class Combat
 	{
 		UpdateTitleWindow();
 
-		while (this.enemy.hp > 0 && this.character.health.current > 0 && !this.fled)
+		while (this.enemy.hp > 0 && this.character.health.current > 0 && !this.fled && !this.defused)
 		{
 			EnemyTurn();
 			if (this.character.health.current > 0)
@@ -157,7 +185,7 @@ public class Combat
 				{
 					return Outcome.INPUT_ENDED;
 				}
-				if (!this.fled && this.enemy.hp > 0
+				if (!this.fled && !this.defused && this.enemy.hp > 0
 						&& !pauseAndClear("\n\nPress Enter to continue..."))
 				{
 					return Outcome.INPUT_ENDED;
@@ -174,7 +202,8 @@ public class Combat
 		while (true)
 		{
 			Typewriter.Type("\nWhat would you like to do?");
-			Typewriter.Type("[Attack, Heal, Run]");
+			Typewriter.Type(this.defuseHandler != null ? "[Attack, Heal, Defuse, Run]"
+					: "[Attack, Heal, Run]");
 			String playerInput = io.readLine();
 			if (playerInput == null)
 			{
@@ -201,6 +230,13 @@ public class Combat
 				Run();
 				return true;
 			}
+			if (this.defuseHandler != null && (playerInput.equals("defuse")
+					|| playerInput.equals("talk") || playerInput.equals("d")))
+			{
+				// Success ends the fight; failure wastes the turn.
+				this.defused = this.defuseHandler.attempt(this, this.enemy);
+				return true;
+			}
 			Typewriter.Type("\nInvalid action. Try again.");
 		}
 	}
@@ -221,6 +257,7 @@ public class Combat
 			roll = Math.max(1, Rng.roll(damageDice) + this.character.stats.core.GetStrengthMod());
 			Typewriter.Type("Hit " + this.enemy.name + " for " + roll + " damage", Style.DAMAGE_DEALT);
 			this.enemy.hp -= roll;
+			this.damageDealt += roll;
 			CheckEnemyHP();
 		} else
 		{
@@ -339,7 +376,10 @@ public class Combat
 	private void LootDrops()
 	{
 		Typewriter.Type("\nSearching enemy inventory.\n");
-		this.enemy.RandomizeInventory();
+		if (!this.enemy.fixedLoot)
+		{
+			this.enemy.RandomizeInventory();
+		}
 		for (Item item : this.enemy.inventory.items)
 		{
 			this.character.inventory.items.add(item.copy());
@@ -356,6 +396,12 @@ public class Combat
 		{
 			this.character.inventory.gold += this.enemy.inventory.gold;
 			Typewriter.Type("Found " + this.enemy.inventory.gold + " gold!", Style.CURRENCY);
+		}
+
+		if (this.enemy.inventory.electrum > 0)
+		{
+			this.character.inventory.electrum += this.enemy.inventory.electrum;
+			Typewriter.Type("Found " + this.enemy.inventory.electrum + " electrum!", Style.CURRENCY);
 		}
 
 		if (this.enemy.inventory.silver > 0)

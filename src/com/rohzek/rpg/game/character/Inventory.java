@@ -20,6 +20,7 @@ public class Inventory
 {
 	public int platinum = 0;
 	public int gold = 0;
+	public int electrum = 0;
 	public int silver = 0;
 	public int copper = 0;
 	public List<Item> items = new ArrayList<>();
@@ -52,6 +53,45 @@ public class Inventory
 		this.armor = armor;
 	}
 
+	/** The purse as a {@link Coins} pile (a copy; write back with {@link #setCoins}). */
+	public Coins coins()
+	{
+		return new Coins(this.copper, this.silver, this.electrum, this.gold, this.platinum);
+	}
+
+	/** Replace the purse with exactly these coins -- never condensed. */
+	public void setCoins(Coins coins)
+	{
+		this.copper = coins.get(Coins.CP);
+		this.silver = coins.get(Coins.SP);
+		this.electrum = coins.get(Coins.EP);
+		this.gold = coins.get(Coins.GP);
+		this.platinum = coins.get(Coins.PP);
+	}
+
+	/** Add exact coins to the purse (loot keeps its denominations). */
+	public void addCoins(Coins coins)
+	{
+		Coins purse = coins();
+		purse.addAll(coins);
+		setCoins(purse);
+	}
+
+	/** Pack weight: items carried and worn, plus coins at 50 per pound. */
+	public double totalWeightPounds()
+	{
+		double weight = coins().weightPounds();
+		for (Item item : this.items)
+		{
+			weight += item.weight;
+		}
+		for (Item item : equipped())
+		{
+			weight += item.weight;
+		}
+		return weight;
+	}
+
 	public Inventory copy()
 	{
 		List<Item> copiedItems = new ArrayList<>();
@@ -64,8 +104,10 @@ public class Inventory
 		{
 			copiedArmor.add(piece.copy());
 		}
-		return new Inventory(this.platinum, this.gold, this.silver, this.copper, copiedItems,
+		Inventory copied = new Inventory(this.platinum, this.gold, this.silver, this.copper, copiedItems,
 				this.main_hand.copy(), this.off_hand.copy(), copiedArmor);
+		copied.electrum = this.electrum;
+		return copied;
 	}
 
 	/** The equipped main-hand weapon, or null if the hand is empty/not a weapon. */

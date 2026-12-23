@@ -62,6 +62,8 @@ public class Save
 		json.addProperty("battles", character.battles);
 		json.addProperty("deepest_floor", character.deepestFloor);
 		json.addProperty("bosses_beaten", character.bossesBeaten);
+		json.addProperty("inn_room_access", character.innRoomAccess);
+		json.addProperty("town_tile", character.townTile);
 
 		Gson gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
 		return gson.toJson(json);
@@ -164,6 +166,7 @@ public class Save
 		JsonObject inventory = new JsonObject();
 		inventory.addProperty("platinum", character.inventory.platinum);
 		inventory.addProperty("gold", character.inventory.gold);
+		inventory.addProperty("electrum", character.inventory.electrum);
 		inventory.addProperty("silver", character.inventory.silver);
 		inventory.addProperty("copper", character.inventory.copper);
 

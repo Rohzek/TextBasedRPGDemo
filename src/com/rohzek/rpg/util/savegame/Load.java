@@ -88,6 +88,11 @@ public class Load
 			// Older saves predate dungeon floors; absent means never entered.
 			character.deepestFloor = json.has("deepest_floor") ? getInt(json, "deepest_floor") : 0;
 		character.bossesBeaten = json.has("bosses_beaten") ? getInt(json, "bosses_beaten") : 0;
+			// Inn room access is per character; old saves never paid.
+			character.innRoomAccess = json.has("inn_room_access")
+					&& json.get("inn_room_access").getAsBoolean();
+			// Town position; old saves start at the gate.
+			character.townTile = json.has("town_tile") ? getString(json, "town_tile") : "gate";
 			character.recalculateAC();
 			return character;
 		} catch (RuntimeException e)
@@ -231,6 +236,8 @@ public class Load
 	{
 		int platinum = getInt(json, "platinum");
 		int gold = getInt(json, "gold");
+		// Electrum is new; older saves simply have none.
+		int electrum = json.has("electrum") ? getInt(json, "electrum") : 0;
 		int silver = getInt(json, "silver");
 		int copper = getInt(json, "copper");
 
@@ -259,7 +266,10 @@ public class Load
 			}
 		}
 
-		return new Inventory(platinum, gold, silver, copper, items, mainHand, offHand, armors);
+		Inventory inventory = new Inventory(platinum, gold, silver, copper, items, mainHand, offHand,
+				armors);
+		inventory.electrum = electrum;
+		return inventory;
 	}
 
 	private static Item findItem(String name)

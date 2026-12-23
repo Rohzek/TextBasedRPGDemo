@@ -37,8 +37,16 @@ public class Character
 	public int battles = 0;
 	/** Deepest dungeon floor reached (0 = never entered). */
 	public int deepestFloor = 0;
-	/** Bosses beaten, ever. Marta's stock improves as this grows. */
+	/** Bosses beaten, ever. Rose's shipments improve as this grows. */
 	public int bossesBeaten = 0;
+	/**
+	 * Paid Erika 2 gp for the inn room: access for THIS character's
+	 * lifetime. The stored items persist in the town save across
+	 * characters, but each new character pays again.
+	 */
+	public boolean innRoomAccess = false;
+	/** Where in town this character is standing (TownMap tile id). */
+	public String townTile = "gate";
 
 	public Character()
 	{
@@ -74,6 +82,8 @@ public class Character
 				this.inventory.copy(), this.battles);
 		copied.deepestFloor = this.deepestFloor;
 		copied.bossesBeaten = this.bossesBeaten;
+		copied.innRoomAccess = this.innRoomAccess;
+		copied.townTile = this.townTile;
 		return copied;
 	}
 
