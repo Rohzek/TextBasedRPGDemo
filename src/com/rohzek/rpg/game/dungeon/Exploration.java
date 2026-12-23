@@ -17,6 +17,7 @@ import com.rohzek.rpg.game.items.ItemPotion;
 import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.game.items.Weapon;
 import com.rohzek.rpg.util.GameIO;
+import com.rohzek.rpg.util.Style;
 import com.rohzek.rpg.util.Rng;
 import com.rohzek.rpg.util.Typewriter;
 import com.rohzek.rpg.util.savegame.RunSave;
@@ -46,6 +47,8 @@ public class Exploration
 	private int currentRoomId;
 	private int previousRoomId;
 	private boolean bossDefeated;
+	/** Direction the player entered the current room from (way back). */
+	private Direction enteredFrom;
 
 	public Exploration(GameIO io, Character character, Dungeon dungeon)
 	{
@@ -55,12 +58,24 @@ public class Exploration
 	public Exploration(GameIO io, Character character, Dungeon dungeon, int currentRoomId,
 			int previousRoomId, boolean bossDefeated)
 	{
+		this(io, character, dungeon, currentRoomId, previousRoomId, bossDefeated, null);
+	}
+
+	public Exploration(GameIO io, Character character, Dungeon dungeon, int currentRoomId,
+			int previousRoomId, boolean bossDefeated, Direction enteredFrom)
+	{
 		this.io = io;
 		this.character = character;
 		this.dungeon = dungeon;
 		this.currentRoomId = currentRoomId;
 		this.previousRoomId = previousRoomId;
 		this.bossDefeated = bossDefeated;
+		this.enteredFrom = enteredFrom;
+	}
+
+	public Direction enteredFrom()
+	{
+		return this.enteredFrom;
 	}
 
 	public Dungeon dungeon()
@@ -78,10 +93,26 @@ public class Exploration
 		return this.dungeon.room(this.currentRoomId);
 	}
 
+	/** Press-Enter pause + clear; skipped for non-terminal input. */
+	private boolean pauseAndClear()
+	{
+		if (!io.interactive())
+		{
+			return true;
+		}
+		Typewriter.Type("\nPress Enter to continue...", Style.COMMAND);
+		if (io.readLine() == null)
+		{
+			return false;
+		}
+		io.clearScreen();
+		return true;
+	}
+
 	private void autosave()
 	{
 		RunSave.of(this.character, this.dungeon, this.currentRoomId, this.previousRoomId,
-				this.bossDefeated).write();
+				this.bossDefeated, this.enteredFrom).write();
 	}
 
 	public Result run()
@@ -90,11 +121,12 @@ public class Exploration
 		room.visited = true;
 		this.character.deepestFloor = Math.max(this.character.deepestFloor, this.dungeon.floor);
 		autosave();
+		io.clearScreen();
 		describeRoom(room, true);
 
 		while (true)
 		{
-			Typewriter.Type("\nWhat would you like to do?");
+			Typewriter.Type("\nWhat would you like to do?", Style.COMMAND);
 			String input = io.readLine();
 			if (input == null)
 			{
@@ -102,11 +134,24 @@ public class Exploration
 				return Result.QUIT_SAVED;
 			}
 			CommandParser.Command command = CommandParser.parse(input);
+			if (command.type == CommandParser.Type.EMPTY)
+			{
+				continue;
+			}
 			Result result = handle(command);
 			if (result != null)
 			{
 				return result;
 			}
+			// Scene flow: the command's result stays readable until
+			// Enter, then the screen clears and the room is
+			// re-described fresh. Pauses are skipped for piped input.
+			if (!pauseAndClear())
+			{
+				autosave();
+				return Result.QUIT_SAVED;
+			}
+			describeRoom(current(), true);
 		}
 	}
 
@@ -119,7 +164,7 @@ public class Exploration
 		case EMPTY:
 			return null;
 		case LOOK:
-			describeRoom(room, true);
+			lookAround(room);
 			return null;
 		case SEARCH:
 			return search(room);
@@ -169,7 +214,7 @@ public class Exploration
 			return leave(room);
 		default:
 			Typewriter.Type("I don't understand \"" + command.argument
-					+ "\". Try one of these: " + actionList(room));
+					+ "\". Try one of these: " + actionList(room), Style.WARNING);
 			return null;
 		}
 	}
@@ -183,16 +228,24 @@ public class Exploration
 		io.setTitle("RPG " + RPGGame.VERSION + " -- Floor " + this.dungeon.floor + " -- "
 				+ this.character.name + " HP: " + this.character.health.current + "/"
 				+ this.character.health.max);
-		Typewriter.Type("\n-- Floor " + this.dungeon.floor + " --");
+		Typewriter.Type("\n-- Floor " + this.dungeon.floor + " --", Style.TITLE);
 		Typewriter.Type(room.description);
+		if (this.enteredFrom != null && room.exits.contains(this.enteredFrom))
+		{
+			Typewriter.Type("You entered from the " + this.enteredFrom.label
+					+ " (the way back).", Style.EXIT);
+		}
 		if (room.hasLiveEnemy() && !room.mimic)
 		{
-			Typewriter.Type(room.boss ? room.enemyName + " rises to meet you!"
-					: "A " + room.enemyName.toLowerCase(Locale.ROOT) + " lurks here, watching you.");
+			String weapon = room.enemyActions.isEmpty() ? ""
+					: " It carries a " + room.enemyActions.get(0).split("\\|")[0].toLowerCase(Locale.ROOT) + ".";
+			Typewriter.Type(room.boss ? room.enemyName + " rises to meet you!" + weapon
+					: "A " + room.enemyName.toLowerCase(Locale.ROOT) + " lurks here, watching you." + weapon,
+					Style.ENEMY);
 		}
 		if (room.npcName != null)
 		{
-			Typewriter.Type("Here you see " + room.npcName + ".");
+			Typewriter.Type("Here you see " + room.npcName + ".", Style.NPC);
 		}
 		if (!room.lootItems.isEmpty() || room.lootCopper > 0)
 		{
@@ -201,20 +254,75 @@ public class Exploration
 			{
 				visible.add(Money.describeCopper(room.lootCopper) + " in loose coins");
 			}
-			Typewriter.Type("You can see: " + String.join(", ", visible) + ".");
+			Typewriter.Type("You can see: " + String.join(", ", visible) + ".", Style.ITEM);
 		}
 		List<String> exits = new ArrayList<>();
 		for (Direction direction : Direction.values())
 		{
 			if (room.exits.contains(direction))
 			{
-				exits.add(direction.label);
+				exits.add(direction.label + (direction == this.enteredFrom ? " (back)" : ""));
 			}
 		}
-		Typewriter.Type("Exits: " + String.join(", ", exits) + ".");
+		Typewriter.Type("Exits: " + String.join(", ", exits) + ".", Style.EXIT);
 		if (full)
 		{
-			Typewriter.Type("Actions: " + actionList(room));
+			Typewriter.Type("Actions: " + actionList(room), Style.COMMAND);
+		}
+	}
+
+	/**
+	 * "look around": the detailed version. Seeded room detail plus
+	 * dynamic close-ups -- feature, enemy weapon, NPC, a hint that
+	 * something hidden might be here (without giving it away), and
+	 * what each exit feels like.
+	 */
+	private void lookAround(Room room)
+	{
+		Typewriter.Type("\nYou look around carefully.", Style.TITLE);
+		if (room.lookDescription != null && !room.lookDescription.isBlank())
+		{
+			Typewriter.Type(room.lookDescription);
+		} else
+		{
+			// Run saves from before look descriptions existed.
+			Typewriter.Type(room.description);
+		}
+		if (room.hasLiveEnemy() && !room.mimic)
+		{
+			String weapon = room.enemyActions.isEmpty() ? "its claws"
+					: "a " + room.enemyActions.get(0).split("\\|")[0].toLowerCase(Locale.ROOT);
+			Typewriter.Type("The " + room.enemyName.toLowerCase(Locale.ROOT) + " is armed with "
+					+ weapon + " -- only that, but it looks practiced. ("
+					+ room.enemyHp + " HP)", Style.ENEMY);
+		}
+		if (room.npcName != null)
+		{
+			Typewriter.Type("Up close: " + room.npcName
+					+ (room.npcTalked ? ", already spoken with." : ", waiting to see what you'll do."),
+					Style.NPC);
+		}
+		boolean hiddenHere = !room.hiddenItems.isEmpty() || room.hiddenCopper > 0;
+		if (hiddenHere && !(room.feature != null && room.feature.equals("chest")))
+		{
+			Typewriter.Type(room.searched
+					? "Something about this room still feels unfinished, as if you missed a spot."
+					: "One patch of floor/wall/shadow looks subtly wrong, as if disturbed long ago. "
+							+ "Searching might turn something up.", Style.WARNING);
+		} else if (room.searched)
+		{
+			Typewriter.Type("You've already searched here thoroughly.");
+		}
+		for (Direction direction : Direction.values())
+		{
+			if (room.exits.contains(direction))
+			{
+				Room next = this.dungeon.neighbor(room, direction);
+				String feel = next != null && next.visited ? "a way you've been"
+						: "unexplored dark";
+				String back = direction == this.enteredFrom ? " (the way back)" : "";
+				Typewriter.Type("To the " + direction.label + ": " + feel + back + ".", Style.EXIT);
+			}
 		}
 	}
 
@@ -262,7 +370,7 @@ public class Exploration
 
 	private void printHelp()
 	{
-		Typewriter.Type("\nCommands:");
+		Typewriter.Type("\nCommands:", Style.TITLE);
 		Typewriter.Type("  look / look around     describe the room again");
 		Typewriter.Type("  search                 hunt for hidden loot or secrets");
 		Typewriter.Type("  walk north (or n)      move; go/move and bare directions work too");
@@ -289,20 +397,20 @@ public class Exploration
 		Direction direction = Direction.parse(argument.replace("the ", "").trim());
 		if (direction == null)
 		{
-			Typewriter.Type("Walk which way? (" + exitLabels(current()) + ")");
+			Typewriter.Type("Walk which way? (" + exitLabels(current()) + ")", Style.WARNING);
 			return null;
 		}
 		Room next = this.dungeon.neighbor(current(), direction);
 		if (next == null)
 		{
-			Typewriter.Type("There's no exit to the " + direction.label + ".");
+			Typewriter.Type("There's no exit to the " + direction.label + ".", Style.WARNING);
 			return null;
 		}
 		this.previousRoomId = this.currentRoomId;
 		this.currentRoomId = next.id;
+		this.enteredFrom = direction.opposite();
 		next.visited = true;
 		autosave();
-		describeRoom(next, true);
 		return null;
 	}
 
@@ -340,12 +448,20 @@ public class Exploration
 			room.enemyHp = 0;
 			if (room.boss)
 			{
+				if (!this.bossDefeated)
+				{
+					this.character.bossesBeaten++;
+				}
 				this.bossDefeated = true;
 				autosave();
+				if (!pauseAndClear())
+				{
+					autosave();
+					return Result.QUIT_SAVED;
+				}
 				return bossChoice(room);
 			}
 			autosave();
-			describeRoom(room, true);
 			return null;
 		case DEFEAT:
 			return Result.DIED;
@@ -353,18 +469,26 @@ public class Exploration
 			autosave();
 			if (this.previousRoomId != this.currentRoomId)
 			{
+				Room from = current();
 				int fledFrom = this.currentRoomId;
 				this.currentRoomId = this.previousRoomId;
 				this.previousRoomId = fledFrom;
+				// The way back is the direction we just fled through.
+				for (Direction direction : Direction.values())
+				{
+					if (current().x + direction.dx == from.x && current().y + direction.dy == from.y)
+					{
+						this.enteredFrom = direction;
+					}
+				}
 				current().visited = true;
 				autosave();
 				Typewriter.Type("You flee back the way you came. The "
-						+ room.enemyName.toLowerCase(Locale.ROOT) + " remains behind you.");
-				describeRoom(current(), true);
+						+ room.enemyName.toLowerCase(Locale.ROOT) + " remains behind you.",
+						Style.WARNING);
 			} else
 			{
-				Typewriter.Type("There's nowhere to flee to!");
-				describeRoom(room, true);
+				Typewriter.Type("There's nowhere to flee to!", Style.WARNING);
 			}
 			return null;
 		default:
@@ -390,6 +514,7 @@ public class Exploration
 		enemy.hp = room.enemyHp;
 		enemy.ac = room.enemyAc;
 		enemy.xp = room.enemyXp;
+		enemy.attackBonus = room.enemyAttackBonus;
 		enemy.actions = new ArrayList<>();
 		for (String entry : room.enemyActions)
 		{
@@ -406,7 +531,13 @@ public class Exploration
 		}
 		if (enemy.actions.isEmpty())
 		{
-			enemy.actions = base.actions;
+			// Old run saves could store several actions; an enemy
+			// carries one weapon, so keep the first.
+			enemy.actions = new ArrayList<>(List.of(base.actions.get(0).copy()));
+		}
+		if (enemy.actions.size() > 1)
+		{
+			enemy.actions = new ArrayList<>(List.of(enemy.actions.get(0)));
 		}
 		enemy.inventory = new com.rohzek.rpg.game.character.Inventory();
 		for (String itemName : room.enemyLootItems)
@@ -426,7 +557,7 @@ public class Exploration
 		while (true)
 		{
 			Typewriter.Type("\nThe boss is dead. The way deeper yawns open, and the way out is yours.");
-			Typewriter.Type("[descend / leave / stay and explore]");
+			Typewriter.Type("[descend / leave / stay and explore]", Style.COMMAND);
 			String input = io.readLine();
 			if (input == null)
 			{
@@ -444,7 +575,6 @@ public class Exploration
 			}
 			if (choice.startsWith("stay") || choice.startsWith("explore") || choice.equals("look"))
 			{
-				describeRoom(room, true);
 				return null;
 			}
 			Typewriter.Type("Descend, leave, or stay and explore?");
@@ -469,11 +599,11 @@ public class Exploration
 		this.dungeon = Dungeon.generate(nextSeed, nextFloor);
 		this.currentRoomId = this.dungeon.startId;
 		this.previousRoomId = this.dungeon.startId;
+		this.enteredFrom = null;
 		this.bossDefeated = false;
 		this.character.deepestFloor = Math.max(this.character.deepestFloor, nextFloor);
 		current().visited = true;
 		autosave();
-		describeRoom(current(), true);
 		return null;
 	}
 
@@ -565,7 +695,7 @@ public class Exploration
 				if (item != null)
 				{
 					this.character.inventory.items.add(item.copy());
-					Typewriter.Type("Taken: " + item.name);
+					Typewriter.Type("Taken: " + item.name, Style.ITEM);
 				}
 			}
 			room.lootItems.clear();
@@ -594,16 +724,24 @@ public class Exploration
 				visible.add(item);
 			}
 		}
-		Item found = Items.findIn(visible, wanted);
+		Items.Match match = Items.matchIn(visible, wanted);
+		Item found = match.item;
 		if (found == null)
 		{
-			Typewriter.Type("You don't see \"" + argument + "\" here. Visible: "
-					+ String.join(", ", room.lootItems) + ".");
+			if (!match.ambiguous.isEmpty())
+			{
+				Typewriter.Type("Which one? " + joinNames(match.ambiguous)
+						+ " -- be more specific.", Style.WARNING);
+			} else
+			{
+				Typewriter.Type("You don't see \"" + argument + "\" here. Visible: "
+						+ String.join(", ", room.lootItems) + ".", Style.WARNING);
+			}
 			return;
 		}
 		room.lootItems.remove(found.name);
 		this.character.inventory.items.add(found.copy());
-		Typewriter.Type("Taken: " + found.name);
+		Typewriter.Type("Taken: " + found.name, Style.ITEM);
 	}
 
 	/**
@@ -674,16 +812,27 @@ public class Exploration
 
 	private Item findCarried(String name)
 	{
+		Items.Match match = matchCarried(name);
+		if (match.item == null && !match.ambiguous.isEmpty())
+		{
+			Typewriter.Type("Which one? " + joinNames(match.ambiguous)
+					+ " -- be more specific.", Style.WARNING);
+		}
+		return match.item;
+	}
+
+	private Items.Match matchCarried(String name)
+	{
 		if (name == null || name.isBlank())
 		{
-			return null;
+			return Items.matchIn(java.util.List.of(), name);
 		}
-		Item inPack = Items.findIn(this.character.inventory.items, name);
-		if (inPack != null)
+		Items.Match inPack = Items.matchIn(this.character.inventory.items, name);
+		if (inPack.found() || !inPack.ambiguous.isEmpty())
 		{
 			return inPack;
 		}
-		return Items.findIn(this.character.inventory.equipped(), name);
+		return Items.matchIn(this.character.inventory.equipped(), name);
 	}
 
 	private Result useFeature(Room room, Item item)
@@ -840,6 +989,7 @@ public class Exploration
 		ambush.enemyMaxHp = enemy.hp;
 		ambush.enemyAc = enemy.ac;
 		ambush.enemyXp = enemy.xp;
+		ambush.enemyAttackBonus = enemy.attackBonus;
 		for (EAction action : enemy.actions)
 		{
 			ambush.enemyActions.add(action.name + "|" + action.hit);
@@ -859,7 +1009,6 @@ public class Exploration
 			Typewriter.Type("You slip away into the dark.");
 		}
 		autosave();
-		describeRoom(room, true);
 		return null;
 	}
 
@@ -957,12 +1106,12 @@ public class Exploration
 
 	public static void printInventory(Character character)
 	{
-		Typewriter.Type("\nPurse: " + Money.describe(character.inventory));
+		Typewriter.Type("\nPurse: " + Money.describe(character.inventory), Style.CURRENCY);
 		List<Item> equipped = character.inventory.equipped();
 		Typewriter.Type("Equipped: " + (equipped.isEmpty() ? "nothing" : joinNames(equipped))
-				+ "  (AC " + character.recalculateAC() + ")");
+				+ "  (AC " + character.recalculateAC() + ")", Style.ITEM);
 		Typewriter.Type("Pack: " + (character.inventory.items.isEmpty() ? "empty"
-				: joinNames(character.inventory.items)));
+				: joinNames(character.inventory.items)), Style.ITEM);
 	}
 
 	public static void printCharacter(Character character)
@@ -994,10 +1143,18 @@ public class Exploration
 		{
 			wanted = wanted.replaceAll(" off ?hand$", "").trim();
 		}
-		Item item = Items.findIn(this.character.inventory.items, wanted);
+		Items.Match match = Items.matchIn(this.character.inventory.items, wanted);
+		Item item = match.item;
 		if (item == null)
 		{
-			Typewriter.Type("You don't have \"" + argument + "\" in your pack.");
+			if (!match.ambiguous.isEmpty())
+			{
+				Typewriter.Type("Which one? " + joinNames(match.ambiguous)
+						+ " -- be more specific.", Style.WARNING);
+			} else
+			{
+				Typewriter.Type("You don't have \"" + argument + "\" in your pack.", Style.WARNING);
+			}
 			return;
 		}
 		String message = offHand ? this.character.inventory.EquipOffHand(item)

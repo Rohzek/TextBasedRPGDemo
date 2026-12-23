@@ -86,10 +86,12 @@ class MerchantTest
 	@Test
 	void stockIsRealItems()
 	{
-		for (Item item : new Merchant().stock())
+		Character character = characterWith(0, 0, 0, 0);
+		for (Item item : new Merchant().stock(character))
 		{
 			assertTrue(item.value > 0, item.name);
 		}
-		assertTrue(new Merchant().stock().size() >= 20);
+		// Small stock, not the whole catalog (playtest note).
+		assertTrue(new Merchant().stock(character).size() <= 9);
 	}
 }

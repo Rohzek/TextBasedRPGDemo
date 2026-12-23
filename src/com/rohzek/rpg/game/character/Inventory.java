@@ -74,19 +74,47 @@ public class Inventory
 		return this.main_hand instanceof Weapon weapon && !weapon.name.isEmpty() ? weapon : null;
 	}
 
-	/** Total AC bonus from equipped armor pieces and an off-hand shield. */
+	/**
+	 * Total AC bonus from equipped armor and an off-hand shield.
+	 *
+	 * Playtest balance change: pieces no longer stack at full value
+	 * (eight leather pieces + a kite shield was +21, which nothing
+	 * could ever hit). The chest piece gives its full armor class
+	 * (leather 2, studded 3, iron 5 -- stronger materials and magic
+	 * later slot in here), every other piece adds +1 up to +3 total,
+	 * and a shield adds half its armor class, rounded up (wooden
+	 * buckler +1 ... iron greatshield +4). A full current-best set
+	 * is about +12 over unarmored, leaving real headroom above it.
+	 */
 	public int armorClassBonus()
 	{
 		int bonus = 0;
+		int otherPieces = 0;
 		for (Armor piece : this.armor)
 		{
-			bonus += piece.armorClass;
+			if (piece.slot == Armor.ArmorSlot.CHEST)
+			{
+				bonus += piece.armorClass;
+			} else
+			{
+				otherPieces++;
+			}
 		}
+		bonus += Math.min(3, otherPieces);
 		if (this.off_hand instanceof Shield shield)
 		{
-			bonus += shield.armorClass;
+			bonus += (shield.armorClass + 1) / 2;
 		}
 		return bonus;
+	}
+
+	/** AC bonus of a hypothetical set, for the combat-test loadout. */
+	public static int armorClassBonusOf(java.util.List<Armor> pieces, Shield shield)
+	{
+		Inventory probe = new Inventory();
+		probe.armor = new ArrayList<>(pieces);
+		probe.off_hand = shield == null ? Items.NOTHING : shield;
+		return probe.armorClassBonus();
 	}
 
 	/**
@@ -183,7 +211,7 @@ public class Inventory
 	{
 		String wanted = what == null ? "" : what.trim().toLowerCase();
 		if (wanted.equals("main hand") || wanted.equals("main") || wanted.equals("weapon")
-				|| this.main_hand.name.equalsIgnoreCase(wanted))
+				|| Items.matchIn(java.util.List.of(this.main_hand), wanted).found())
 		{
 			if (this.main_hand.name.isEmpty())
 			{
@@ -195,7 +223,7 @@ public class Inventory
 			return "You put away the " + name + ".";
 		}
 		if (wanted.equals("off hand") || wanted.equals("off") || wanted.equals("shield")
-				|| this.off_hand.name.equalsIgnoreCase(wanted))
+				|| Items.matchIn(java.util.List.of(this.off_hand), wanted).found())
 		{
 			if (this.off_hand.name.isEmpty())
 			{
@@ -208,7 +236,8 @@ public class Inventory
 		}
 		for (Armor piece : new ArrayList<>(this.armor))
 		{
-			if (piece.name.equalsIgnoreCase(wanted) || piece.slot.name().equalsIgnoreCase(wanted))
+			if (Items.matchIn(java.util.List.of(piece), wanted).found()
+					|| piece.slot.name().equalsIgnoreCase(wanted))
 			{
 				this.armor.remove(piece);
 				this.items.add(piece);

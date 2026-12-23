@@ -10,7 +10,7 @@ homes in mind:
 2. **A web version** — planned as a TypeScript port playable in the browser
    on [rohzek.com](https://rohzek.com). See [docs/WEB_PORT.md](docs/WEB_PORT.md).
 
-As of 0.1.0-alpha the dungeon is playable: character generation (race,
+As of 0.1.1-alpha the dungeon is playable: character generation (race, age,
 class, god, alignment, languages, stats), a town with a merchant, and
 randomly generated dungeon floors you explore Zork-style -- rooms with
 descriptions, hidden loot, feature interactions, NPCs, and a boss guarding
@@ -44,6 +44,8 @@ your wits will have to do.
 
 The loop: **town** (merchant buys at item value, sells your loot back at
 half; equip/unequip gear; rest) -> **enter the dungeon** -> explore ->
+Marta's stock is small at first -- basics only -- and improves each time
+you beat a boss, so the good gear has to be earned.
 **kill the boss** -> choose to **descend** to a harder floor (small rest
 heal) or **leave** and bank your loot, money, and XP in town.
 
@@ -66,7 +68,7 @@ In town: `merchant`, `equip`, `inventory`, `character`, `dungeon`,
 In the dungeon (each room lists its actions; `help` shows all):
 
 ```
-look / look around     describe the room again
+look / look around     a closer, more detailed look at the room
 search                 hunt for hidden loot or secrets
 walk north (or n)      move; go/move and bare directions work too
 take <item>            pick up visible loot (take all works)
@@ -82,10 +84,31 @@ descend / leave        after the boss: go deeper, or bank your loot
 save / quit            save the run and stop; resume later
 ```
 
-Combat is the original tested system (Attack / Heal / Run): attacks use
-your equipped weapon, AC comes from equipped armor and shield (10 + Dex
-modifier unarmored), Heal drinks your weakest healing potion, and Run
-flees to the previous room with the enemy still alive.
+Combat (Attack / Heal / Run) is tuned **hard**: attacks use your equipped
+weapon (damage adds your Strength modifier), AC comes from equipped armor
+and shield (10 + Dex modifier unarmored; pieces stack with diminishing
+returns), enemies roll d20 + their attack bonus against your AC and deal
+their weapon's damage, Heal drinks your weakest healing potion, and Run
+flees to the previous room with the enemy still alive. Every enemy
+carries exactly one weapon. See [docs/BALANCE.md](docs/BALANCE.md) for
+the numbers and the headroom left for stronger gear and magic.
+
+Scenes pause for Enter and clear between rooms, town, merchant, and
+combat, and each room tells you which direction you entered from (the
+way back). Item names are forgiving: `buy leather breastplate`,
+`buy breast plate`, and `buy 3` all work, and ambiguous names ask
+which one you meant.
+
+### Color
+
+Text is color-coded by meaning on terminals that support it (Windows
+Terminal, Linux, Pi): titles bold cyan, exits bold green, loot yellow,
+money/prices gold, enemies bold red, NPCs magenta, damage taken red vs
+dealt green, healing bold green, XP bright magenta, commands cyan,
+warnings bold yellow. Body text stays default, and meaning is never
+carried by color alone. Legacy `cmd.exe` and piped output get no escape
+codes at all. Set `"color": false` in settings.json or the `NO_COLOR`
+environment variable to turn it off.
 
 ### Launcher scripts
 
@@ -123,13 +146,16 @@ them somewhere else.
 ```json
 {
   "measurements": "imperial",
-  "type_speed": 20
+  "type_speed": 20,
+  "color": true
 }
 ```
 
 `measurements` is `imperial` or `metric` (height/weight display).
 `type_speed` is the typewriter delay in milliseconds per character; set it
-to `0` for instant text. An example save and settings file are in
+to `0` for instant text. `color` toggles semantic text color (default on
+where the terminal supports it; `NO_COLOR` in the environment wins).
+Older settings files without a key keep the default. An example save and settings file are in
 [`examples/`](examples/) — copy `Erika.char` into your `characters/` folder
 to load that character.
 
@@ -165,9 +191,8 @@ are what make the web port a port instead of a rewrite.
 
 ## Known issues / next phases
 
-1. **Dungeon phase 2**: deeper NPCs, merchant stock tiers by deepest
-   floor, more feature interactions and room content, balance tuning from
-   playtesting.
+1. **Dungeon phase 2**: deeper NPCs, more feature interactions and room
+   content, stronger gear/magic tiers, balance tuning from playtesting.
 2. **Port the engine to TypeScript** for rohzek.com (see docs/WEB_PORT.md).
 3. Smaller known quirks, preserved on purpose during cleanup because fixing
    them changes game balance: racial stat bonuses currently have no effect

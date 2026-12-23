@@ -71,3 +71,20 @@ The recovered generator's bugs -- `MakePath` stair-stepping off the grid,
 straight sections linking rooms to themselves, hard-coded size 10, rooms
 with no contents -- were fixed by replacing generation and `Room`
 wholesale in phase 1. The old code is in git history if ever needed.
+
+## Playtest fixes (0.1.1-alpha)
+
+- **Semantic styles**: output lines carry a `util/Style` (title, exit,
+  item, currency, enemy, npc, damage taken/dealt, healing, xp,
+  command, warning, price). The web terminal maps styles to CSS
+  classes; ConsoleIO maps them to ANSI only on VT-capable terminals.
+  Meaning is never color-only.
+- **Scene flow**: pauses/clears are driven by `GameIO.interactive()`
+  and `clearScreen()`; the web UI can render a "continue" affordance
+  or auto-advance. Piped input skips pauses entirely.
+- **State additions** (all backward-compatible JSON): `bosses_beaten`
+  in the .char (merchant tiers), `entered_from` and per-room
+  `look_description` / `enemy_attack_bonus` in the .run. Enemies
+  store exactly one action (their one weapon).
+- **Balance** is documented in docs/BALANCE.md; the port must match
+  the enemy d20-attack model and diminishing armor stacking.

@@ -465,6 +465,7 @@ public class Dungeon
 			if (room.kind == Kind.START || room.kind == Kind.BOSS)
 			{
 				room.description = describe(room, dungeon.floor, random);
+				room.lookDescription = describeLook(room, random);
 				continue;
 			}
 			boolean gentle = nextToStart.contains(room.id);
@@ -507,6 +508,7 @@ public class Dungeon
 				break;
 			}
 			room.description = describe(room, dungeon.floor, random);
+			room.lookDescription = describeLook(room, random);
 		}
 	}
 
@@ -547,6 +549,7 @@ public class Dungeon
 		room.enemyMaxHp = enemy.hp;
 		room.enemyAc = enemy.ac;
 		room.enemyXp = enemy.xp;
+		room.enemyAttackBonus = enemy.attackBonus;
 		room.enemyActions = new ArrayList<>();
 		for (EAction action : enemy.actions)
 		{
@@ -666,6 +669,81 @@ public class Dungeon
 			return "An iron-bound chest sits against the far wall, lid shut tight.";
 		default:
 			return "Something here catches your eye.";
+		}
+	}
+
+	private static final String[] LOOK_ATMOSPHERE =
+	{ "Dust hangs in the air, undisturbed for years until you arrived.",
+			"Your footsteps sound too loud here, and then too quiet.",
+			"The stone is cold through your boots. Something lived here once, or died here.",
+			"Faint scratches and old stains tell a story you'd rather not finish reading.",
+			"The dark beyond your light feels occupied, even when it isn't.",
+			"A smell of iron and wet earth clings to everything." };
+
+	private static final String[] LOOK_DETAILS =
+	{ "In one corner, a previous visitor's pack has rotted into the floorboards of history.",
+			"Someone chalked a tally on the wall. It stops at eleven.",
+			"A rusted sconce still holds the stub of a candle, burned to nothing.",
+			"Mouse bones and a single lost coin sit in a crack by the wall.",
+			"The mortar between the stones is newer in one patch, as if repaired in a hurry.",
+			"Old boot prints cross the dust, none of them fresh." };
+
+	/** The "look around" text: seeded, stable, more than entry gives. */
+	static String describeLook(Room room, Random random)
+	{
+		StringBuilder text = new StringBuilder();
+		if (room.kind == Kind.START)
+		{
+			text.append("Daylight falls down the stairs behind you, already feeling far away. "
+					+ "Boot prints in the dust go in. Fewer come back out.");
+			return text.toString();
+		}
+		if (room.kind == Kind.BOSS)
+		{
+			text.append("Trophies line the walls: bent shields, a snapped spear, helmets with "
+					+ "the dents still in them. The floor is swept clean in a wide circle, "
+					+ "like a dueling ring. Whatever rules here expects challengers.");
+			return text.toString();
+		}
+		text.append(LOOK_ATMOSPHERE[random.nextInt(LOOK_ATMOSPHERE.length)]).append(' ');
+		if (room.feature != null)
+		{
+			text.append(featureCloseUp(room.feature)).append(' ');
+		}
+		text.append(LOOK_DETAILS[random.nextInt(LOOK_DETAILS.length)]);
+		return text.toString().trim();
+	}
+
+	static String featureCloseUp(String feature)
+	{
+		switch (feature)
+		{
+		case "cracked wall":
+			return "Up close, the crack in the wall is deep and dark, and the stones around it "
+					+ "sound hollow when you tap them. Something could be hidden back there.";
+		case "rubble pile":
+			return "The rubble is mostly fallen ceiling, but a few stones look stacked, "
+					+ "as if someone buried something and meant to come back.";
+		case "statue":
+			return "The statue's face has been worn smooth by centuries of hands touching it "
+					+ "for luck. Its base is cracked, and the crack is newer than the statue.";
+		case "fountain":
+			return "Coins glint at the bottom of the fountain basin, green with age. "
+					+ "The water smells faintly of copper and rain.";
+		case "altar":
+			return "The altar's offering bowl is empty but polished by use. "
+					+ "Whatever answers here, it has been fed before.";
+		case "shelves":
+			return "Most of the jars are empty or worse, but the shelves are deep, "
+					+ "and the back row is hidden in shadow.";
+		case "bones":
+			return "The bones are old and gnawed. One skeleton still wears a belt, "
+					+ "and belts have pouches.";
+		case "chest":
+			return "The chest's iron bands are oiled and its lock is clean -- "
+					+ "someone maintains it, or something pretends to be maintained.";
+		default:
+			return "It rewards a closer look.";
 		}
 	}
 }

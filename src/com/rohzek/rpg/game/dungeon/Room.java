@@ -30,6 +30,8 @@ public class Room
 	public String feature;
 	/** Seeded template description; stable on revisit and after reload. */
 	public String description = "";
+	/** Extra seeded detail shown only by "look around". */
+	public String lookDescription = "";
 
 	// Enemy (COMBAT, BOSS, or a mimic hiding in a chest feature).
 	public String enemyName;
@@ -40,6 +42,7 @@ public class Room
 	public int enemyMaxHp;
 	public int enemyAc;
 	public int enemyXp;
+	public int enemyAttackBonus;
 	/** "ActionName|hitDice" entries, already floor-scaled. */
 	public List<String> enemyActions = new ArrayList<>();
 	public List<String> enemyLootItems = new ArrayList<>();

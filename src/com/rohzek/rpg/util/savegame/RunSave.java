@@ -41,6 +41,8 @@ public final class RunSave
 	public boolean bossDefeated;
 	public int currentRoomId;
 	public int previousRoomId;
+	/** Direction the player entered the current room from, or null. */
+	public Direction enteredFrom;
 	public Character character;
 	public Dungeon dungeon;
 
@@ -51,12 +53,19 @@ public final class RunSave
 	public static RunSave of(Character character, Dungeon dungeon, int currentRoomId, int previousRoomId,
 			boolean bossDefeated)
 	{
+		return of(character, dungeon, currentRoomId, previousRoomId, bossDefeated, null);
+	}
+
+	public static RunSave of(Character character, Dungeon dungeon, int currentRoomId, int previousRoomId,
+			boolean bossDefeated, Direction enteredFrom)
+	{
 		RunSave run = new RunSave();
 		run.seed = dungeon.seed;
 		run.floor = dungeon.floor;
 		run.bossDefeated = bossDefeated;
 		run.currentRoomId = currentRoomId;
 		run.previousRoomId = previousRoomId;
+		run.enteredFrom = enteredFrom;
 		run.character = character;
 		run.dungeon = dungeon;
 		return run;
@@ -176,6 +185,7 @@ public final class RunSave
 		json.addProperty("boss_defeated", this.bossDefeated);
 		json.addProperty("current_room", this.currentRoomId);
 		json.addProperty("previous_room", this.previousRoomId);
+		json.addProperty("entered_from", this.enteredFrom == null ? null : this.enteredFrom.name());
 		json.add("character", JsonParser.parseString(Save.toJson(this.character)));
 		json.add("dungeon", dungeonToJson(this.dungeon));
 		Gson gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
@@ -193,6 +203,8 @@ public final class RunSave
 			run.bossDefeated = json.get("boss_defeated").getAsBoolean();
 			run.currentRoomId = json.get("current_room").getAsInt();
 			run.previousRoomId = json.get("previous_room").getAsInt();
+			String entered = getNullableString(json, "entered_from");
+			run.enteredFrom = entered == null ? null : Direction.valueOf(entered);
 			run.character = Load.fromJson(json.getAsJsonObject("character").toString());
 			run.dungeon = dungeonFromJson(json.getAsJsonObject("dungeon"));
 			if (run.character == null || run.dungeon == null || run.dungeon.room(run.currentRoomId) == null)
@@ -256,6 +268,7 @@ public final class RunSave
 		json.addProperty("kind", room.kind.name());
 		json.addProperty("feature", room.feature);
 		json.addProperty("description", room.description);
+		json.addProperty("look_description", room.lookDescription);
 		json.addProperty("enemy_name", room.enemyName);
 		json.addProperty("enemy_base_name", room.enemyBaseName);
 		json.addProperty("boss", room.boss);
@@ -264,6 +277,7 @@ public final class RunSave
 		json.addProperty("enemy_max_hp", room.enemyMaxHp);
 		json.addProperty("enemy_ac", room.enemyAc);
 		json.addProperty("enemy_xp", room.enemyXp);
+		json.addProperty("enemy_attack_bonus", room.enemyAttackBonus);
 		json.add("enemy_actions", stringArray(room.enemyActions));
 		json.add("enemy_loot_items", stringArray(room.enemyLootItems));
 		json.addProperty("enemy_loot_copper", room.enemyLootCopper);
@@ -291,6 +305,8 @@ public final class RunSave
 		room.kind = Room.Kind.valueOf(json.get("kind").getAsString());
 		room.feature = getNullableString(json, "feature");
 		room.description = getNullableString(json, "description");
+		String look = getNullableString(json, "look_description");
+		room.lookDescription = look == null ? "" : look;
 		room.enemyName = getNullableString(json, "enemy_name");
 		room.enemyBaseName = getNullableString(json, "enemy_base_name");
 		room.boss = json.get("boss").getAsBoolean();
@@ -299,6 +315,7 @@ public final class RunSave
 		room.enemyMaxHp = json.get("enemy_max_hp").getAsInt();
 		room.enemyAc = json.get("enemy_ac").getAsInt();
 		room.enemyXp = json.get("enemy_xp").getAsInt();
+		room.enemyAttackBonus = json.has("enemy_attack_bonus") ? json.get("enemy_attack_bonus").getAsInt() : 2;
 		room.enemyActions = stringList(json.getAsJsonArray("enemy_actions"));
 		room.enemyLootItems = stringList(json.getAsJsonArray("enemy_loot_items"));
 		room.enemyLootCopper = json.get("enemy_loot_copper").getAsInt();
