@@ -209,7 +209,7 @@ export class TownDialogue {
   /** Pick a line for the situation, addressed to the character by name. */
   static line(npc: TownNpc, situation: Situation, town: Town, characterName: string): string {
     if (npc.ordinal() >= TownDialogue.LINES.length) {
-      // Ali and Mousey: fourth-wall aware, character by name.
+      // Ali, Mousey, Lamp, Skye: fourth-wall aware, by name.
       let text: string;
       switch (npc) {
         case TownNpc.ALI:
@@ -283,6 +283,35 @@ export class TownDialogue {
               text = "\"{name}! Sit, sit. Mind the bottle. I was a bard once, "
                 + "you know. Still am, on the good nights. Spare a coin, and "
                 + "I'll tell you something true.\"";
+              break;
+          }
+          break;
+        case TownNpc.SKYE:
+          switch (situation) {
+            case Situation.CAUGHT_STEALING:
+              text = "\"Hands off the blanket, {name}. I inventory "
+                + "corpses for a living. I will notice a thief.\"";
+              break;
+            case Situation.DEFUSED:
+              text = "\"Fine, {name}. Scimitar down. Prices up. "
+                + "The ledger records both.\"";
+              break;
+            case Situation.DEAD_PLACE:
+              text = "The blanket at the gate is empty. Skye is gone, "
+                + "and nobody recovers the fallen anymore.";
+              break;
+            case Situation.LOW_OPINION:
+              text = "\"{name}. Prices reflect recent events. "
+                + "Recovery is risky; so is trusting you.\"";
+              break;
+            case Situation.NEW_FACE_AFTER_DEATH:
+              text = "\"Well, {name}. {lastDeath} came down "
+                + "these stairs with a full pack. Some of it came back up. "
+                + "It's on the blanket, priced.\"";
+              break;
+            default:
+              text = "\"{name}. Skye. I keep the blanket by the stairs -- "
+                + "what comes back up, and what it costs to have it back.\"";
               break;
           }
           break;

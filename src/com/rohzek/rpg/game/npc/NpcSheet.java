@@ -54,6 +54,8 @@ public class NpcSheet
 	/** STR DEX CON INT WIS CHA */
 	public int[] stats = new int[6];
 	public String alignment;
+	/** Pronouns ("they/them" for Skye); empty when unspecified. */
+	public String pronouns = "";
 	public int stealDc;
 	public String blurb = "";
 
@@ -377,6 +379,10 @@ public class NpcSheet
 		sheet.append("\nWearing: ").append(String.join(", ", gearNames()));
 		sheet.append("\n").append(Proficiencies.describe(className));
 		sheet.append("\n").append(abilitiesText());
+		if (!pronouns.isBlank())
+		{
+			sheet.append("\nPronouns: ").append(pronouns);
+		}
 		sheet.append("\nOpinion of you: ").append(opinionLabel(opinion));
 		if (!blurb.isBlank())
 		{

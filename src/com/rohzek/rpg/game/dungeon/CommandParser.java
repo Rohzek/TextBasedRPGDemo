@@ -13,7 +13,7 @@ public final class CommandParser
 	public enum Type
 	{
 		LOOK, SEARCH, WALK, TAKE, USE, TALK, FIGHT, INVENTORY, CHARACTER, EQUIP, UNEQUIP,
-		HELP, SAVE, QUIT, DESCEND, LEAVE, BACK, SETTINGS, LAY_ON_HANDS, RECOVER, STEAL, GIVE, HEAL, CAST, MAP, UNKNOWN, EMPTY
+		HELP, SAVE, QUIT, DESCEND, LEAVE, BACK, SETTINGS, LAY_ON_HANDS, RECOVER, STEAL, GIVE, HEAL, CAST, MAP, QUESTS, BUY, UNKNOWN, EMPTY
 	}
 
 	public static final class Command
@@ -71,6 +71,22 @@ public final class CommandParser
 		if (text.equals("map"))
 		{
 			return new Command(Type.MAP, "", null);
+		}
+
+		// Quest journal / board commands work in the dungeon too;
+		// accept is town-only, turn-in reaches Skye at the entrance.
+		if (text.equals("quests") || text.equals("journal")
+				|| text.equals("quest log") || text.equals("quest")
+				|| text.startsWith("accept ") || text.equals("accept")
+				|| text.startsWith("abandon ") || text.equals("abandon")
+				|| text.startsWith("turn in ") || text.equals("turn in")
+				|| text.startsWith("turnin ") || text.equals("turnin"))
+		{
+			return new Command(Type.QUESTS, text, null);
+		}
+		if (verb.equals("buy") || text.equals("buyback") || text.equals("skye"))
+		{
+			return new Command(Type.BUY, text, null);
 		}
 
 		if (text.equals("recover") || text.equals("arcane recovery"))

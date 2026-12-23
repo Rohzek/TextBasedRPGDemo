@@ -211,7 +211,18 @@ public class Items
 				new Item("Lute", 35.0D, 2.0F),
 				// Lamp the wandering drunk's whole estate, roughly.
 				new Item("Cracked Lute", 6.0D, 2.0F),
-				new Item("Bottle of Cheap Wine", 1.0D, 1.0F));
+				new Item("Bottle of Cheap Wine", 1.0D, 1.0F),
+				// Skye the Recovery Broker's ledger of the fallen.
+				new Item("Ledger of the Fallen", 10.0D, 2.0F),
+				// Quest items (bounty board): guaranteed dungeon spawns
+				// while their quest is active; Rose refuses to buy them
+				// and Skye never stocks them (see game/quest/Quests).
+				new Item("Gleaming Ore", 8.0D, 2.0F),
+				new Item("Stolen Coin Pouch", 5.0D, 1.0F),
+				new Item("Sealed Scroll", 10.0D, 1.0F),
+				new Item("Dusty Tome", 15.0D, 3.0F),
+				new Item("Lute String", 2.0D, 0.1F),
+				new Item("Torn Ledger Page", 1.0D, 0.1F));
 
 	}
 

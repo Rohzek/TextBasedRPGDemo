@@ -83,10 +83,23 @@ export class TownNpc {
     "Lamp was a bard once, and on good nights still is. The town "
     + "keeps him the way it keeps the well: mostly by not "
     + "thinking about it.");
+  // Skye has no building either: they keep a blanket stall at the
+  // town gate, beside the dungeon stairs, and -- mid-run -- at the
+  // dungeon entrance room, where returning to them never ends the
+  // run. They recover what dead characters carried and sell it
+  // back to whoever comes next. They/them, always.
+  static readonly SKYE = new TownNpc(6, "Skye", "the Recovery Broker", "Half-Elf", "Ranger", 5, 40, 300, "Scimitar",
+    ["Studded Leather Breastplate", "Studded Leather Greaves",
+      "Studded Leather Boots"],
+    "Leather Buckler", ["Ledger of the Fallen", "Small Potion of Healing"],
+    [13, 17, 14, 13, 16, 14], 15,
+    "Skye goes down after the fighting stops and brings back what "
+    + "the dead were carrying. They keep a ledger of the fallen, "
+    + "price everything at a markup, and never, ever guess at a name.");
 
   private static readonly VALUES: TownNpc[] = [
     TownNpc.ROSE, TownNpc.ELIOR, TownNpc.ERIKA,
-    TownNpc.ALI, TownNpc.MOUSEY, TownNpc.LAMP,
+    TownNpc.ALI, TownNpc.MOUSEY, TownNpc.LAMP, TownNpc.SKYE,
   ];
 
   static values(): TownNpc[] {
@@ -144,6 +157,16 @@ export class TownNpc {
     return this.name + " " + this.title;
   }
 
+  /** Pronouns, for sheets and dialogue. Skye is they/them, always. */
+  pronouns(): string {
+    switch (this) {
+      case TownNpc.ROSE: case TownNpc.ERIKA: case TownNpc.MOUSEY: return "she/her";
+      case TownNpc.ELIOR: case TownNpc.ALI: case TownNpc.LAMP: return "he/him";
+      case TownNpc.SKYE: return "they/them";
+      default: return "they/them";
+    }
+  }
+
   /** 5e alignment. Erika is Lawful Good -- a paladin whose oath holds. */
   alignment(): string {
     switch (this) {
@@ -153,6 +176,7 @@ export class TownNpc {
       case TownNpc.ALI: return "Neutral Good";
       case TownNpc.MOUSEY: return "Lawful Good";
       case TownNpc.LAMP: return "Chaotic Neutral";
+      case TownNpc.SKYE: return "True Neutral";
       default: return "True Neutral";
     }
   }
@@ -245,6 +269,7 @@ export class TownNpc {
     }
     sheet += "\nWearing: " + this.gearNames().join(", ");
     sheet += "\n" + this.abilitiesText();
+    sheet += "\nPronouns: " + this.pronouns();
     sheet += "\nOpinion of you: " + Town.opinionLabel(opinion);
     sheet += "\n" + this.blurb;
     return sheet;
@@ -265,6 +290,7 @@ export class TownNpc {
     sheet.carriedNames = [...this.carriedNames];
     sheet.stats = [...this.stats];
     sheet.alignment = this.alignment();
+    sheet.pronouns = this.pronouns();
     sheet.stealDc = this.stealDc;
     sheet.blurb = this.blurb;
     return sheet;

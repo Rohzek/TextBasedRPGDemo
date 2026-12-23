@@ -171,7 +171,18 @@ export class Items
 					new Item("Lute", 35.0, 2.0),
 					// Lamp the wandering drunk's whole estate, roughly.
 					new Item("Cracked Lute", 6.0, 2.0),
-					new Item("Bottle of Cheap Wine", 1.0, 1.0)];
+					new Item("Bottle of Cheap Wine", 1.0, 1.0),
+					// Skye the Recovery Broker's ledger of the fallen.
+					new Item("Ledger of the Fallen", 10.0, 2.0),
+					// Quest items (bounty board): guaranteed dungeon spawns
+					// while their quest is active; Rose refuses to buy them
+					// and Skye never stocks them (see game/quest/Quests).
+					new Item("Gleaming Ore", 8.0, 2.0),
+					new Item("Stolen Coin Pouch", 5.0, 1.0),
+					new Item("Sealed Scroll", 10.0, 1.0),
+					new Item("Dusty Tome", 15.0, 3.0),
+					new Item("Lute String", 2.0, 0.1),
+					new Item("Torn Ledger Page", 1.0, 0.1)];
 
 	private constructor()
 	{

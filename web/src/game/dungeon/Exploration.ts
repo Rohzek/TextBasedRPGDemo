@@ -32,6 +32,10 @@ import { DungeonDialogue } from "../npc/DungeonDialogue.js";
 import type { DungeonContext } from "../npc/DungeonDialogue.js";
 import { NpcRegistry } from "../npc/NpcRegistry.js";
 import { Town } from "../town/Town.js";
+import { TownConversation } from "../town/TownConversation.js";
+import { TownDialogue } from "../town/TownDialogue.js";
+import { TownNpc } from "../town/TownNpc.js";
+import { Quests } from "../quest/Quests.js";
 import { Units } from "../../util/Units.js";
 import { CommandParser } from "./CommandParser.js";
 import { Direction } from "./Direction.js";
@@ -61,6 +65,11 @@ export class Exploration {
   private bossDefeatedField: boolean;
   /** Direction the player entered the current room from (way back). */
   private enteredFromField: Direction | null;
+  /**
+   * The persistent town, for quests and Skye at the entrance.
+   * Null in isolated tests: quest/Skye hooks simply stay quiet.
+   */
+  private townField: Town | null = null;
 
   constructor(
     io: GameIO,
@@ -82,6 +91,23 @@ export class Exploration {
 
   enteredFrom(): Direction | null {
     return this.enteredFromField;
+  }
+
+  /** Attach the town (quests, Skye). Call before run(). */
+  setTown(town: Town): void {
+    this.townField = town;
+  }
+
+  /** Skye stands in the entrance room of every floor, alive permitting. */
+  private skyeHere(room: Room): boolean {
+    return this.townField != null && this.townField.alive(TownNpc.SKYE)
+      && room.kind === Room.Kind.START;
+  }
+
+  private async printQuestMessages(messages: string[]): Promise<void> {
+    for (const message of messages) {
+      await Typewriter.Type(message, Style.XP);
+    }
   }
 
   dungeon(): Dungeon {
@@ -182,6 +208,13 @@ export class Exploration {
     if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()) {
       actions.push("take all");
     }
+    if (this.skyeHere(room)) {
+      actions.push("talk to Skye");
+      actions.push("buyback");
+    }
+    if (this.townField != null) {
+      actions.push("quests");
+    }
     if (this.bossDefeatedField && room.kind === Room.Kind.BOSS) {
       actions.push("descend");
       actions.push("leave");
@@ -201,8 +234,17 @@ export class Exploration {
 
   async run(): Promise<Exploration.Result> {
     const room = this.current();
+    const firstEntry = !room.visited;
     room.visited = true;
     this.character.deepestFloor = Math.max(this.character.deepestFloor, this.dungeonField.floor);
+    if (this.townField != null) {
+      Quests.placeQuestItems(this.townField, this.dungeonField, this.character);
+      if (firstEntry) {
+        await this.printQuestMessages(Quests.event(this.townField, this.character,
+          "EXPLORE", "", 1));
+      }
+      await this.printQuestMessages(Quests.refreshProgress(this.townField, this.character));
+    }
     this.autosave();
     this.io.clearScreen();
     await this.describeRoom(room, true);
@@ -323,6 +365,12 @@ export class Exploration {
         await this.castExploration(room, command.argument);
         this.autosave();
         return null;
+      case CommandParser.Type.QUESTS:
+        await this.questCommand(room, command.argument);
+        this.autosave();
+        return null;
+      case CommandParser.Type.BUY:
+        return this.buyFromSkye(room, command.argument);
       case CommandParser.Type.MAP:
         this.io.clearScreen();
         // Explicit request shows the map even while show_map is off.
@@ -431,6 +479,35 @@ export class Exploration {
       choices.push({ kind: "spell", label: spell,
         command: "cast " + spell.toLowerCase() });
     }
+    if (this.skyeHere(room) && this.townField != null) {
+      choices.push({ kind: "npc", label: TownNpc.SKYE.fullName(),
+        command: "talk to skye",
+        detail: Town.opinionLabel(this.townField.opinion(TownNpc.SKYE)) });
+      for (const name of this.townField.skyeStock) {
+        const item = Items.byName(name);
+        if (item != null) {
+          const price = this.townField.skyePriceCopper(item);
+          const afford =
+            this.character.inventory.coins().totalCopper() >= price;
+          choices.push({ kind: "buyback", label: item.name,
+            command: "buy " + item.name.toLowerCase(),
+            detail: Money.describeCopper(price),
+            disabled: !afford,
+            disabledReason: afford ? undefined : "can't afford it" });
+        }
+      }
+      for (const quest of this.townField.activeQuests) {
+        if (quest.complete() && quest.giver === TownNpc.SKYE.name
+          && quest.acceptedBy === this.character.name) {
+          choices.push({ kind: "quest", label: "Turn in: " + quest.title,
+            command: "turn in " + quest.title.toLowerCase(), detail: "to Skye" });
+        }
+      }
+    }
+    if (this.townField != null) {
+      choices.push({ kind: "quest", label: "Quest log", command: "quests",
+        detail: this.townField.activeQuests.length + " active" });
+    }
     this.io.setContextChoices?.(choices);
   }
 
@@ -508,6 +585,13 @@ export class Exploration {
           Style.WARNING,
         );
       }
+    }
+    if (this.skyeHere(room) && this.townField != null) {
+      await Typewriter.Type("Skye the Recovery Broker is here by the stairs, blanket "
+        + "spread" + (this.townField.skyeStock.length === 0 ? " and bare."
+            : ": " + this.townField.skyeStock.join(", ") + ".")
+        + " Returning here to talk or buy does not end the run. "
+        + "('talk to Skye', 'buy <item>')", Style.NPC);
     }
     if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()) {
       const visible: string[] = [...room.lootItems];
@@ -671,6 +755,16 @@ export class Exploration {
         ),
       );
     }
+    if (this.skyeHere(room) && this.townField != null) {
+      targets.push(
+        new Examine.Target(
+          TownNpc.SKYE.fullName(),
+          ["Skye", "broker", "recovery broker", "blanket"],
+          TownNpc.SKYE.sheet(this.townField.state(TownNpc.SKYE).currentHp,
+            this.townField.opinion(TownNpc.SKYE)),
+        ),
+      );
+    }
     for (const item of room.lootItems) {
       targets.push(
         new Examine.Target(
@@ -804,6 +898,11 @@ export class Exploration {
     if (this.character.isCaster() && this.character.knownSpells.length > 0) {
       actions.push("cast <spell>");
     }
+    if (this.skyeHere(room)) {
+      actions.push("talk to Skye");
+      actions.push("buy <item>");
+    }
+    actions.push("quests");
     actions.push("inventory");
     actions.push("help");
     actions.push("save");
@@ -884,6 +983,8 @@ export class Exploration {
     await Typewriter.Type("  lay on hands [amount]  paladin healing pool (restores at inn rest)");
     await Typewriter.Type("  cast <spell>           cast a known spell (heals work on wounded NPCs)");
     await Typewriter.Type("  descend / leave        after the boss: go deeper, or bank your loot");
+    await Typewriter.Type("  quests / journal       bounty-board quest log (accept at the town gate)");
+    await Typewriter.Type("  buy <item>             at the entrance room, buy back from Skye");
     await Typewriter.Type("  map                    discovered rooms only ('map off' hides the panel)");
     await Typewriter.Type("  save / quit            save the run and stop; resume later");
     await Typewriter.Type("  settings               text speed, dynamic text, units, color");
@@ -912,7 +1013,12 @@ export class Exploration {
     this.previousRoomId = this.currentRoomId;
     this.currentRoomId = next.id;
     this.enteredFromField = direction.opposite();
+    const firstVisit = !next.visited;
     next.visited = true;
+    if (firstVisit && this.townField != null) {
+      await this.printQuestMessages(Quests.event(this.townField, this.character,
+        "EXPLORE", "", 1));
+    }
     this.autosave();
     return null;
   }
@@ -954,6 +1060,13 @@ export class Exploration {
     if (room.hasLiveEnemy() && !room.mimic) {
       return this.combat(room);
     }
+    if (this.skyeHere(room) && this.townField != null) {
+      this.townField.adjustOpinion(TownNpc.SKYE, -30);
+      await Typewriter.Type("You draw on Skye the Recovery Broker at their own blanket. "
+        + "The town will remember this, " + this.character.name + ".",
+        Style.ENEMY);
+      return this.skyeCombat(room);
+    }
     if (room.npcPresent()) {
       // Unlisted attack, same hidden rule as town NPCs.
       room.npcAttacked = true;
@@ -980,6 +1093,14 @@ export class Exploration {
     switch (outcome) {
       case Combat.Outcome.VICTORY:
         room.enemyHp = 0;
+        if (this.townField != null) {
+          await this.printQuestMessages(Quests.event(this.townField, this.character,
+            "SLAY", enemy.baseName, 1));
+          if (room.boss) {
+            await this.printQuestMessages(Quests.event(this.townField, this.character,
+              "BOSS", "", 1));
+          }
+        }
         if (room.boss) {
           if (!this.bossDefeatedField) {
             this.character.bossesBeaten++;
@@ -1098,7 +1219,7 @@ export class Exploration {
         return this.descend(room);
       }
       if (choice.startsWith("leave") || choice === "out" || choice === "exit") {
-        return Exploration.Result.LEFT;
+        return this.leave(room);
       }
       if (choice.startsWith("stay") || choice.startsWith("explore") || choice === "look") {
         return null;
@@ -1112,6 +1233,7 @@ export class Exploration {
       await Typewriter.Type("The way deeper is sealed until the boss of this floor is dead.");
       return null;
     }
+    await this.payBankInterest("floor " + this.dungeonField.floor + " cleared");
     const nextFloor = this.dungeonField.floor + 1;
     this.character.shortRest(); // Warlock pact slots return.
     const heal = Math.max(1, Math.trunc(this.character.health.max / 4));
@@ -1137,6 +1259,12 @@ export class Exploration {
     this.bossDefeatedField = false;
     this.character.deepestFloor = Math.max(this.character.deepestFloor, nextFloor);
     this.current().visited = true;
+    if (this.townField != null) {
+      Quests.placeQuestItems(this.townField, this.dungeonField, this.character);
+      await this.printQuestMessages(Quests.event(this.townField, this.character,
+        "EXPLORE", "", 1));
+      await this.printQuestMessages(Quests.refreshProgress(this.townField, this.character));
+    }
     this.autosave();
     return null;
   }
@@ -1150,7 +1278,26 @@ export class Exploration {
       await Typewriter.Type("The way out is through the boss chamber.");
       return null;
     }
+    await this.payBankInterest("floor " + this.dungeonField.floor + " cleared");
     return Exploration.Result.LEFT;
+  }
+
+  /**
+   * One floor-clear's bank interest (2%, capped; see Town).
+   * Shown as a transaction now; Elior announces the total on
+   * return to town. Descend/leave are the once-per-clear gate.
+   */
+  private async payBankInterest(reason: string): Promise<void> {
+    if (this.townField == null) {
+      return;
+    }
+    const paid = this.townField.payBankInterest();
+    if (paid > 0) {
+      await Typewriter.Type("(Bank interest: +" + Money.describeCopper(paid)
+        + " on your stored balance, " + reason + ". Balance: "
+        + this.townField.bankBalance.describe() + ".)", Style.CURRENCY);
+      this.townField.save();
+    }
   }
 
   // ------------------------------------------------------------------
@@ -1232,6 +1379,9 @@ export class Exploration {
         await Typewriter.Type("Taken: " + room.lootCoins.describe() + ".");
         room.lootCoins.clear();
       }
+      if (this.townField != null) {
+        await this.printQuestMessages(Quests.refreshProgress(this.townField, this.character));
+      }
       return;
     }
     if (
@@ -1272,6 +1422,9 @@ export class Exploration {
     }
     this.character.inventory.items.push(found.copy());
     await Typewriter.Type("Taken: " + found.name, Style.ITEM);
+    if (this.townField != null) {
+      await this.printQuestMessages(Quests.refreshProgress(this.townField, this.character));
+    }
   }
 
   /**
@@ -1656,6 +1809,10 @@ export class Exploration {
    * never talk.
    */
   private async talk(room: Room, argument: string): Promise<void> {
+    if (this.skyeHere(room) && !room.npcPresent()) {
+      await this.talkToSkye(room);
+      return;
+    }
     if (!room.npcPresent()) {
       if (room.npcDead && room.npcPersonalName !== null) {
         await Typewriter.Type(
@@ -2154,6 +2311,10 @@ export class Exploration {
         await Typewriter.Type("Received: " + room.npcRewardItem + ".", Style.ITEM);
         room.npcRewardItem = null;
       }
+      if (this.townField != null) {
+        await this.printQuestMessages(Quests.event(this.townField, this.character,
+          "HEAL", "", 1));
+      }
       const xp = 25 * this.dungeonField.floor;
       await this.character.GainEXP(xp);
       await Typewriter.Type(
@@ -2194,6 +2355,9 @@ export class Exploration {
 
   /** Unlisted steal, same hidden rule as town. Caught = combat. */
   private async stealFromNpc(room: Room): Promise<Exploration.Result | null> {
+    if (this.skyeHere(room) && !room.npcPresent()) {
+      return this.stealFromSkye(room);
+    }
     if (!room.npcPresent()) {
       await Typewriter.Type("No one here to steal from.", Style.WARNING);
       return null;
@@ -2347,6 +2511,468 @@ export class Exploration {
         return Exploration.Result.QUIT_SAVED;
     }
     NpcRegistry.updateFromRoom(room, this.character.name);
+    this.autosave();
+    return null;
+  }
+
+
+  // ------------------------------------------------------------------
+  // Quests + Skye at the dungeon entrance (returning never ends the run)
+  // ------------------------------------------------------------------
+
+  /** 'quests' / 'abandon' / 'turn in' (Skye) / 'accept' (town only). */
+  private async questCommand(room: Room, text: string): Promise<void> {
+    if (this.townField == null) {
+      await Typewriter.Type("No quest journal down here.", Style.WARNING);
+      return;
+    }
+    const town = this.townField;
+    if (text === "quests" || text === "journal"
+      || text === "quest log" || text === "quest") {
+      for (const line of Quests.journalLines(town, this.character)) {
+        await Typewriter.TypeInstant(line, Style.ITEM);
+      }
+      return;
+    }
+    if (text.startsWith("accept")) {
+      await Typewriter.Type("Postings are accepted at the notice board in town. "
+        + "Skye can sell you a potion, though.", Style.WARNING);
+      return;
+    }
+    if (text.startsWith("abandon")) {
+      await Typewriter.Type(Quests.abandon(town, this.character,
+        text.substring("abandon".length).trim()), Style.WARNING);
+      town.save();
+      return;
+    }
+    // turn in: only Skye receives work down here.
+    const query = text.replace(/^turn ?in\s*/, "").trim();
+    let quest = Quests.match(town.activeQuests, query);
+    if (quest == null && query === "") {
+      for (const active of town.activeQuests) {
+        if (active.complete() && active.giver === TownNpc.SKYE.name) {
+          quest = active;
+          break;
+        }
+      }
+    }
+    if (quest == null) {
+      await Typewriter.Type("Turn in which quest? 'quests' lists them.", Style.WARNING);
+      return;
+    }
+    if (quest.giver !== TownNpc.SKYE.name || !this.skyeHere(room)) {
+      await Typewriter.Type("\"" + quest.title + "\" turns in to " + quest.giver
+        + " in person, in town"
+        + (quest.giver === TownNpc.SKYE.name
+            ? " -- or here at the entrance room." : "."), Style.WARNING);
+      return;
+    }
+    await Typewriter.Type(Quests.turnIn(town, this.character, quest, false), Style.XP);
+    town.save();
+  }
+
+  /** 'buy <item>' / 'buyback' / 'skye' at the entrance room. */
+  private async buyFromSkye(room: Room,
+    text: string): Promise<Exploration.Result | null> {
+    if (!this.skyeHere(room) || this.townField == null) {
+      await Typewriter.Type(this.townField != null && !this.townField.alive(TownNpc.SKYE)
+        ? "Skye is gone. Nobody recovers the fallen anymore."
+        : "Skye keeps the entrance room. Head back to the stairs to buy.",
+        Style.WARNING);
+      return null;
+    }
+    if (text === "buyback" || text === "skye" || text === "buy") {
+      await this.skyeBuyScreen(room);
+      return null;
+    }
+    const wanted = text.substring(4).replace(/^the /, "").trim();
+    await this.buySkyeItem(wanted);
+    this.autosave();
+    return null;
+  }
+
+  private async buySkyeItem(wanted: string): Promise<void> {
+    const town = this.townField as Town;
+    const stock: Item[] = [];
+    for (const name of town.skyeStock) {
+      const item = Items.byName(name);
+      if (item != null) {
+        stock.push(item);
+      }
+    }
+    let item: Item | null = null;
+    let match: Items.Match | null = null;
+    if (/^-?\d+$/.test(wanted)) {
+      const index = parseInt(wanted, 10) - 1;
+      if (index >= 0 && index < stock.length) {
+        item = stock[index];
+      }
+    } else {
+      match = Items.matchIn(stock, wanted);
+      item = match.item;
+    }
+    if (item != null) {
+      await Typewriter.Type(town.buyFromSkye(this.character, item), Style.ITEM);
+      await this.printQuestMessages(Quests.refreshProgress(town, this.character));
+    } else if (match != null && match.ambiguous.length > 0) {
+      await Typewriter.Type("\"Which one, " + this.character.name + "? "
+        + Exploration.joinNames(match.ambiguous) + " -- buy the number.\"", Style.WARNING);
+    } else {
+      await Typewriter.Type("\"Not on the blanket, " + this.character.name
+        + ". What you see is what came back up.\"", Style.WARNING);
+    }
+    town.save();
+  }
+
+  /** Skye's blanket, mid-run: browse and buy; the run goes on. */
+  private async skyeBuyScreen(room: Room): Promise<void> {
+    const town = this.townField as Town;
+    await Typewriter.Type("\n" + TownDialogue.line(TownNpc.SKYE,
+      TownDialogue.greeting(TownNpc.SKYE, town,
+        town.charactersSeen.includes(this.character.name)),
+      town, this.character.name), Style.NPC);
+    while (true) {
+      if (!this.skyeHere(room) || this.character.health.current < 1) {
+        return;
+      }
+      await Typewriter.TypeInstant("\nYour purse: "
+        + Money.describePurse(this.character.inventory), Style.CURRENCY);
+      if (town.skyeStock.length === 0) {
+        await Typewriter.TypeInstant("The blanket is bare. \"One potion restocks when "
+          + "somebody delves again, " + this.character.name + ".\"",
+          Style.WARNING);
+      } else {
+        for (let i = 0; i < town.skyeStock.length; i++) {
+          const item = Items.byName(town.skyeStock[i]);
+          if (item != null) {
+            await Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name + " -- "
+              + Money.describeCopper(town.skyePriceCopper(item)), Style.PRICE);
+          }
+        }
+      }
+      if (printsActionOptions(this.io)) {
+        await Typewriter.Type("[buy <name or number> / talk / leave]", Style.COMMAND);
+      }
+      this.io.setActions?.(["talk", "leave"]);
+      const purseCopper = this.character.inventory.coins().totalCopper();
+      const buyItems = town.skyeStock
+        .map((name) => Items.byName(name))
+        .filter((item): item is Item => item != null)
+        .map((item) => {
+          const price = town.skyePriceCopper(item);
+          return {
+            label: "Buy " + item.name,
+            detail: Money.describeCopper(price),
+            command: "buy " + item.name.toLowerCase(),
+            disabled: purseCopper < price,
+            disabledReason: purseCopper < price
+              ? "can't afford it" : undefined,
+          };
+        });
+      this.io.setClickableItems?.("Skye's blanket -- buyback", buyItems);
+      const choices: ContextChoice[] = [{
+        kind: "npc", label: TownNpc.SKYE.fullName(), command: "talk",
+        detail: Town.opinionLabel(town.opinion(TownNpc.SKYE)),
+      }];
+      for (const item of buyItems) {
+        choices.push({ kind: "buyback", label: item.label,
+          command: item.command, detail: item.detail,
+          disabled: item.disabled,
+          disabledReason: item.disabledReason });
+      }
+      choices.push({ kind: "quest", label: "Quest log", command: "quests",
+        detail: town.activeQuests.length + " active" });
+      this.io.setContextChoices?.(choices);
+      const input = await this.io.readLine();
+      if (input == null) {
+        this.autosave();
+        return;
+      }
+      const text = input.trim().toLowerCase();
+      if (text === "leave" || text === "back" || text === "done"
+        || text === "exit") {
+        return;
+      }
+      if (text.startsWith("buy ")) {
+        await this.buySkyeItem(text.substring(4).replace(/^the /, "").trim());
+      } else if (text === "talk" || text.startsWith("talk")
+        || text.startsWith("ask")) {
+        await this.talkToSkye(room);
+        return;
+      } else if (text === "quests" || text === "journal") {
+        await this.questCommand(room, text);
+      } else {
+        await Typewriter.Type("Try: buy lesser potion of healing, buy 1, talk, leave.",
+          Style.WARNING);
+      }
+      this.autosave();
+      if (!(await this.pauseAndClear())) {
+        this.autosave();
+        return;
+      }
+    }
+  }
+
+  /**
+   * A real conversation with Skye at the entrance, same topics,
+   * follow-ups, and capped opinion rules as in town. The buyback
+   * service opens from inside; leaving it returns to the run.
+   */
+  private async talkToSkye(room: Room): Promise<void> {
+    const town = this.townField as Town;
+    const npc = TownNpc.SKYE;
+    const visits = town.noteDialogueVisit(npc, this.character.name);
+    town.save();
+    const knownFace = town.charactersSeen.includes(this.character.name);
+    await Typewriter.Type("\nSkye: \"" + TownConversation.greeting(npc, town,
+      this.character, visits, knownFace) + "\"", Style.NPC);
+    while (true) {
+      let menu = "\nTalking with " + npc.fullName() + " ("
+        + Town.opinionLabel(town.opinion(npc)) + "):";
+      const choices: ContextChoice[] = [];
+      TownConversation.MENU.forEach((topic, i) => {
+        menu += "\n  " + (i + 1) + ". " + TownConversation.topicLabel(npc, topic);
+        choices.push({ kind: "topic", label: TownConversation.topicLabel(npc, topic),
+          command: TownConversation.topicCommand(topic) });
+      });
+      menu += "\n  " + TownConversation.serviceLabel(npc) + " ('buyback')";
+      choices.push({ kind: "service", label: TownConversation.serviceLabel(npc),
+        command: "buyback" });
+      this.io.setContextChoices?.(choices);
+      await Typewriter.TypeInstant(menu, Style.COMMAND);
+      const input = await this.io.readLine();
+      if (input == null) {
+        this.autosave();
+        return;
+      }
+      const text = input.trim().toLowerCase();
+      if (text === "") {
+        continue;
+      }
+      if (Dialogue.isGoodbye(text)) {
+        await Typewriter.Type("\nSkye: \"" + TownConversation.goodbyeLine(npc,
+          town, this.character) + "\"", Style.NPC);
+        return;
+      }
+      if (text === "buyback" || text === "skye" || text === "buy"
+        || text.startsWith("buy ")) {
+        if (text.startsWith("buy ")) {
+          await this.buySkyeItem(text.substring(4).replace(/^the /, "").trim());
+        } else {
+          await this.skyeBuyScreen(room);
+        }
+        return;
+      }
+      const ask = Dialogue.parseAsk(text, TownConversation.npcNames());
+      const topic = Dialogue.parseTopicChoice(text,
+        TownConversation.MENU, TownConversation.npcNames());
+      if (topic == null) {
+        await Typewriter.Type("Pick a number, or ask about: yourself, trade, gossip, "
+          + "dungeon, others, recent events. 'buyback' for the blanket, "
+          + "'goodbye' to leave.", Style.WARNING);
+        continue;
+      }
+      if (topic === Topic.GOODBYE) {
+        await Typewriter.Type("\nSkye: \"" + TownConversation.goodbyeLine(npc,
+          town, this.character) + "\"", Style.NPC);
+        return;
+      }
+      if (topic === Topic.SHEET) {
+        await Typewriter.Type("\n" + npc.sheet(town.state(npc).currentHp,
+          town.opinion(npc)), Style.NPC);
+        continue;
+      }
+      const other = ask != null ? ask.other
+        : Dialogue.otherNamed(text, TownConversation.npcNames());
+      if (!(await this.discussSkyeTopic(topic, other))) {
+        return;
+      }
+    }
+  }
+
+  /** One Skye topic plus follow-ups; false when the talk ends. */
+  private async discussSkyeTopic(topic: Topic, other: string): Promise<boolean> {
+    const town = this.townField as Town;
+    const npc = TownNpc.SKYE;
+    const state = town.state(npc);
+    Dialogue.noteTopic(state.dialogueTopicsDone, this.character.name, topic);
+    const otherNpc = other === "" ? null : TownConversation.byName(other);
+    await Typewriter.Type("\nSkye: \"" + TownConversation.topicLine(npc, topic, town,
+      this.character, otherNpc) + "\"", Style.NPC);
+    town.save();
+    while (true) {
+      const choices: ContextChoice[] = [
+        { kind: "response", label: "Ask deeper", command: "ask deeper" },
+        { kind: "response", label: "Say something kind", command: "kind" },
+        { kind: "response", label: "Keep it neutral", command: "neutral" },
+        { kind: "response", label: "Say something rude", command: "rude" },
+        { kind: "response", label: "Back to topics", command: "topics" },
+        { kind: "response", label: "Say goodbye", command: "goodbye" },
+        { kind: "service", label: TownConversation.serviceLabel(npc),
+          command: "buyback" },
+      ];
+      this.io.setContextChoices?.(choices);
+      await Typewriter.TypeInstant("\n  1. Ask deeper\n  2. Say something kind"
+        + "\n  3. Keep it neutral\n  4. Say something rude"
+        + "\n  5. Back to topics\n  6. Say goodbye", Style.COMMAND);
+      const input = await this.io.readLine();
+      if (input == null) {
+        this.autosave();
+        return false;
+      }
+      const text = input.trim().toLowerCase();
+      if (text === "") {
+        continue;
+      }
+      if (Dialogue.isGoodbye(text) || text === "6") {
+        await Typewriter.Type("\nSkye: \"" + TownConversation.goodbyeLine(npc,
+          town, this.character) + "\"", Style.NPC);
+        return false;
+      }
+      if (text === "5" || text === "topics" || text === "menu") {
+        return true;
+      }
+      const tone = Dialogue.parseTone(text);
+      if (tone === Tone.DEEPER) {
+        await Typewriter.Type("\nSkye: \"" + TownConversation.deeperLine(npc, topic,
+          town, this.character) + "\"", Style.NPC);
+        continue;
+      }
+      if (tone != null) {
+        const repeat = (tone === Tone.KIND || tone === Tone.RUDE)
+          && Dialogue.toneAlreadyUsed(state.dialogueOpinionSeen,
+            this.character.name, topic, tone);
+        await Typewriter.Type("\nSkye: \"" + TownConversation.toneLine(npc, tone,
+          town, this.character) + "\"", Style.NPC);
+        const delta = Dialogue.applyToneOpinion(state.dialogueOpinionSeen,
+          this.character.name, topic, tone, town.opinion(npc));
+        if (delta !== 0) {
+          town.adjustOpinion(npc, delta);
+          await Typewriter.Type("(Skye's opinion of " + this.character.name + ": "
+            + Town.opinionLabel(town.opinion(npc)) + ".)", Style.ITEM);
+        } else if (repeat) {
+          await Typewriter.Type("(Skye has heard that from " + this.character.name
+            + " before; opinion unchanged.)", Style.ITEM);
+        }
+        town.save();
+        return true;
+      }
+      await Typewriter.Type("1 ask deeper, 2 kind, 3 neutral, 4 rude, "
+        + "5 back to topics, 6 goodbye.", Style.WARNING);
+    }
+  }
+
+  /** Unlisted steal from Skye at the entrance; caught = combat. */
+  private async stealFromSkye(room: Room): Promise<Exploration.Result | null> {
+    const town = this.townField as Town;
+    const dc = TownNpc.SKYE.stealDc
+      + Math.max(0, Math.trunc(-town.opinion(TownNpc.SKYE) / 10));
+    const bonus = this.character.stats.core.GetDexterityMod()
+      + (this.character.className().toLowerCase() === "rogue"
+        ? this.character.CalculateProficiency() : 0);
+    const roll = Rng.roll("d20") + bonus;
+    await Typewriter.Type("You try to steal from Skye the Recovery Broker... (stealth "
+      + roll + " vs DC " + dc + ")");
+    if (roll < dc) {
+      town.adjustOpinion(TownNpc.SKYE, -20);
+      await Typewriter.Type(TownDialogue.line(TownNpc.SKYE,
+        TownDialogue.Situation.CAUGHT_STEALING, town, this.character.name), Style.ENEMY);
+      town.save();
+      return this.skyeCombat(room);
+    }
+    let loot: string | null = null;
+    if (town.skyeStock.length > 0 && Rng.nextInt(100) < 50) {
+      const name = town.skyeStock.splice(Rng.nextInt(town.skyeStock.length), 1)[0];
+      this.character.inventory.items.push((Items.byName(name) as Item).copy());
+      loot = "the " + name + " off Skye's blanket";
+    } else if (!town.skyeTill.isEmpty()) {
+      const take = Math.min(town.skyeTill.totalCopper(), 100 + Rng.nextInt(200));
+      const exact = Coins.exactFrom(town.skyeTill, take, true);
+      if (exact != null) {
+        town.skyeTill.subtractAll(exact);
+        this.character.inventory.addCoins(exact);
+        loot = exact.describe() + " in coins";
+      }
+    }
+    town.adjustOpinion(TownNpc.SKYE, -10);
+    await Typewriter.Type("You get away with "
+      + (loot == null ? "nothing but a racing heart" : loot)
+      + ". Skye will notice. They always notice.", Style.ITEM);
+    town.save();
+    this.autosave();
+    return null;
+  }
+
+  /** Combat with Skye: defuse allowed; death pools stock at the gate. */
+  private async skyeCombat(room: Room): Promise<Exploration.Result | null> {
+    void room;
+    const town = this.townField as Town;
+    const state = town.state(TownNpc.SKYE);
+    const enemy = TownNpc.SKYE.toEnemy(state.currentHp);
+    const combat = new Combat(this.io, this.character);
+    const attempts = [0];
+    combat.setDefuseHandler({
+      attempt: async (fight, foe) => {
+        void foe;
+        const dc = 12 + Math.max(0, Math.trunc(-town.opinion(TownNpc.SKYE) / 10))
+          + Math.trunc(fight.damageDealt / 10) + attempts[0] * 2;
+        attempts[0]++;
+        const roll = Rng.roll("d20") + this.character.stats.core.GetCharismaMod()
+          + this.character.CalculateProficiency();
+        await Typewriter.Type("\nYou lower your weapon and talk fast. (persuasion "
+          + roll + " vs DC " + dc + ")");
+        if (roll >= dc) {
+          town.adjustOpinion(TownNpc.SKYE, -15);
+          await Typewriter.Type(TownDialogue.line(TownNpc.SKYE,
+            TownDialogue.Situation.DEFUSED, town, this.character.name), Style.NPC);
+          return true;
+        }
+        town.adjustOpinion(TownNpc.SKYE, -2);
+        await Typewriter.Type("Skye is not listening, " + this.character.name + ".",
+          Style.ENEMY);
+        return false;
+      },
+    });
+    const outcome = await combat.Encounter(enemy);
+    switch (outcome) {
+      case Combat.Outcome.VICTORY: {
+        state.alive = false;
+        state.currentHp = 0;
+        town.addMemorial(TownNpc.SKYE.fullName(),
+          "Level " + TownNpc.SKYE.level + " " + TownNpc.SKYE.race + " "
+            + TownNpc.SKYE.characterClass + ". Killed in " + town.name
+            + " by " + this.character.name + ". The town remembers.");
+        const pool = town.lootPool("gate");
+        pool.items.push(...town.skyeStock);
+        town.skyeStock.length = 0;
+        town.skyeStockFrom = "";
+        pool.coins.addAll(town.skyeTill);
+        town.skyeTill.clear();
+        pool.items.push(...TownNpc.SKYE.gearNames());
+        await Typewriter.Type("\nSkye the Recovery Broker is dead. Permanently. The town "
+          + "has no recovery broker (no buyback now) anymore, "
+          + this.character.name + ". Everything they had lies at the town "
+          + "gate, unclaimed.", Style.ENEMY);
+        break;
+      }
+      case Combat.Outcome.DEFEAT:
+        state.currentHp = Math.max(1, enemy.hp);
+        town.save();
+        this.character.deathCause = TownNpc.SKYE.fullName() + ", on floor "
+          + this.dungeonField.floor;
+        this.autosave();
+        return Exploration.Result.DIED;
+      case Combat.Outcome.FLED:
+        state.currentHp = Math.max(1, enemy.hp);
+        town.adjustOpinion(TownNpc.SKYE, -10);
+        await Typewriter.Type("Skye lets you run, " + this.character.name
+          + ". They will remember. Their prices already do.", Style.WARNING);
+        break;
+      default:
+        state.currentHp = Math.max(1, enemy.hp);
+        break;
+    }
+    town.save();
     this.autosave();
     return null;
   }

@@ -348,6 +348,7 @@ public final class NpcRegistry
 		json.addProperty("class_title", sheet.classTitle());
 		json.addProperty("level", sheet.level);
 		json.addProperty("alignment", sheet.alignment);
+		json.addProperty("pronouns", sheet.pronouns);
 		JsonObject stats = new JsonObject();
 		String[] labels = { "strength", "dexterity", "constitution", "intelligence", "wisdom",
 				"charisma" };
@@ -416,6 +417,7 @@ public final class NpcRegistry
 			sheet.className = str(json, "class");
 			sheet.level = integer(json, "level", 1);
 			sheet.alignment = str(json, "alignment");
+		sheet.pronouns = str(json, "pronouns") == null ? "" : str(json, "pronouns");
 			if (json.has("stats") && json.get("stats").isJsonObject())
 			{
 				JsonObject stats = json.getAsJsonObject("stats");

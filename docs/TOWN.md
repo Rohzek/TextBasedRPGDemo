@@ -1,4 +1,4 @@
-# The town (0.3.0-alpha)
+# The town (0.4.0-alpha)
 
 The town is a persistent mini-dungeon of eleven tiles, saved in
 `town.json` next to the jar. It survives characters, runs, and deaths.
@@ -94,6 +94,12 @@ and sells at value (opinion-adjusted), paid in real till coins.
   individual coins, survives death, and future characters can withdraw
   it. Withdrawing denominations the balance doesn't hold pays the same
   value, breaking coins against the reserve.
+- **Interest**: the stored balance earns **2% per boss floor
+  cleared** (paid when you descend or leave after the boss;
+  exact coins rounded down, min 1 cp at a 50 cp balance, capped
+  5 gp per clear). The transaction prints when paid and Elior
+  leaves a note with the delve's total on your return. See
+  docs/QUESTS.md.
 
 ## Erika the Innkeeper (northeast)
 
@@ -289,6 +295,30 @@ Mousey, potions, healing spells, Lay on Hands, or the descend
 rest heal. If Mousey dies, church healing is permanently gone
 (veto point). Ali and Mousey follow every town NPC rule: sheets in
 `npcs/`, unlisted steal/attack, defuse, opinion, permanent death,
-tile loot pools, fourth-wall dialogue. Town save is v3; older
-towns migrate in place (new tiles/NPCs/stock appear, HP and
-everything else untouched).
+tile loot pools, fourth-wall dialogue. Town save is v5 (see
+below); older towns migrate in place (new tiles/NPCs/stock
+appear, HP and everything else untouched).
+
+## Skye the Recovery Broker (the gate) and the bounty board
+
+Skye (non-binary, they/them) keeps a blanket stall at the town
+gate and in the dungeon entrance room of every floor: returning
+there mid-run to talk or buy does not end the run. Before anyone
+has died they sell exactly one Lesser Potion of Healing (finite;
+restocks when a new run begins and the blanket is bare). On
+permadeath, what the dead character carried — pack plus equipped
+gear, quest items excluded, plus one potion — becomes Skye's
+finite stock at 150% of value (opinion tiers on top), replacing
+any unsold prior stock; the dead character's coins are Skye's
+finder's fee. Inn storage and bank balance are never touched.
+Killing Skye pools stock, till, and gear at the gate and ends
+buyback permanently.
+
+The gate notice board is also the bounty board: 4 postings from
+every NPC (Skye included), `accept` at the gate, `quests` for the
+journal, `turn in` to the giver in person. Rewards are exact
+coins plus diminishing opinion, so fond (+20) is reachable by
+helping people, not by farming. Full rules and veto points:
+[docs/QUESTS.md](QUESTS.md). Town save is v5; older towns migrate
+in place (fresh board, Skye alive with one potion, everything
+else untouched).

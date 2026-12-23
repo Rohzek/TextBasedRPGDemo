@@ -43,8 +43,11 @@ export type { ClickableItem, MapCell, MapState };
  * DOM contract (index.html): #terminal (output log), #actions (the
  * stable core-verb grid + secondary strip), #direction-pad (always
  * present, right rail / bottom-right on phones), the top-bar trio
- * #sheet-button / #inventory-button / #save-quit-button (fixed
- * positions, disabled when invalid), #input-form with
+ * #sheet-button / #quests-button / #inventory-button /
+ * #save-quit-button (fixed positions in that order, always
+ * present, disabled when invalid -- the quests button is the
+ * stable quest slot and opens the quest popup: board postings,
+ * turn-ins, quest log), #input-form with
  * #command-input, plus #clickable-panel and #map-panel. Button
  * planning itself is pure and lives in ui/ActionLayout.ts; this
  * class only renders the plan and owns popup/sheet overlays. Any
@@ -91,6 +94,7 @@ export interface TerminalIOElements {
 	clickablePanel?: HTMLElement;
 	mapPanel?: HTMLElement;
 	sheetButton?: HTMLButtonElement;
+	questsButton?: HTMLButtonElement;
 	inventoryButton?: HTMLButtonElement;
 	saveQuitButton?: HTMLButtonElement;
 	directionPad?: HTMLElement;
@@ -196,6 +200,7 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	private readonly clickablePanel: HTMLElement;
 	private readonly mapPanel: HTMLElement;
 	private readonly sheetButton: HTMLButtonElement;
+	private readonly questsButton: HTMLButtonElement;
 	private readonly inventoryButton: HTMLButtonElement;
 	private readonly saveQuitButton: HTMLButtonElement;
 	private readonly directionPad: HTMLElement;
@@ -270,6 +275,10 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		this.mapCollapsed = initialMapCollapsed();
 		this.sheetButton =
 			elements.sheetButton ?? ensureTopButton("sheet-button", "Sheet", "sheet-button");
+		this.questsButton =
+			elements.questsButton ??
+			ensureTopButton("quests-button", "quests", "quests-button",
+				"inventory-button");
 		this.inventoryButton =
 			elements.inventoryButton ??
 			ensureTopButton("inventory-button", "inventory", "inventory-button");
@@ -281,6 +290,11 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		this.sheetModalRoot =
 			elements.sheetModalRoot ?? ensureSheetModalRoot();
 		this.sheetButton.addEventListener("click", () => this.openSheet());
+		this.questsButton.addEventListener("click", () => {
+			if (this.currentPlan().top.quests.enabled) {
+				this.openPopup("quest", this.questsButton);
+			}
+		});
 		this.inventoryButton.addEventListener("click", () => {
 			const plan = this.currentPlan();
 			if (plan.top.inventory.enabled) {
@@ -804,6 +818,14 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		const waiting = this.pendingRead !== null;
 		const pauseShowing = waiting && isPressEnterPrompt(this.lastPrinted);
 		const usable = waiting && !pauseShowing && !this.tapLock;
+		this.questsButton.disabled = !usable || !plan.top.quests.enabled;
+		this.questsButton.setAttribute("aria-haspopup", "dialog");
+		this.questsButton.setAttribute(
+			"aria-label",
+			plan.top.quests.enabled
+				? "Quests: board postings, turn-ins, and quest log"
+				: "Quests (not available here)",
+		);
 		this.inventoryButton.disabled = !usable || !plan.top.inventory.enabled;
 		this.inventoryButton.setAttribute(
 			"aria-label",
@@ -1014,7 +1036,7 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	}
 
 	// -- Context popups ---------------------------------------------------
-	// Examine/use/cast/take/give/store/retrieve/buy/sell (and talk
+	// Examine/use/cast/take/give/store/retrieve/buy/sell/quest (and talk
 	// with several people present): tappable choices from the plan
 	// plus a free-text fallback. Cancel / Esc / backdrop returns to
 	// the exact prompt underneath, submitting nothing.
@@ -1054,7 +1076,7 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		const heading = document.createElement("h2");
 		heading.className = "popup-title";
 		heading.id = titleId;
-		heading.textContent = `${verb}…`;
+		heading.textContent = verb === "quest" ? "quests…" : `${verb}…`;
 		dialog.appendChild(heading);
 
 		const list = document.createElement("div");
@@ -1111,7 +1133,9 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		const freeLabel = document.createElement("label");
 		freeLabel.className = "visually-hidden";
 		freeLabel.htmlFor = `popup-free-${verb}`;
-		freeLabel.textContent = `Type what to ${verb}`;
+		freeLabel.textContent = verb === "quest"
+			? "Type a quest command"
+			: `Type what to ${verb}`;
 		const freeInput = document.createElement("input");
 		freeInput.id = `popup-free-${verb}`;
 		freeInput.className = "popup-free-input";
@@ -1120,11 +1144,15 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		freeInput.setAttribute("autocapitalize", "off");
 		freeInput.setAttribute("autocorrect", "off");
 		freeInput.spellcheck = false;
-		freeInput.placeholder = verb === "talk" ? "who?" : `${verb} what?`;
+		freeInput.placeholder = verb === "talk"
+			? "who?"
+			: verb === "quest"
+				? "accept #, turn in…, quests"
+				: `${verb} what?`;
 		const freeSend = document.createElement("button");
 		freeSend.type = "button";
 		freeSend.className = "popup-free-send";
-		freeSend.textContent = verb;
+		freeSend.textContent = verb === "quest" ? "send" : verb;
 		const submitFree = (): void => {
 			const command = popupFreeTextCommand(verb, freeInput.value);
 			if (command === "") {
@@ -1408,6 +1436,7 @@ function ensureTopButton(
 	id: string,
 	label: string,
 	className: string,
+	beforeId?: string,
 ): HTMLButtonElement {
 	const existing = document.getElementById(id);
 	if (existing instanceof HTMLButtonElement) {
@@ -1429,7 +1458,16 @@ function ensureTopButton(
 			document.body.appendChild(controls);
 		}
 	}
-	controls.appendChild(button);
+	// Stable slot even with an older index.html: quests lands
+	// before inventory, never appended after save & quit.
+	const before = beforeId === undefined
+		? null
+		: document.getElementById(beforeId);
+	if (before !== null && before.parentElement === controls) {
+		controls.insertBefore(button, before);
+	} else {
+		controls.appendChild(button);
+	}
 	return button;
 }
 

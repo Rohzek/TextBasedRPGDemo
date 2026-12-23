@@ -10,11 +10,12 @@ import com.rohzek.rpg.game.npc.Dialogue;
 
 /**
  * Town conversation content: what Rose, Elior, Erika, Ali, Mousey,
- * and Lamp say when a character actually talks with them, beyond
+ * Lamp, and Skye say when a character actually talks with them, beyond
  * the one-line greetings in TownDialogue (which still serve the
  * service screens). Personalities: Rose shrewd and warm, Elior dry,
  * Erika a paladin innkeeper, Ali scholarly, Mousey gentle, Lamp a
- * rambling drunk whose hints are true.
+ * rambling drunk whose hints are true, Skye a wry corpse-recovery
+ * broker (they/them) whose ledger spells every name right.
  *
  * Every line addresses the current character by name and never
  * references the player; prior characters are other people. Variant
@@ -242,6 +243,40 @@ public final class TownConversation
 	{
 	  "{name}. One verse, one rumor, and then you go. That's the whole of my mercy today.",
 	  "I haven't forgotten, {name}. Drunks remember the important things and invent the rest."
+	}
+  },
+  {
+	{
+	  "{name}. Skye. I keep the blanket by the stairs -- what comes back up, and what it costs to have it back.",
+	  "New face, {name}. I'm Skye. I recover what the dungeon keeps. Mind the ledger; names in it are spelled right."
+	},
+	{
+	  "{name}. Hmm. {lastDeath} came down these stairs with a full pack. Some of it came back up. It's on the blanket, priced.",
+	  "Well, {name}. The ledger has a fresh page for {lastDeath}. Whatever they carried is mine to sell now -- that was always the arrangement."
+	},
+	{
+	  "{name}. Still carrying your own gear, I see. Best outcome. The blanket missed you anyway.",
+	  "Back up the stairs, {name}. Alive suits you. Browse if you like; everything here has a story and a markup."
+	},
+	{
+	  "{name}, again. At this point I could price your pack from memory. I try not to. Professional courtesy.",
+	  "You know the blanket, {name}. You know the prices. One day I hope to sell you nothing at all."
+	},
+	{
+	  "{name}. My favorite kind of visitor: breathing, solvent, and not in the ledger.",
+	  "There you are, {name}. I kept the good corner of the blanket clear. Don't tell Rose I play favorites; she'll want a cut."
+	},
+	{
+	  "{name}. Prices reflect recent events. Recovery is risky work; so, apparently, is trusting you.",
+	  "Oh, it's you, {name}. Everything costs extra now. Consider it a handling fee for history."
+	},
+	{
+	  "{name}. Buy, or move along. My hand stays near the scimitar; yours had better stay visible.",
+	  "Still trading, {name}, because coin is coin. Don't mistake that for forgiveness. The ledger has a column for this."
+	},
+	{
+	  "{name}. One wrong move and you become a recovery job. State your business.",
+	  "I have not forgotten, {name}. Neither has the blanket. Neither, I suspect, has the dungeon."
 	}
   }
 };
@@ -475,6 +510,44 @@ public final class TownConversation
 	  "{alignment}, {name}? Keep the villainy off my bench. In {town} we only rob people with prices and verses.",
 	  "That {alignment} streak, {name}. Fine. Sit anyway. Songs are for everyone."
 	}
+  },
+  {
+	{
+	  "Fallen paladin, {name}? Erika will have words. I just have prices. The ledger doesn't judge; it records.",
+	  "Tarnished oath, {name}. I've recovered holier gear than yours. Sit anyway."
+	},
+	{
+	  "You're bleeding, {name}. Mousey patches for silver. Cheaper than becoming stock.",
+	  "{hp} of {maxHp}, {name}? That's not a delve, that's a pending entry. Church. Go."
+	},
+	{
+	  "That gear, {name}. I've sold better off the blanket. No offense intended; some taken anyway.",
+	  "A {weapon} and hope. Hope doesn't resell, {name}. Armor does."
+	},
+	{
+	  "Now that's kit, {name}. Well kept. Someone plans to come back up.",
+	  "{weapon}, maintained. I approve. My whole business is other people's neglect."
+	},
+	{
+	  "Level {level}, {name}. The stairs respect you a little now. So do I.",
+	  "You walk like the dungeon owes you money, {name}. It owes everyone. I collect."
+	},
+	{
+	  "Level {level} and fresh, {name}. Carry a potion. I sell exactly one, and I'd rather you bought it than became it.",
+	  "New face, new page, {name}. Make it a long one."
+	},
+	{
+	  "A fellow {class}, {name}? Then you know the entrance is where the careful ones pause.",
+	  "{class} hands, {name}. I recognize the type. I am the type, with a blanket."
+	},
+	{
+	  "{race} in {town}, {name}. The blanket takes all kinds. So does the ledger, mind.",
+	  "Another {race} face, {name}. Half my recoveries had your ears. The other half, your luck."
+	},
+	{
+	  "{alignment}, {name}? Keep the villainy off my blanket. In {town} we rob people with prices, openly.",
+	  "That {alignment} streak, {name}. Fine. Buy something. The ledger is neutral even when I'm not."
+	}
   }
 };
 	// Topic pools: self, service, gossip, dungeon.
@@ -527,6 +600,7 @@ public final class TownConversation
 	{
 	  "Conversion needs no account: convert all, convert 1 pp to ep, break 1 gp into sp. Exact swaps against my reserve. I do not round.",
 	  "An account is five gold, once ever, not per character. Deposit and withdraw individual coins; the balance survives death and future characters may draw on it.",
+	  "Stored coin earns interest, {name}: two percent each time a floor below is cleared, exact coins, capped per clear. Delve, and the ledger provides.",
 	  "Deposit what you cannot afford to lose, {name}. The dungeon is a poor bank. It charges everything, eventually.",
 	  "Electrum is the honest coin: half a gold, five silver. No one can pretend not to know what it is worth.",
 	  "Fifty coins to the pound. A thousand copper is twenty pounds of regret. Convert before you delve.",
@@ -688,6 +762,44 @@ public final class TownConversation
 	  "Chests bite, walls crack, rooms lie. Look first, touch second, sing later.",
 	  "Leave only through a dead boss. The stairs have opinions about cowards. So do I, and I'm one."
 	}
+  },
+  {
+	{
+	  "I go down after the fighting stops, {name}, and bring back what the dead were carrying. Then I sell it to whoever comes next. It's not grave robbing. The graves are Mousey's department; I just handle the luggage.",
+	  "Half-elf, ranger, recovery broker. I tracked game once. Now I track packs, weapons, and the exact spot where somebody's luck ran out.",
+	  "They/them, since you'll hear it around town. Skye, since you'll need a name for the ledger. Now -- buying, or just browsing the recently deceased?"
+	,
+	  "I was a ranger before I was a broker, {name}. Tracking is tracking: game, people, packs. The dungeon just makes the trails end sadder.",
+	  "People ask if I rob graves. Graves are in the churchyard, with stones and flowers. I work the stairs, where the luggage is.",
+	  "The ledger is the job, honestly. Anyone can carry a sword up. Spelling the name right is the part that stays done."
+	},
+	{
+	  "The blanket holds whatever the last death left behind -- pack, weapon, armor, all of it -- at half again its value, opinion permitting. Before anyone dies, it's one lesser potion. One. I am not Rose.",
+	  "Coins the dead carried are my finder's fee. Bank money and inn storage aren't mine to touch; Elior and Erika keep those. What you carry down is what I can bring back up.",
+	  "New stock replaces old stock when somebody dies. Unsold pieces go... elsewhere. Don't ask. Buy it while the story's fresh, {name}."
+	,
+	  "Buyback is half again value, {name}. Rose sells new at list; I sell recovered at markup because recovery is the expensive part.",
+	  "One potion on the blanket before anybody dies, and it restocks when somebody delves again. After a death, the blanket is the dead person's pack, priced.",
+	  "Turn in my board work here or at the gate, {name}. The entrance room counts. It always counted; now it's official."
+	},
+	{
+	  "Rose thinks I undercut her. I don't; I charge more. She just hates that my stock has better stories.",
+	  "Lamp owes me three verses and a bottle. He pays in songs about people in my ledger. Some of them are even accurate.",
+	  "Erika leaves flowers at the graveyard and pretends not to check my blanket for familiar gear. She always checks."
+	,
+	  "Elior counts coins nightly. I count packs. Between us the town's arithmetic is covered and slightly morbid.",
+	  "Ali leaves sealed things sealed. I respect that more than most virtues. Curiosity is how names get into ledgers.",
+	  "The alley cat watches me work. Professional respect. It has seen characters come and go too."
+	},
+	{
+	  "The entrance room is mine as much as the gate is, {name}. Come back up to it mid-run -- talk, buy a potion, catch your breath. It doesn't end the run. The boss still waits.",
+	  "Bosses keep the good loot on their persons and the bad decisions in their chambers. Dead ends hide the rest. I know; I inventory both.",
+	  "Wounded adventurers down there are worth healing, {name}. Cheaper than my markup, and they remember faces."
+	,
+	  "Dead ends hide the good recoveries, {name}. Boss rooms hide the loud ones. Entrance rooms hide me, selling potions.",
+	  "Kobolds nest near the entrance and pick at my stock. That's board work, if you're looking. Discourage them.",
+	  "If you die down there, {name}, I will bring your things up and spell your name right. That's not a threat. It's the service."
+	}
   }
 };
 	// Deeper follow-ups per menu topic (self..events).
@@ -847,6 +959,32 @@ public final class TownConversation
 	  "Recent events are history that hasn't cooled, {name}. Mind you don't become a verse.",
 	  "I remember it all, mostly. The bottle edits, but the facts hold."
 	}
+  },
+  {
+	{
+	  "The ledger started as names. Then names needed prices, and prices needed columns. Now it's a book. I keep it spelled right. That's the whole religion.",
+	  "I used to delve. Then I carried a friend's pack up the stairs and understood the job nobody was doing."
+	},
+	{
+	  "Markup is half again the value, {name}, because going down after a corpse is not a stroll. Opinion moves it, same as everywhere in {town}. Fond customers pay less. Thieves pay tuition.",
+	  "If I die, the blanket's stock lies at the gate for whoever takes it, and nobody recovers the next fool. Think about that before drawing on me."
+	},
+	{
+	  "The town keeps its dead in the graveyard and its secrets in my ledger. Ask Mousey about flowers. Ask me about what people carried.",
+	  "Gossip is just inventory with the prices filed off, {name}. I deal in the unfiled kind."
+	},
+	{
+	  "Stairs, entrance room, then dark. I work the first two. Everything past that is your risk and, eventually, possibly my stock.",
+	  "If you find a torn ledger page down there, that's board work -- my posting. Names matter, {name}. Bring it back."
+	},
+	{
+	  "They each think they're the town's memory. Rose has shelves, Elior has accounts, Erika has the guest book, Mousey has stones. I have the blanket. We are all correct, which is the problem.",
+	  "Ask them about me sometime. They'll use the right pronouns and the wrong prices."
+	},
+	{
+	  "Recent events are my whole trade, {name}. A death is a restock. A boss is a shipment for Rose and a rumor for everyone. A quiet week is a holiday I don't trust.",
+	  "The board by the gate posts work from all of us. Mine's honest: recover, discourage kobolds, get paid."
+	}
   }
 };
 	// Tone reactions: kind, rude, neutral.
@@ -952,6 +1090,20 @@ public final class TownConversation
 	  "Noted. No charge for honesty.",
 	  "Sensible. Low bar on this bench, but still."
 	}
+  },
+  {
+	{
+	  "Kind of you, {name}. The ledger has a column for that too. It's a short column; you're in it now.",
+	  "Well. Thank you. People usually save the warmth for after they've haggled."
+	},
+	{
+	  "Careful, {name}. I price things for a living, including attitudes. Yours just went up.",
+	  "Rude. Noted, spelled right, and remembered at markup time."
+	},
+	{
+	  "Neutral. Fine. The blanket respects neutral; most of its stock was.",
+	  "Mm. Business it is, then, {name}."
+	}
   }
 };
 	// Goodbyes: normal, fond, wary.
@@ -1044,6 +1196,20 @@ public final class TownConversation
 	{
 	  "We are done, {name}. The bench works both ways; use the outward side.",
 	  "Goodbye, {name}. Try not to make the rumors worse."
+	}
+  },
+  {
+	{
+	  "Mind the stairs, {name}. Come back up carrying your own things.",
+	  "Go well, {name}. I'd rather sell you a potion than your own sword."
+	},
+	{
+	  "Stay breathing, {name}. My favorite customers never become stock.",
+	  "Until next time, {name}. The blanket will keep. You do the same."
+	},
+	{
+	  "Go on, then, {name}. Prices remember, even when I wave.",
+	  "Mind yourself, {name}. The ledger is patient. I am learning."
 	}
   }
 };
@@ -1253,6 +1419,40 @@ public final class TownConversation
 	  "Quiet lately, {name}. In {town} that means peace or the dungeon's loading. Enjoy the peace.",
 	  "Nothing new but dust and me. Quiet's a limited stock too."
 	}
+  },
+  {
+	{
+	  "{memorial} has a stone now. I recovered what I could. The flowers are Mousey's doing; the blanket was mine.",
+	  "Fresh stone for {memorial}. I spelled the name right in the ledger. It's the least and the most I do."
+	},
+	{
+	  "{deaths} death(s) in {town} that the town counts. My ledger counts the packs. Similar numbers, different columns.",
+	  "{lastDeath} was the last one. Their gear priced, their coins my fee, their name spelled right."
+	},
+	{
+	  "{townBosses} boss(es) down, by the town's count. Rose gets shipments; I get quieter stairs. Everyone wins except the boss.",
+	  "Bosses beaten: {bosses}, by your count, {name}. Keep it rising and my blanket stays boring."
+	},
+	{
+	  "Shipments in: {shipments}. Rose orders new stock; mine arrives the sad way. Hers has better packaging.",
+	  "Rose's shelves refill by wagon. Mine refill by tragedy. Guess which of us the town toasts."
+	},
+	{
+	  "Lamp's had {lampGifts} coin(s) off people. He sings about the ledger sometimes. Accurate verses, mostly.",
+	  "Give Lamp a coin and he'll sing. Give me one and I'll write your name down correctly. Different services."
+	},
+	{
+	  "My opinion of you, {name}: {opinionLabel}. It moves prices, same as everyone's. Deeds move it most.",
+	  "You're filed under {opinionLabel}, {name}. Board work and fair dealing move the filing."
+	},
+	{
+	  "{deadNpc} is gone. The town has a hole in it now, and my blanket can't fill that kind. Nobody recovers the recoverers.",
+	  "Since {deadNpc} died, the stairs feel longer. Permanence is the one price I can't mark down."
+	},
+	{
+	  "Quiet lately, {name}. No deaths, no restock, one potion on the blanket. I almost trust it.",
+	  "Nothing to report, which in my trade is the best report there is."
+	}
   }
 };
 	// State-tied dungeon hints appended to a dungeon topic line:
@@ -1389,6 +1589,28 @@ public final class TownConversation
 	  "Deepest floor {deepest}, and still breathing. Don't let familiarity do the dungeon's work.",
 	  "You know the stairs, {name}. Dead ends, boss loot, no greed past your exit."
 	}
+  },
+  {
+	{
+	  "Kill a boss and Rose orders better stock. My stock improves only when somebody doesn't come back. Prefer her method, {name}.",
+	  "The next boss is the next shipment, the next rumor, and possibly my next restock. Make it the first two."
+	},
+	{
+	  "You're hurt, {name}. Mousey heals for silver at the church; I sell one potion here. Either beats becoming inventory.",
+	  "Wounded delvers are my best customers and worst outcomes. Patch up before you go deeper."
+	},
+	{
+	  "No healing potion on you, {name}? I keep exactly one on the blanket for a reason. Buy it before the dark does the arithmetic.",
+	  "Carry a potion. Rose sells them by the shelf; I sell the one that matters at the stairs."
+	},
+	{
+	  "That gear won't stop much, {name}. Rose's shelves, or my blanket -- dead people's armor still works. That's the pitch and the warning.",
+	  "Under-equipped is how names get into my ledger. Fix it at Rose's, or here, at markup."
+	},
+	{
+	  "Deep floors, deep pockets, deep trouble. Come back up to the entrance room when you need me; it doesn't end the run.",
+	  "You've seen the dark, {name}. The entrance room is still yours to retreat to. Talk, buy, breathe."
+	}
   }
 };
 	// Opinions of each other town NPC (empty for self).
@@ -1415,6 +1637,11 @@ public final class TownConversation
 	  "Lamp is a drunk, a bard, and the most honest rumor mill in {town}. His hints are true. His timing is a crime.",
 	  "Lamp owes everyone money and everyone forgives him. That is either charm or a town-wide accounting error."
 	}
+  ,
+	{
+	  "Skye? They charge half again value for dead people's gear and call it recovery. It is recovery. I hate that it's also good business.",
+	  "They keep a ledger of the fallen and spell every name right. I respect that. I do not respect their markup, and they know it."
+	}
   },
   {
 	{
@@ -1437,6 +1664,11 @@ public final class TownConversation
 	{
 	  "Lamp is a drunk bard whose rumors are accurate and whose finances are a cautionary tale. I keep his gifts tallied. He keeps everyone else honest.",
 	  "Lamp owes the town money and the town owes Lamp attention. The accounts, somehow, balance."
+	}
+  ,
+	{
+	  "Skye's accounts are... informal. Their finder's fee is the dead's coin, which is theft with paperwork. The paperwork is, admittedly, excellent.",
+	  "They never touch bank money. I checked. Twice. Their ledger balances, which is more than I expected."
 	}
   },
   {
@@ -1461,6 +1693,11 @@ public final class TownConversation
 	  "Lamp is a drunk bard with a true rumor for every coin and a verse for every occasion. The town keeps him; he keeps the town honest.",
 	  "Lamp owes everyone money and everyone forgives him. I feed him soup and call it accounting."
 	}
+  ,
+	{
+	  "Skye brings back what my guests carried. I check the blanket for familiar gear and pretend I don't. They pretend not to notice. We are both kind liars.",
+	  "They spell the names right, every one. When a guest doesn't come back, that matters more than the markup."
+	}
   },
   {
 	{
@@ -1483,6 +1720,11 @@ public final class TownConversation
 	{
 	  "Lamp is a drunk bard whose rumors verify. I have checked. It remains methodologically infuriating.",
 	  "Lamp's hints are true and his meter is impossible. {town} contains multitudes."
+	}
+  ,
+	{
+	  "Skye catalogues the fallen the way I catalogue scrolls. Their margins are cleaner than most wizards'. I have told them so; they charged me for the compliment.",
+	  "They recover tomes sometimes. Sealed things, they leave sealed. A professional."
 	}
   },
   {
@@ -1507,6 +1749,11 @@ public final class TownConversation
 	  "Lamp is a drunk bard with true rumors and terrible verses. I patch him up; he keeps the town honest.",
 	  "Lamp owes everyone money and everyone forgives him. I call it a parish."
 	}
+  ,
+	{
+	  "Skye and I divide the work: I keep the stones, they keep the luggage. They spell the names right. I leave the flowers. It helps, somehow.",
+	  "They are gentler than their prices, {name}. Don't tell them I said so; they'll add it to the ledger."
+	}
   },
   {
 	{
@@ -1530,6 +1777,39 @@ public final class TownConversation
 	  "Mousey's gentle and immovable, like a river with a price list. She forgives me regularly."
 	},
 	{}
+  ,
+	{
+	  "Skye! They price my verses, you know. Three coins a song, and they still owe me a bottle. Or I owe them. The ledger knows.",
+	  "They carried my lute up once, years back. Charged me half again. Worth it. Don't tell them."
+	}
+  },
+  {
+	{
+	  "Rose sells new gear at list; I sell recovered gear at markup. She calls me morbid. I call her shelves a waiting room for my blanket.",
+	  "Rose knows what everything costs. I know what everything cost somebody. We get along fine."
+	},
+	{
+	  "Elior keeps the money that outlives people. I keep the things. Between us, a death is fully accounted for. He hates that sentence.",
+	  "Elior checked twice that I never touch bank coin. I never do. His trust is a column I keep balanced."
+	},
+	{
+	  "Erika rents rooms to people I may later inventory. She checks my blanket for familiar gear and pretends not to. I pretend not to notice. Kindness, both ways.",
+	  "Erika's guest book and my ledger have too many names in common. She dusts the room anyway. So do I, in my way."
+	},
+	{
+	  "Ali leaves sealed things sealed and so do I. Professional courtesy. His scrolls, my recoveries, nobody reads aloud.",
+	  "Ali annotated my ledger once. In pencil. I charged him for the compliment and he paid. Scholars."
+	},
+	{
+	  "Mousey keeps the stones; I keep the luggage. She leaves flowers. I spell names right. It is a division of grief that works.",
+	  "Mousey patches people for silver so they don't become my stock. Best business arrangement in {town}, and I lose money on it gladly."
+	},
+	{
+	  "Lamp sings about people in my ledger. Accurate verses, mostly. He owes me a bottle; I owe him three songs. The ledger knows which.",
+	  "Lamp was a bard once and still is on good nights. I carried his lute up once. Charged half again. He paid in verse."
+	},
+	{
+	}
   }
 };
 
@@ -1547,6 +1827,7 @@ public final class TownConversation
 		case ALI -> "Ask about spells and scrolls";
 		case MOUSEY -> "Ask about healing";
 		case LAMP -> "Ask about rumors and coins";
+		case SKYE -> "Ask about recovery and buyback";
 		};
 		case GOSSIP -> "Ask about town gossip";
 		case DUNGEON -> "Ask about dungeon rumors";
@@ -1586,6 +1867,7 @@ public final class TownConversation
 		case ALI -> "spells";
 		case MOUSEY -> "church";
 		case LAMP -> "give coin";
+		case SKYE -> "buyback";
 		};
 	}
 
@@ -1600,6 +1882,7 @@ public final class TownConversation
 		case ALI -> "Browse Ali's spells";
 		case MOUSEY -> "Get healed by Mousey";
 		case LAMP -> "Give Lamp a coin";
+		case SKYE -> "Browse Skye's blanket (buyback)";
 		};
 	}
 
@@ -1712,6 +1995,8 @@ public final class TownConversation
 		case MOUSEY -> className.equals("Cleric") || className.equals("Druid")
 				|| className.equals("Paladin");
 		case LAMP -> className.equals("Bard") || className.equals("Rogue");
+		case SKYE -> className.equals("Ranger") || className.equals("Rogue")
+				|| className.equals("Druid");
 		};
 	}
 
@@ -1725,6 +2010,8 @@ public final class TownConversation
 		case ERIKA, LAMP -> race.equals("Human");
 		case ALI -> race.equals("Elf") || race.equals("Half-Elf");
 		case MOUSEY -> race.equals("Halfling") || race.equals("Gnome");
+		case SKYE -> race.equals("Half-Elf") || race.equals("Elf")
+				|| race.equals("Human");
 		};
 	}
 

@@ -390,6 +390,133 @@ describe("context popup choices", () => {
 	});
 });
 
+describe("quest popup + Skye buyback (0.4.0-alpha)", () => {
+	const GATE = [
+		"north", "back", "look around", "read notice board", "buyback",
+		"talk to Skye", "tip", "quests", "enter dungeon", "equip",
+		"inventory", "character", "save and quit",
+	];
+	const gateContext = () => actionContextFromEngineChoices([
+		{ kind: "npc", label: "Skye the Recovery Broker",
+			command: "talk to skye", detail: "neutral" },
+		{ kind: "buyback", label: "Lesser Potion of Healing",
+			command: "buy lesser potion of healing", detail: "5 gp",
+			disabled: true, disabledReason: "can't afford it" },
+		{ kind: "quest", label: "Goblin Trouble (Rose)", command: "accept 1",
+			detail: "0/3 slain; reward 4 gp" },
+		{ kind: "quest", label: "Ore for Rose (Rose)", command: "accept 2",
+			detail: "0/1 carried; reward 3 gp" },
+		{ kind: "quest", label: "Quest log", command: "quests",
+			detail: "1 active" },
+	]);
+
+	test("board postings accept and the log ride the quest popup", () => {
+		const plan = planActions({ actions: GATE, context: gateContext() });
+		assert.deepEqual(plan.choices.quest.map((c) => c.command),
+			["accept 1", "accept 2", "quests"]);
+		assert.equal(plan.choices.quest[0].label, "Goblin Trouble (Rose)");
+		assert.match(plan.choices.quest[0].detail ?? "", /reward 4 gp/);
+		// Stable top-bar slot on; no duplicate strip buttons, and
+		// core talk already carries Skye so the strip copy is gone.
+		assert.equal(plan.top.quests.enabled, true);
+		const strip = plan.secondary.map((x) => x.label);
+		assert.ok(!strip.includes("quests"));
+		assert.ok(!strip.includes("talk to Skye"));
+		assert.ok(strip.includes("buyback"));
+		assert.ok(strip.includes("read notice board"));
+		// Core grid is untouched: still the same 12 slots.
+		assert.deepEqual(plan.core.map((x) => x.id), CORE_IDS);
+	});
+
+	test("turn-in rows at the giver; log appended if engine omitted it", () => {
+		const context = actionContextFromEngineChoices([
+			{ kind: "quest", label: "Turn in: Goblin Trouble",
+				command: "turn in goblin trouble", detail: "to Rose" },
+		]);
+		const plan = planActions({ actions: TOWN, context });
+		assert.deepEqual(plan.choices.quest.map((c) => c.command),
+			["turn in goblin trouble", "quests"]);
+		assert.equal(plan.top.quests.enabled, true);
+	});
+
+	test("buyback rows are buy-popup rows, greyed when unaffordable", () => {
+		const plan = planActions({ actions: GATE, context: gateContext() });
+		assert.deepEqual(plan.choices.buy.map((c) => c.command),
+			["buy lesser potion of healing"]);
+		assert.equal(plan.choices.buy[0].disabled, true);
+		assert.equal(plan.choices.buy[0].disabledReason, "can't afford it");
+		assert.ok(plan.secondary.some(
+			(x) => x.id === "buy" && x.popup === "buy"));
+		// Skye screen: clickable disabled state survives even when
+		// the context row itself dropped it.
+		const screen = planActions({
+			actions: ["talk", "quests", "leave"],
+			clickableItems: [{
+				label: "Buy Lesser Potion of Healing", detail: "5 gp",
+				command: "buy lesser potion of healing",
+				disabled: true, disabledReason: "can't afford it",
+			}],
+			context: actionContextFromEngineChoices([
+				{ kind: "buyback", label: "Buy Lesser Potion of Healing",
+					command: "buy lesser potion of healing", detail: "5 gp" },
+				{ kind: "quest", label: "Quest log", command: "quests" },
+			]),
+		});
+		assert.equal(screen.choices.buy[0].label, "Lesser Potion of Healing");
+		assert.equal(screen.choices.buy[0].disabled, true);
+		assert.equal(screen.suppressClickablePanel, true);
+		assert.equal(screen.top.quests.enabled, true);
+	});
+
+	test("dungeon entrance: buyback + Skye turn-in + log", () => {
+		const plan = planActions({
+			actions: [...DUNGEON, "talk to Skye", "buyback", "quests"],
+			context: actionContextFromEngineChoices([
+				{ kind: "npc", label: "Skye the Recovery Broker",
+					command: "talk to skye" },
+				{ kind: "buyback", label: "Dagger", command: "buy dagger",
+					detail: "3 gp -- recovered from Wren" },
+				{ kind: "quest", label: "Turn in: Ledger Page",
+					command: "turn in ledger page", detail: "to Skye" },
+				{ kind: "quest", label: "Quest log", command: "quests" },
+			]),
+		});
+		assert.deepEqual(plan.choices.buy.map((c) => c.command), ["buy dagger"]);
+		assert.deepEqual(plan.choices.quest.map((c) => c.command),
+			["turn in ledger page", "quests"]);
+		assert.equal(plan.top.quests.enabled, true);
+		assert.ok(plan.secondary.some((x) => x.label === "buyback"));
+	});
+
+	test("quest slot greys where the log is not accepted", () => {
+		for (const actions of [TITLE, COMBAT,
+			["ask deeper", "kind", "neutral", "rude", "topics", "goodbye"],
+			["back"]]) {
+			const plan = planActions({ actions, snapshot: snapshot() });
+			assert.equal(plan.top.quests.enabled, false, actions.join(","));
+			assert.deepEqual(plan.choices.quest, []);
+		}
+		// Service counter / inn room: log derived, no engine rows.
+		const shop = planActions({ actions: ["talk", "leave"],
+			clickableItems: [{ label: "Buy Dagger", command: "buy dagger" }] });
+		assert.deepEqual(shop.choices.quest.map((c) => c.command), ["quests"]);
+		const innRoom = planActions({ actions: [
+			"back", "look around", "inventory", "equip", "rest",
+			"save and quit"] });
+		assert.equal(innRoom.top.quests.enabled, true);
+	});
+
+	test("quest popup free text: number accepts, full commands pass", () => {
+		assert.equal(popupFreeTextCommand("quest", "2"), "accept 2");
+		assert.equal(popupFreeTextCommand("quest", "accept 2"), "accept 2");
+		assert.equal(popupFreeTextCommand("quest", "turn in goblin trouble"),
+			"turn in goblin trouble");
+		assert.equal(popupFreeTextCommand("quest", "quests"), "quests");
+		assert.equal(popupFreeTextCommand("quest", "abandon goblin trouble"),
+			"abandon goblin trouble");
+	});
+});
+
 describe("unlisted commands", () => {
 	test("steal/pickpocket and non-combat attack never get buttons", () => {
 		const plan = planActions({
