@@ -49,6 +49,13 @@ body {
 	height: 100%;
 }
 
+html {
+	/* Paint the root the page colour too: any sliver the body
+	   does not cover (overscroll, standalone viewport quirks)
+	   shows Night City navy, never a raw black band. */
+	background: var(--bg);
+}
+
 body {
 	margin: 0;
 	background:
@@ -62,7 +69,7 @@ body {
 	/* One column; the right-hand map + direction pad column lives
 	   inside #stage, so neither overlays terminal text or input. */
 	grid-template-columns: minmax(0, 1fr);
-	grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+	grid-template-rows: minmax(0, auto) minmax(0, 1fr) minmax(0, auto) minmax(0, auto) auto;
 	grid-template-areas:
 		"toolbar"
 		"stage"
@@ -88,6 +95,47 @@ body {
    instead of hiding under it, as iOS Safari would leave it. */
 body.keyboard-open {
 	height: var(--app-height, 100dvh);
+}
+
+/* Installed Home Screen app (iOS standalone), take two.
+   Erika's iPhone 2026-12-23 + her research: viewport-fit=cover
+   with black-translucent shortens the standalone viewport and
+   leaves a black chin; 100lvh overshoots it and pushes the
+   input row off the bottom (input cut, band still there),
+   and 100dvh/100% track the shortened viewport. What sizes
+   correctly in iOS standalone is plain 100vh. So: metas stay
+   as shipped (cover + black-translucent), root/body solid
+   var(--bg), standalone body height:100vh pinned fixed, an
+   opaque fixed bar fills the top safe area (Liquid Glass
+   fade otherwise), and the existing safe-area padding on
+   body is the single inset accounting -- header content
+   starts below env(safe-area-inset-top), input row ends
+   above env(safe-area-inset-bottom), nothing double-counted.
+   Keyboard-open still shrinks via --app-height. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+	body {
+		position: fixed;
+		inset: 0;
+		width: 100%;
+		height: 100vh;
+		background-color: var(--bg);
+	}
+
+	body::before {
+		content: "";
+		position: fixed;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: env(safe-area-inset-top);
+		background: var(--bg);
+		z-index: 60;
+		pointer-events: none;
+	}
+
+	body.keyboard-open {
+		height: var(--app-height, 100vh);
+	}
 }
 
 /* -- Toolbar -------------------------------------------------------- */
@@ -1869,8 +1917,8 @@ body[data-screen="game"] #install-wrap {
 	#install-button,
 	#export-saves,
 	#import-saves {
-		height: 36px;
-		min-height: 36px;
+		height: 32px;
+		min-height: 32px;
 		padding: 4px 4px;
 		font-size: 12px;
 		line-height: 1.25;
@@ -1898,8 +1946,8 @@ body[data-screen="game"] #install-wrap {
 	}
 
 	#sync-status {
-		font-size: 12px;
-		line-height: 1.35;
+		font-size: 11.5px;
+		line-height: 1.3;
 	}
 
 	#toolbar-status {
@@ -1981,7 +2029,7 @@ body[data-screen="game"] #install-wrap {
 	.pad-east { order: 5; }
 
 	.pad-button {
-		min-height: 40px;
+		min-height: 36px;
 		padding: 2px 0;
 		font-size: 14px;
 	}
@@ -2003,7 +2051,7 @@ body[data-screen="game"] #install-wrap {
 	}
 
 	.core-button {
-		min-height: 38px;
+		min-height: 34px;
 		padding: 2px 0;
 		font-size: 11.5px;
 		line-height: 1.15;
@@ -2011,7 +2059,7 @@ body[data-screen="game"] #install-wrap {
 	}
 
 	.context-actions {
-		min-height: 38px;
+		min-height: 0;
 		max-height: 84px;
 		gap: 5px;
 		padding: 1px;
@@ -2028,7 +2076,7 @@ body[data-screen="game"] #install-wrap {
 
 	.context-actions .continue-button {
 		flex-basis: 100%;
-		min-height: 42px;
+		min-height: 38px;
 		font-size: 15px;
 	}
 
