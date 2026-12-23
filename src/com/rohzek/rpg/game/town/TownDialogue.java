@@ -202,7 +202,8 @@ public final class TownDialogue
 			case LOW_OPINION -> "\"Come in, {name}. Healing costs a bit more for you "
 					+ "just now.\"";
 			default -> "\"Welcome to {town}, {name}. Hurt? Healing is a small sum -- "
-					+ "the dungeon doesn't patch anyone up for free.\"";
+					+ "the dungeon doesn't patch anyone up for free. The graveyard "
+					+ "through the side gate has enough company, including {lastDeath}.\"";
 			};
 			default -> "\"{name}.\"";
 			};

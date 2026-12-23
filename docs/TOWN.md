@@ -8,17 +8,30 @@ come back. A corrupt `town.json` is backed up to `town.json.corrupt`
 and a fresh town starts; it is never silently wiped.
 
 ```
-  Graveyard --- North Street --- Erika's Inn
-      |              |               |
-    Alley ------ Town Square --- Market Stalls
-      |              |               |
+               North Street --- Erika's Inn   Graveyard
+                    |               |            |
+  Ali's Shop --- Alley ------ Town Square --- Market --- Church
+                                      |          |
   Rose's Shop -- South Street ---- Well
-                     |               |
+                     |
                   Town Gate ----- Elior's Bank
 ```
 
+The graveyard sits beside the church and is entered only through the
+church side gate (north from the church). Its random old stones are
+generated once per town; every fallen character — and every town NPC
+killed — gets a memorial stone with name, class, cause, and record.
+`examine gravestones` lists them; `examine <name>` reads an epitaph.
+Town reset clears memorials and regenerates the random stones.
+
 Walk with `walk north` / `go` / bare directions / `n s e w`. Entry
-descriptions are concise; `look around` is richer. Each tile says which
+descriptions are concise and say what each place is (Rose's is a
+general store: weapons, armor, potions); `look around` is richer and
+**persists per character** — once looked at, a tile shows its expanded
+description on entry, with dynamic bits (NPC alive/dead, loot, stock)
+still current. `examine <thing>` / `x <thing>` / `look at <thing>`
+inspects buildings, signs, windows (Rose's shows current stock
+highlights), NPCs, features, loot, and exits, in town and dungeon. Each tile says which
 direction you came from (the way back) and lists contextual actions.
 The dungeon entrance is the town gate tile; a finished run lands you
 back there. Your town position persists on the character save

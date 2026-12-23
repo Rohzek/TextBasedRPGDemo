@@ -288,6 +288,7 @@ public final class RunSave
 		json.addProperty("npc_name", room.npcName);
 		json.addProperty("npc_kind", room.npcKind);
 		json.addProperty("visited", room.visited);
+		json.addProperty("looked_around", room.lookedAround);
 		json.addProperty("searched", room.searched);
 		json.addProperty("feature_resolved", room.featureResolved);
 		json.addProperty("npc_talked", room.npcTalked);
@@ -363,6 +364,7 @@ public final class RunSave
 		room.npcName = getNullableString(json, "npc_name");
 		room.npcKind = getNullableString(json, "npc_kind");
 		room.visited = json.get("visited").getAsBoolean();
+		room.lookedAround = json.has("looked_around") && json.get("looked_around").getAsBoolean();
 		room.searched = json.get("searched").getAsBoolean();
 		room.featureResolved = json.get("feature_resolved").getAsBoolean();
 		room.npcTalked = json.get("npc_talked").getAsBoolean();

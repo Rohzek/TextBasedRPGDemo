@@ -166,7 +166,14 @@ public class Exploration
 		case EMPTY:
 			return null;
 		case LOOK:
-			lookAround(room);
+			if (command.argument.isBlank() || command.argument.equals("around"))
+			{
+				lookAround(room);
+				autosave();
+			} else
+			{
+				examine(room, command.argument);
+			}
 			return null;
 		case SEARCH:
 			return search(room);
@@ -262,6 +269,11 @@ public class Exploration
 				+ this.character.health.max);
 		Typewriter.Type("\n-- Floor " + this.dungeon.floor + " --", Style.TITLE);
 		Typewriter.Type(room.description);
+		if (room.lookedAround && room.lookDescription != null
+				&& !room.lookDescription.isBlank())
+		{
+			Typewriter.Type(room.lookDescription);
+		}
 		if (this.enteredFrom != null && room.exits.contains(this.enteredFrom))
 		{
 			Typewriter.Type("You entered from the " + this.enteredFrom.label
@@ -319,6 +331,7 @@ public class Exploration
 	 */
 	private void lookAround(Room room)
 	{
+		room.lookedAround = true;
 		Typewriter.Type("\nYou look around carefully.", Style.TITLE);
 		if (this.character.className().equals("Ranger"))
 		{
@@ -372,10 +385,99 @@ public class Exploration
 		}
 	}
 
+
+	/** "examine X": feature, enemy, NPC, loot, exits, scenery. */
+	private void examine(Room room, String query)
+	{
+		String q = com.rohzek.rpg.game.Examine.normalize(
+				query.startsWith("at ") ? query.substring(3) : query);
+		List<com.rohzek.rpg.game.Examine.Target> targets = new ArrayList<>();
+		if (room.feature != null)
+		{
+			targets.add(new com.rohzek.rpg.game.Examine.Target(room.feature,
+					List.of("feature"),
+					room.featureResolved
+							? "The " + room.feature + " has given up its secrets."
+							: "The " + room.feature + " invites interaction: "
+							+ (room.feature.equals("chest") ? "'open chest' -- carefully."
+									: "'use <item> on " + room.feature + "'.")));
+		}
+		if (room.hasLiveEnemy())
+		{
+			String weapon = room.enemyActions.isEmpty() ? "its claws"
+					: "a " + room.enemyActions.get(0).split("\\|")[0].toLowerCase(Locale.ROOT);
+			targets.add(new com.rohzek.rpg.game.Examine.Target(room.enemyName,
+					List.of("enemy", "monster", room.boss ? "boss" : "creature"),
+					room.mimic ? "It looks like a treasure chest. It is doing a very good job of that."
+							: "The " + room.enemyName.toLowerCase(Locale.ROOT) + ", armed with "
+							+ weapon + " -- only that, but practiced. " + room.enemyHp + "/"
+							+ room.enemyMaxHp + " HP. 'fight' to engage."));
+		}
+		if (room.npcPresent())
+		{
+			targets.add(new com.rohzek.rpg.game.Examine.Target(room.npcName,
+					List.of(room.npcPersonalName == null ? "adventurer" : room.npcPersonalName,
+							"adventurer", "npc"),
+					room.npcSheet().sheet(room.npcHp, room.npcOpinion)));
+		}
+		for (String item : room.lootItems)
+		{
+			targets.add(new com.rohzek.rpg.game.Examine.Target(item, List.of("loot"),
+					item + ", lying in the open. 'take " + item.toLowerCase(Locale.ROOT) + "'."));
+		}
+		if (!room.lootCoins.isEmpty())
+		{
+			targets.add(new com.rohzek.rpg.game.Examine.Target("coins", List.of("coin", "loot"),
+					room.lootCoins.describe() + " in loose coins. 'take coins'."));
+		}
+		for (Direction direction : Direction.values())
+		{
+			if (room.exits.contains(direction))
+			{
+				Room next = this.dungeon.neighbor(room, direction);
+				targets.add(new com.rohzek.rpg.game.Examine.Target(direction.label + " exit",
+						List.of(direction.label, "door", "exit", "passage"),
+						"To the " + direction.label + ": "
+						+ (next != null && next.visited ? "a way you've been."
+								: "unexplored dark.")
+						+ (direction == this.enteredFrom ? " (the way back)" : "")));
+			}
+		}
+		targets.add(new com.rohzek.rpg.game.Examine.Target("walls",
+				List.of("wall", "floor", "shadow", "ceiling", "room"),
+				room.searched ? "You've already searched here thoroughly."
+						: "Old stone, older damp. 'search' might turn something up."));
+		com.rohzek.rpg.game.Examine.Result result =
+				com.rohzek.rpg.game.Examine.match(targets, q);
+		switch (result.kind())
+		{
+		case FOUND -> Typewriter.Type("\n" + result.target().text());
+		case AMBIGUOUS -> {
+			List<String> names = new ArrayList<>();
+			for (com.rohzek.rpg.game.Examine.Target candidate : result.candidates())
+			{
+				names.add(candidate.name());
+			}
+			Typewriter.Type("Which do you mean: " + String.join(", ", names)
+					+ "? Examine one by its fuller name.", Style.WARNING);
+		}
+		default -> {
+			List<String> names = new ArrayList<>();
+			for (com.rohzek.rpg.game.Examine.Target target : targets)
+			{
+				names.add(target.name());
+			}
+			Typewriter.Type("You don't see \"" + query + "\" here. Try 'look around', "
+					+ "or examine: " + String.join(", ", names) + ".", Style.WARNING);
+		}
+		}
+	}
+
 	private String actionList(Room room)
 	{
 		List<String> actions = new ArrayList<>();
 		actions.add("look around");
+		actions.add("examine <thing>");
 		actions.add("search");
 		if (room.hasLiveEnemy() && !room.mimic)
 		{
@@ -470,7 +572,8 @@ public class Exploration
 	private void printHelp()
 	{
 		Typewriter.Type("\nCommands:", Style.TITLE);
-		Typewriter.Type("  look / look around     describe the room again");
+		Typewriter.Type("  look / look around     describe the room again (expanded once looked)");
+		Typewriter.Type("  examine <thing>        look closely (x <thing>, look at <thing>)");
 		Typewriter.Type("  search                 hunt for hidden loot or secrets");
 		Typewriter.Type("  walk north (or n)      move; go/move and bare directions work too");
 		Typewriter.Type("  take <item>            pick up visible loot (take all works)");

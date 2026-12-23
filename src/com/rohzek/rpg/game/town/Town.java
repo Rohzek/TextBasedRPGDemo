@@ -161,6 +161,19 @@ public class Town
 	public String lastCharacterName = "";
 	public String lastDeathName = "";
 	public int deaths = 0;
+
+	/** One gravestone: random old stones + memorials for the fallen. */
+	public record Gravestone(String name, String epitaph, boolean memorial)
+	{
+	}
+
+	/**
+	 * Church graveyard stones, persisted in town.json. Random stones
+	 * are generated once per town; every permadeath (and every town
+	 * NPC killed) appends a memorial stone. Town reset clears both
+	 * and regenerates the random set.
+	 */
+	public final List<Gravestone> gravestones = new ArrayList<>();
 	/** Best bosses-beaten count of any character the town has seen. */
 	public int townBossesBeaten = 0;
 
@@ -192,6 +205,60 @@ public class Town
 		}
 		deliverShipmentsUpTo(1);
 		deliverAliShipmentsUpTo(1);
+		this.gravestones.addAll(randomGravestones(this.name));
+	}
+
+	/** Seeded random old stones for a fresh town. */
+	static List<Gravestone> randomGravestones(String townName)
+	{
+		String[] first = { "Bram", "Odessa", "Fenwick", "Marla", "Tobias", "Ines",
+				"Corin", "Alba", "Rurik", "Selma", "Hob", "Verity" };
+		String[] last = { "Thistledown", "Marsh", "Underbough", "Fenner", "Galloway",
+				"Rook", "Holloway", "Bramble", "Sorn", "Millow" };
+		String[] epitaphs = {
+				"Went downstairs. Came back up. Mostly.",
+				"Beloved. Stubborn. Right about the well.",
+				"She kept the gate. The gate keeps her.",
+				"Third time lucky was not.",
+				"He owed everyone money and everyone forgave him.",
+				"Resting. Do not knock.",
+				"She read the warnings. All of them. Twice.",
+				"A good neighbor, a terrible delver.",
+				"The dungeon sends its regards.",
+				"Gone to see what's down there." };
+		java.util.Random random = new java.util.Random(townName.hashCode() * 31L + 7);
+		List<Gravestone> stones = new ArrayList<>();
+		java.util.Set<String> used = new java.util.HashSet<>();
+		while (stones.size() < 6)
+		{
+			String name = first[random.nextInt(first.length)] + " "
+					+ last[random.nextInt(last.length)];
+			if (used.add(name))
+			{
+				stones.add(new Gravestone(name,
+						epitaphs[random.nextInt(epitaphs.length)], false));
+			}
+		}
+		return stones;
+	}
+
+	/** Append a memorial stone for a fallen character or town NPC. */
+	public void addMemorial(String name, String epitaph)
+	{
+		this.gravestones.add(new Gravestone(name, epitaph, true));
+	}
+
+	/** Most recent memorial stone, or null. */
+	public Gravestone newestMemorial()
+	{
+		for (int i = this.gravestones.size() - 1; i >= 0; i--)
+		{
+			if (this.gravestones.get(i).memorial())
+			{
+				return this.gravestones.get(i);
+			}
+		}
+		return null;
 	}
 
 	// ------------------------------------------------------------------
@@ -691,6 +758,16 @@ public class Town
 		json.addProperty("last_death", this.lastDeathName);
 		json.addProperty("deaths", this.deaths);
 		json.addProperty("town_bosses_beaten", this.townBossesBeaten);
+		JsonArray stones = new JsonArray();
+		for (Gravestone stone : this.gravestones)
+		{
+			JsonObject stoneJson = new JsonObject();
+			stoneJson.addProperty("name", stone.name());
+			stoneJson.addProperty("epitaph", stone.epitaph());
+			stoneJson.addProperty("memorial", stone.memorial());
+			stones.add(stoneJson);
+		}
+		json.add("gravestones", stones);
 		Gson gson = new GsonBuilder().setPrettyPrinting().create();
 		return gson.toJson(json);
 	}
@@ -776,6 +853,19 @@ public class Town
 		town.lastDeathName = json.get("last_death").getAsString();
 		town.deaths = json.get("deaths").getAsInt();
 		town.townBossesBeaten = json.get("town_bosses_beaten").getAsInt();
+		if (json.has("gravestones") && json.get("gravestones").isJsonArray())
+		{
+			town.gravestones.clear();
+			for (JsonElement element : json.getAsJsonArray("gravestones"))
+			{
+				JsonObject stoneJson = element.getAsJsonObject();
+				town.gravestones.add(new Gravestone(
+						stoneJson.get("name").getAsString(),
+						stoneJson.get("epitaph").getAsString(),
+						stoneJson.has("memorial")
+								&& stoneJson.get("memorial").getAsBoolean()));
+			}
+		}
 		return town;
 	}
 

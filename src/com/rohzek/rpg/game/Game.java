@@ -96,6 +96,11 @@ public class Game
 	{
 		Typewriter.Type("Hello, and welcome to " + RPGGame.GAME_NAME);
 		Typewriter.Type(RPGGame.GAME_NAME + " is a fantasy RPG dungeon crawler.");
+		// The title screen clears immediately; let the welcome be read.
+		if (!pauseAndClear())
+		{
+			return;
+		}
 		while (true)
 		{
 			if (!titleScreen())
@@ -389,7 +394,7 @@ public class Game
 		}
 		Typewriter.Type("\nWARNING: this resets the persistent town completely. Rose's "
 				+ "stock and till, Elior's bank account and balance, Erika's inn storage, "
-				+ "NPC opinions, loot pools, and town history all reset -- and any NPC who "
+				+ "NPC opinions, loot pools, town history, and graveyard memorials all " + "reset -- and any NPC who "
 				+ "died comes back. Characters and dungeon runs are NOT affected. "
 				+ "This cannot be undone.", Style.WARNING);
 		Typewriter.Type("Type 'reset town' to confirm, or 'cancel':", Style.COMMAND);
@@ -469,6 +474,8 @@ public class Game
 				}
 				this.character.loadNotices.clear();
 				this.character.recalculateAC();
+				// Welcome-back + notices stay readable before town clears.
+				pauseAndClear();
 				return true;
 			}
 		}
@@ -510,6 +517,7 @@ public class Game
 		{
 			Typewriter.Type("Your saved run could not be read and has been cleared.");
 			RunSave.deleteRun(this.character.name);
+			pauseAndClear();
 			return true;
 		}
 		Typewriter.Type("\n" + this.character.name + " is mid-run on floor " + run.floor
@@ -529,7 +537,12 @@ public class Game
 				{
 					Typewriter.Type(notice, Style.WARNING);
 				}
+				boolean hadNotices = !this.character.loadNotices.isEmpty();
 				this.character.loadNotices.clear();
+				if (hadNotices)
+				{
+					pauseAndClear();
+				}
 				Exploration.Result result = new Exploration(io, this.character, run.dungeon,
 						run.currentRoomId, run.previousRoomId, run.bossDefeated, run.enteredFrom).run();
 				return afterRun(result);
@@ -574,6 +587,8 @@ public class Game
 				Typewriter.Type("A shipment has arrived at Rose's shop -- new stock on the shelves.",
 						Style.ITEM);
 			}
+			// Emerge text stays readable before the town tile clears it.
+			pauseAndClear();
 			return true;
 		case DIED:
 			permadeath(" has died in the dungeon.");
@@ -590,6 +605,15 @@ public class Game
 		// The town persists: it remembers the death, and everything
 		// stored with Elior and Erika stays stored.
 		town().noteDeath(name);
+		String cause = this.character.deathCause == null
+				|| this.character.deathCause.isBlank() ? fate.trim()
+						: "Killed by " + this.character.deathCause + ".";
+		town().addMemorial(name, "Level " + this.character.level + " "
+				+ (this.character.race == null ? "" : this.character.race.name + " ")
+				+ this.character.className() + ". " + cause + " Deepest floor "
+				+ Math.max(1, this.character.deepestFloor) + ", "
+				+ this.character.bossesBeaten + " boss"
+				+ (this.character.bossesBeaten == 1 ? "" : "es") + " beaten.");
 		town().save();
 		RunSave.deleteCharacterAndRun(name);
 		this.saves.removeIf(save -> save.getFileName().toString()
@@ -605,7 +629,8 @@ public class Game
 				+ this.character.bossesBeaten + " boss"
 				+ (this.character.bossesBeaten == 1 ? "" : "es") + ".");
 		Typewriter.Type("Death is permanent: the character and everything they carried "
-				+ "are gone. The town of " + town().name + " remembers.");
+				+ "are gone. " + name + " is buried in the " + town().name
+				+ " church graveyard, under a fresh stone.");
 		// Let them read it. Interactive only -- piped/scripted input
 		// skips like every other pause, and this is the single pause
 		// on every death path (combat returns straight here).
@@ -627,14 +652,7 @@ public class Game
 
 	private TownMap.Tile currentTile()
 	{
-		TownMap.Tile tile = TownMap.byId(this.character.townTile);
-		// Never spawn inside a dead NPC's building.
-		if (tile.npc != null && !town().alive(tile.npc))
-		{
-			tile = TownMap.GATE;
-			this.character.townTile = tile.id;
-		}
-		return tile;
+		return TownMap.byId(this.character.townTile);
 	}
 
 	private void describeTile(TownMap.Tile tile, com.rohzek.rpg.game.dungeon.Direction enteredFrom,
@@ -645,9 +663,15 @@ public class Game
 				+ this.character.health.max);
 		Typewriter.Type("\n=== " + tile.name + " -- " + town.name + " ===", Style.TITLE);
 		Typewriter.Type(tile.describe(town()));
-		if (full)
+		if (full || this.character.lookedTiles.contains(tile.id))
 		{
 			Typewriter.Type(tile.describeLook(town()));
+			if (tile.id.equals("graveyard") && town().newestMemorial() != null)
+			{
+				Typewriter.Type("The newest stone is fresh: "
+						+ town().newestMemorial().name() + ". "
+						+ town().newestMemorial().epitaph(), Style.NPC);
+			}
 		}
 		if (enteredFrom != null)
 		{
@@ -694,6 +718,7 @@ public class Game
 		List<String> actions = new ArrayList<>();
 		actions.add("walk <direction>");
 		actions.add("look around");
+		actions.add("examine <thing>");
 		if (tile.npc == TownNpc.ROSE && town().alive(TownNpc.ROSE))
 		{
 			actions.add("shop");
@@ -743,6 +768,296 @@ public class Game
 		Typewriter.Type("[" + String.join(" / ", actions) + "]", Style.COMMAND);
 	}
 
+
+	/** "examine X" / "x X" / "look at X" / "look X"; null if not examine. */
+	private String examineArgument(String choice)
+	{
+		if (choice.startsWith("examine "))
+		{
+			return choice.substring("examine ".length()).trim();
+		}
+		if (choice.startsWith("x "))
+		{
+			return choice.substring(2).trim();
+		}
+		if (choice.startsWith("look at "))
+		{
+			return choice.substring("look at ".length()).trim();
+		}
+		if (choice.startsWith("look ") && !choice.equals("look around"))
+		{
+			return choice.substring("look ".length()).trim();
+		}
+		return null;
+	}
+
+	private void examineTown(TownMap.Tile tile, String query)
+	{
+		List<Examine.Target> targets = townExaminables(tile);
+		Examine.Result result = Examine.match(targets, query);
+		switch (result.kind())
+		{
+		case FOUND -> Typewriter.Type("\n" + result.target().text());
+		case AMBIGUOUS -> {
+			List<String> names = new ArrayList<>();
+			for (Examine.Target candidate : result.candidates())
+			{
+				names.add(candidate.name());
+			}
+			Typewriter.Type("Which do you mean: " + String.join(", ", names)
+					+ "? Examine one by its fuller name.", Style.WARNING);
+		}
+		default -> {
+			List<String> names = new ArrayList<>();
+			for (Examine.Target target : targets)
+			{
+				names.add(target.name());
+			}
+			Typewriter.Type("You don't see \"" + query + "\" here. Try 'look around', "
+					+ "or examine: " + String.join(", ", names) + ".", Style.WARNING);
+		}
+		}
+	}
+
+	/** Everything examinable on a town tile, dynamic bits current. */
+	private List<Examine.Target> townExaminables(TownMap.Tile tile)
+	{
+		List<Examine.Target> targets = new ArrayList<>();
+		boolean npcAlive = tile.npc != null && town().alive(tile.npc);
+		boolean npcDead = tile.npc != null && !npcAlive;
+		switch (tile.id)
+		{
+		case "shop" -> {
+			targets.add(new Examine.Target("Rose's shop",
+					List.of("shop", "store", "general store", "building"),
+					npcDead ? "Rose's general store stands abandoned: shelves picked over, "
+							+ "counter bare, no merchant anymore. The sign has fallen face-down."
+							: "Rose's general store -- adventuring supplies for people who "
+							+ "go downstairs professionally: weapons, armor, shields, and "
+							+ "potions, all finite stock. When something sells, it's gone."));
+			targets.add(new Examine.Target("sign", List.of("shop sign"),
+					npcDead ? "The fallen sign reads, in cheerful paint: ROSE'S -- "
+							+ "WEAPONS, ARMOR, POTIONS. NO CREDIT. NO REFUNDS. NO EXCEPTIONS."
+							: "A hand-painted sign: ROSE'S -- WEAPONS, ARMOR, POTIONS. "
+							+ "NO CREDIT. NO REFUNDS. NO EXCEPTIONS."));
+			targets.add(new Examine.Target("window", List.of("window display", "display"),
+					npcDead ? "The window display is empty but for dust outlines where "
+							+ "the good stock used to sit."
+							: "In the window, Rose's current highlights: " + stockHighlights()
+							+ ". She rotates them like she rotates opinions."));
+			for (String item : town().stockNames())
+			{
+				targets.add(new Examine.Target(item, List.of(),
+						item + " -- " + town().stockQuantity(item) + " on Rose's shelves. "
+						+ "Finite, like everything here. 'shop' to buy."));
+			}
+		}
+		case "spell-shop" -> {
+			targets.add(new Examine.Target("Ali's spell shop",
+					List.of("spell shop", "shop", "building"),
+					npcDead ? "Ali's spell shop stands abandoned, pigeonholes empty. "
+							+ "No one left to teach the words."
+							: "Ali's spell shop: scrolls and tomes, spells taught permanently "
+							+ "for coin to casters whose class and level allow. Narrow, tall, "
+							+ "smelling of ozone and old paper."));
+			targets.add(new Examine.Target("sign", List.of("shop sign"),
+					"A sign in precise lettering: ALI -- SPELLS TAUGHT. SCROLLS SOLD. "
+					+ "NO REFUNDS ON EXPLOSIONS."));
+			targets.add(new Examine.Target("tomes", List.of("tome", "scrolls", "scroll", "books", "window"),
+					npcDead ? "Empty pigeonholes and a smell of old paper. The tomes are gone."
+							: "Scrolls in pigeonholes, catalogued by school and by trouble. "
+							+ "Currently teachable: " + aliHighlights() + ". 'spells' to learn."));
+		}
+		case "bank" -> {
+			targets.add(new Examine.Target("Elior's bank", List.of("bank", "building"),
+					npcDead ? "The bank stands abandoned, great door hanging open, dust "
+							+ "on the ledger. No one keeps the town's money now."
+							: "Elior's bank: deposits and withdrawals for account holders, "
+							+ "and exact coin conversion for anyone. Squat stone, door like a shield."));
+			targets.add(new Examine.Target("sign", List.of("bank sign"),
+					"A painted sign: ELIOR'S BANK -- DEPOSITS, WITHDRAWALS, CONVERSION. "
+					+ "EVERY COIN ACCOUNTED FOR TWICE."));
+			targets.add(new Examine.Target("vault door", List.of("vault", "door"),
+					npcDead ? "The vault door hangs open on a heavy, empty room."
+							: "The vault door is iron-banded and smug about it. Elior opens "
+							+ "it the way other people blink: without thinking, and often."));
+			targets.add(new Examine.Target("ledger", List.of("book"),
+					"Elior's ledger: a page for every name the town has ever known, "
+					+ "including several that never opened an account."));
+			targets.add(new Examine.Target("window", List.of("windows"),
+					"Barred windows, thick glass. The bank does not trust the street, "
+					+ "and says so architecturally."));
+		}
+		case "inn" -> {
+			targets.add(new Examine.Target("Erika's inn", List.of("inn", "building"),
+					npcDead ? "The inn stands abandoned, hearth cold, sign creaking. "
+							+ "No one rents the room upstairs anymore."
+							: "Erika's inn: a warm common room, long rest for the weary, and "
+							+ "a room upstairs where adventurers store what they can't bear "
+							+ "to lose -- it outlives them, if it comes to that."));
+			targets.add(new Examine.Target("sign", List.of("inn sign"),
+					"The sign just says INN, as if daring you to argue."));
+			targets.add(new Examine.Target("hearth", List.of("fireplace", "fire"),
+					npcDead ? "The hearth is cold ash and older ash."
+							: "A generous hearth, stew-scented and woodsmoke-warm. "
+							+ "Resting here restores spells and pools; wounds are Mousey's department."));
+			targets.add(new Examine.Target("guest book", List.of("book"),
+					"A guest book full of names in many handwritings. Some names appear "
+					+ "more than once, in different hands. Erika doesn't comment."));
+			targets.add(new Examine.Target("window", List.of("windows"),
+					npcDead ? "Dark windows. No warm light anymore."
+							: "Warm light, condensation, the silhouettes of people being "
+							+ "temporarily safe."));
+		}
+		case "church" -> {
+			targets.add(new Examine.Target("the church", List.of("church", "building"),
+					npcDead ? "The church stands abandoned and cold. No Mousey, no "
+							+ "church healing."
+							: "A small stone church. Mousey the Cleric heals wounds here "
+							+ "for a small sum -- the dungeon doesn't patch you up for free."));
+			targets.add(new Examine.Target("altar", List.of(),
+					"A plain altar, candles, and a donation box. The candles are lit "
+					+ "for delvers, mostly. Some have been burning a long time."));
+			targets.add(new Examine.Target("window", List.of("windows", "stained glass"),
+					"Warm stained glass: a hero descending stairs, halo optional, "
+					+ "torch mandatory."));
+			targets.add(new Examine.Target("sign", List.of("church sign"),
+					"A small sign: HEALING INSIDE. SMALL SUM. NO JUDGMENT."));
+			targets.add(new Examine.Target("side gate", List.of("gate", "graveyard gate"),
+					"An iron side gate north into the church graveyard, where "
+					+ town().name + " buries its delvers. 'walk north' through it."));
+		}
+		case "gate" -> {
+			targets.add(new Examine.Target("gate", List.of("town gate"),
+					"More symbol than defense. The sign over it reads WELCOME TO "
+					+ town().name + ", in letters repainted often enough to have strata."));
+			targets.add(new Examine.Target("dungeon entrance",
+					List.of("entrance", "stairs", "stair", "dungeon"),
+					"A stair going down into the dark, sealed by old stone and older "
+					+ "warnings. 'enter dungeon' when you're ready. Leaving needs a dead boss."));
+			targets.add(new Examine.Target("notice board", List.of("board", "notices"),
+					"Bounties, lost cats, and names crossed out in a careful hand. "
+					+ "'read notice board' for the current crop."));
+			targets.add(new Examine.Target("sign", List.of("welcome sign"),
+					"WELCOME TO " + town().name + ". Underneath, smaller: MIND THE STAIRS."));
+		}
+		case "well" -> targets.add(new Examine.Target("well", List.of("bucket", "rope"),
+				"Rope, bucket, and a rim polished by a thousand hands. Coins glint at "
+				+ "the bottom -- wishes, mostly copper, one suspicious electrum. "
+				+ "Initials carved into the rim, same handwriting, different ages."));
+		case "graveyard" -> {
+			List<String> stoneNames = new ArrayList<>();
+			for (Town.Gravestone stone : town().gravestones)
+			{
+				stoneNames.add(stone.name() + (stone.memorial() ? " (fresh)" : ""));
+			}
+			targets.add(new Examine.Target("gravestones",
+					List.of("gravestone", "stones", "graves", "markers"),
+					"Stones here: " + String.join(", ", stoneNames)
+					+ ". Examine one by name to read its epitaph. Someone leaves "
+					+ "flowers. Someone always leaves flowers."));
+			for (Town.Gravestone stone : town().gravestones)
+			{
+				targets.add(new Examine.Target(stone.name(),
+						List.of(stone.name().split(" ")[0], "stone"),
+						stone.name() + ". " + stone.epitaph()));
+			}
+			targets.add(new Examine.Target("side gate", List.of("gate", "church gate"),
+					"The iron side gate back south into the church. The graveyard "
+					+ "has no other way in or out."));
+		}
+		case "square" -> {
+			targets.add(new Examine.Target("fountain", List.of("statue"),
+					"A fountain that mostly works, and a hero statue whose name has "
+					+ "worn off the plaque. The pigeons know. They aren't telling."));
+			targets.add(new Examine.Target("benches", List.of("bench"),
+					"Benches positioned for optimal people-watching. The town square "
+					+ "runs on it."));
+		}
+		case "market" -> targets.add(new Examine.Target("market stalls",
+				List.of("stalls", "stall", "crates", "scale"),
+				"Shuttered stalls, empty crates, a scale with one pan missing, price "
+				+ "tags from seasons past. Whoever runs these, it isn't anyone you've met."));
+		case "alley" -> {
+			targets.add(new Examine.Target("crates", List.of("crate", "barrel", "rain barrel"),
+					"Crates and a rain barrel. The walls are scratched with tallies -- "
+					+ "someone counting something, or someone."));
+			targets.add(new Examine.Target("cat", List.of(),
+					"A cat that watches you with professional interest. It has seen "
+					+ "characters come and go. It remains."));
+		}
+		case "north-street" -> targets.add(new Examine.Target("dog", List.of(),
+				"A dog asleep in the exact middle of the street, traffic be damned. "
+				+ "Flower boxes and crooked chimneys keep watch over it."));
+		case "south-street" -> targets.add(new Examine.Target("hopscotch",
+				List.of("chalk", "grid", "laundry"),
+				"A chalked hopscotch grid, and beside it, thinking better of it, a "
+				+ "chalked warning sign. Laundry hangs overhead like flags."));
+		default -> {
+		}
+		}
+		if (tile.npc != null)
+		{
+			String first = tile.npc.name;
+			targets.add(new Examine.Target(tile.npc.fullName(),
+					List.of(first, tile.npc.title.replace("the ", "")),
+					npcAlive ? tile.npc.sheet(town().state(tile.npc).currentHp, town().opinion(tile.npc))
+							: first + " is gone. The building remembers; the town does too."));
+		}
+		Town.LootPool pool = town().lootPools.get(tile.id);
+		if (pool != null)
+		{
+			for (String item : pool.items)
+			{
+				targets.add(new Examine.Target(item, List.of("loot"),
+						item + ", lying here unclaimed. 'take " + item.toLowerCase(Locale.ROOT)
+						+ "' to claim it."));
+			}
+			if (!pool.coins.isEmpty())
+			{
+				targets.add(new Examine.Target("coins", List.of("coin", "loot"),
+						pool.coins.describe() + " in coins, unclaimed. 'take coins'."));
+			}
+		}
+		for (Map.Entry<com.rohzek.rpg.game.dungeon.Direction, TownMap.Tile> exit
+				: TownMap.exits(tile).entrySet())
+		{
+			targets.add(new Examine.Target(exit.getKey().label + " exit",
+					List.of(exit.getKey().label, "door", "exit"),
+					"To the " + exit.getKey().label + ": " + exit.getValue().name + "."));
+		}
+		return targets;
+	}
+
+	private String stockHighlights()
+	{
+		List<String> names = town().stockNames();
+		if (names.isEmpty())
+		{
+			return "bare shelves (Rose is sold out of everything)";
+		}
+		List<String> highlights = new ArrayList<>();
+		for (String name : names.subList(0, Math.min(4, names.size())))
+		{
+			highlights.add(name + " x" + town().stockQuantity(name));
+		}
+		return String.join(", ", highlights);
+	}
+
+	private String aliHighlights()
+	{
+		List<String> spells = new ArrayList<>();
+		for (Map.Entry<String, Integer> entry : town().aliStock.entrySet())
+		{
+			if (entry.getValue() > 0)
+			{
+				spells.add(entry.getKey());
+			}
+		}
+		return spells.isEmpty() ? "nothing right now" : String.join(", ",
+				spells.subList(0, Math.min(5, spells.size())));
+	}
+
 	private void townLoop()
 	{
 		if (!this.greetedCharacter.equals(this.character.name))
@@ -755,13 +1070,25 @@ public class Game
 				// Erika is Lawful Good. She can tell, and it costs you.
 				town().adjustOpinion(TownNpc.ERIKA, -5);
 			}
-			if (town().noteBossesBeaten(this.character.bossesBeaten)
-					&& town().alive(TownNpc.ROSE))
+			boolean shipmentNote = town().noteBossesBeaten(this.character.bossesBeaten)
+					&& town().alive(TownNpc.ROSE);
+			if (shipmentNote)
 			{
 				Typewriter.Type("A shipment has arrived at Rose's shop since the last boss fell.",
 						Style.ITEM);
 			}
 			town().save();
+			if (shipmentNote)
+			{
+				pauseAndClear();
+			}
+		}
+		// Never spawn inside a dead NPC's building -- but walking into
+		// one deliberately (abandoned text, loot pool) is fine.
+		TownMap.Tile spawn = currentTile();
+		if (spawn.npc != null && !town().alive(spawn.npc))
+		{
+			this.character.townTile = TownMap.GATE.id;
 		}
 		com.rohzek.rpg.game.dungeon.Direction enteredFrom = null;
 		while (true)
@@ -802,8 +1129,25 @@ public class Game
 
 			if (choice.equals("look") || choice.equals("look around") || choice.equals("l"))
 			{
+				if (!this.character.lookedTiles.contains(tile.id))
+				{
+					this.character.lookedTiles.add(tile.id);
+					saveCharacter();
+				}
 				io.clearScreen();
 				describeTile(tile, enteredFrom, true);
+				if (!pauseAndClear())
+				{
+					saveCharacter();
+					return;
+				}
+				continue;
+			}
+
+			String examineTarget = examineArgument(choice);
+			if (examineTarget != null)
+			{
+				examineTown(tile, examineTarget);
 				if (!pauseAndClear())
 				{
 					saveCharacter();
@@ -1471,6 +1815,9 @@ public class Game
 	{
 		Town.NpcState state = town().state(npc);
 		state.alive = false;
+		town().addMemorial(npc.fullName(), "Level " + npc.level + " " + npc.race
+				+ " " + npc.characterClass + ". Killed in " + town().name
+				+ " by " + this.character.name + ". The town remembers.");
 		state.currentHp = 0;
 		TownMap.Tile tile = TownMap.tileForNpc(npc);
 		Town.LootPool pool = town().lootPool(tile.id);
@@ -2718,6 +3065,8 @@ public class Game
 				Typewriter.Type("\n" + loadout);
 				Typewriter.Type("Rose the Merchant waits in town if you'd like to spend it first. Elior the Banker and Erika the Innkeeper are there too.");
 				saveCharacter();
+				// Intro stays readable before arriving in town clears it.
+				pauseAndClear();
 				return true;
 			}
 		}
@@ -2995,6 +3344,10 @@ public class Game
 		}
 		if (!input.trim().equalsIgnoreCase("choose"))
 		{
+			// Keeping the defaults must actually grant them now, so the
+			// confirmation screen (which prints before the starting
+			// loadout) shows them instead of "none".
+			this.character.knownSpells = new java.util.ArrayList<>(defaults);
 			return true;
 		}
 		java.util.List<String> picked = new java.util.ArrayList<>();

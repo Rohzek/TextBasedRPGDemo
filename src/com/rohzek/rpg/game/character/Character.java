@@ -53,6 +53,12 @@ public class Character
 	/** Where in town this character is standing (TownMap tile id). */
 	public String townTile = "gate";
 	/**
+	 * Town tiles this character has looked around: entry then shows
+	 * the expanded description (dynamic bits still update). Per
+	 * character -- a new character sees the town fresh.
+	 */
+	public java.util.List<String> lookedTiles = new java.util.ArrayList<>();
+	/**
 	 * One-time notices from loading this save (e.g. gear unequipped
 	 * by class-proficiency migration). Shown once, never saved.
 	 */
@@ -111,6 +117,7 @@ public class Character
 		copied.bossesBeaten = this.bossesBeaten;
 		copied.innRoomAccess = this.innRoomAccess;
 		copied.townTile = this.townTile;
+		copied.lookedTiles = new java.util.ArrayList<>(this.lookedTiles);
 		copied.layOnHandsPool = this.layOnHandsPool;
 		copied.smiteUses = this.smiteUses;
 		copied.greaterSmiteUses = this.greaterSmiteUses;
@@ -401,8 +408,14 @@ public class Character
 		this.inventory.gold = goldRoll * 5;
 		this.inventory.silver = Rng.roll("1d10");
 		this.inventory.copper = Rng.roll("1d20");
-		this.knownSpells = new java.util.ArrayList<>(
-				com.rohzek.rpg.game.magic.Spells.startingKnown(className()));
+		// Creation already set knownSpells (defaults kept or spells the
+		// player picked); only fill the starting set when nothing was
+		// chosen, so a custom pick is never overwritten here.
+		if (this.knownSpells.isEmpty())
+		{
+			this.knownSpells = new java.util.ArrayList<>(
+					com.rohzek.rpg.game.magic.Spells.startingKnown(className()));
+		}
 		this.recalculateAC();
 		return "You start with a dagger and a purse of " + Money.describe(this.inventory)
 				+ " (rolled " + goldRoll + " on 2d6+2, times 5 gold).";

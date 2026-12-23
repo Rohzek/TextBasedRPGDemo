@@ -93,7 +93,7 @@ public final class TownMap
 					+ "names crossed out in a careful hand.",
 			null, null);
 	public static final Tile BANK = new Tile("bank", "Elior's Bank", 2, 3, TownNpc.ELIOR, false, null,
-			"A squat stone bank with a door like a shield. Elior the Banker watches you "
+			"A squat stone bank -- deposits, withdrawals, and coin conversion, per the " + "painted sign. Its door is like a shield. Elior the Banker watches you "
 					+ "over his ledger, already counting something.",
 			"Every coin in the building is accounted for twice. Elior's ledger has a page "
 					+ "for every name the town has ever known, including several that never "
@@ -112,7 +112,7 @@ public final class TownMap
 					+ "like flags of a very small, very clean nation.",
 			null, null);
 	public static final Tile SHOP = new Tile("shop", "Rose's Shop", 0, 2, TownNpc.ROSE, false, null,
-			"Rose's shop, shelves of finite stock behind a counter worn smooth by "
+			"Rose's general store: weapons, armor, shields, and potions on shelves of " + "finite stock behind a counter worn smooth by "
 					+ "haggling. Rose the Merchant is already appraising your purse.",
 			"Everything on the shelves is everything there is: when the longsword sells, "
 					+ "there is no second longsword. Rose knows every item by sight and every "
@@ -131,7 +131,7 @@ public final class TownMap
 			null, null);
 	public static final Tile ALLEY = new Tile("alley", "The Alley", 0, 1, null, false, null,
 			"A narrow alley between leaning buildings. It smells of rain and secrets. "
-					+ "The graveyard is north, Rose's shop south, the square east.",
+					+ "Rose's shop is south, the square east.",
 			"Crates, a rain barrel, and a cat that watches you with professional interest. "
 					+ "The walls are scratched with tallies -- someone counting something, "
 					+ "or someone.",
@@ -151,9 +151,9 @@ public final class TownMap
 					+ "past. Whoever runs these stalls, it isn't anyone you've met. "
 					+ "Rose would have opinions about that.",
 			null, null);
-	public static final Tile GRAVEYARD = new Tile("graveyard", "The Graveyard", 0, 0, null, false,
+	public static final Tile GRAVEYARD = new Tile("graveyard", "The Graveyard", 3, 0, null, false,
 			"gravestones",
-			"The town graveyard, small and well-kept. Some stones are old. Some are "
+			"The church graveyard, reached through the church side gate, small and " + "well-kept. Some stones are old. Some are "
 					+ "not old at all.",
 			"Fresh earth, older earth, and a row of markers with names you might "
 					+ "recognize if you read them. Someone leaves flowers. Someone always "
@@ -162,13 +162,13 @@ public final class TownMap
 	public static final Tile NORTH_STREET = new Tile("north-street", "North Street", 1, 0, null,
 			false, null,
 			"North Street, flower boxes and crooked chimneys. Erika's inn is east, "
-					+ "the graveyard west, the square south.",
+					+ "the square south. The church graveyard lies east, behind its gate.",
 			"Awnings, window boxes, and a dog asleep in the exact middle of the street, "
 					+ "traffic be damned. The inn's sign creaks somewhere east, welcoming "
 					+ "in a way that feels personal.",
 			null, null);
 	public static final Tile INN = new Tile("inn", "Erika's Inn", 2, 0, TownNpc.ERIKA, false, null,
-			"Erika's inn, warm light in the windows and a sign that just says INN, "
+			"Erika's inn -- rooms, a warm common room, and safe storage for adventurers. " + "Warm light in the windows and a sign that just says INN, "
 					+ "as if daring you to argue. Erika the Innkeeper is already waving.",
 			"The common room smells of stew and woodsmoke. A guest book sits open by "
 					+ "the door, full of names in many handwritings. Upstairs is the room -- "
@@ -181,7 +181,7 @@ public final class TownMap
 
 	public static final Tile SPELL_SHOP = new Tile("spell-shop", "Ali's Spell Shop", -1, 1,
 			TownNpc.ALI, false, null,
-			"Ali's spell shop, narrow and tall, scrolls in pigeonholes and a smell of "
+			"Ali's spell shop, narrow and tall: scrolls and tomes, spells taught for coin. " + "Scrolls in pigeonholes and a smell of "
 					+ "ozone and old paper. Ali the Wizard is annotating something.",
 			"Every scroll is catalogued twice, once by school and once by how much trouble "
 					+ "it causes. Ali knows which spells you know. Ali always knows.",
@@ -189,7 +189,7 @@ public final class TownMap
 			"Without Ali, the scrolls are just paper. No one left to teach the words.");
 	public static final Tile CHURCH = new Tile("church", "The Church", 3, 1, TownNpc.MOUSEY,
 			false, null,
-			"A small stone church with warm windows. Mousey the Cleric is sweeping the "
+			"A small stone church with warm windows; a side gate north leads to the " + "church graveyard. Mousey the Cleric is sweeping the "
 					+ "steps, holy symbol bright. Healing here costs a small sum -- "
 					+ "the dungeon doesn't patch you up for free anymore.",
 			"Candles, a donation box, and pews worn smooth. Mousey hums while she works "
@@ -232,15 +232,27 @@ public final class TownMap
 	public static Map<Direction, Tile> exits(Tile from)
 	{
 		Map<Direction, Tile> exits = new EnumMap<>(Direction.class);
+		// The graveyard is entered only through the church side gate
+		// (north from the church, south back), whatever the grid says.
+		if (from == GRAVEYARD)
+		{
+			exits.put(Direction.SOUTH, CHURCH);
+			return exits;
+		}
 		for (Direction direction : Direction.values())
 		{
 			for (Tile tile : TILES)
 			{
-				if (tile.x == from.x + direction.dx && tile.y == from.y + direction.dy)
+				if (tile.x == from.x + direction.dx && tile.y == from.y + direction.dy
+						&& tile != GRAVEYARD)
 				{
 					exits.put(direction, tile);
 				}
 			}
+		}
+		if (from == CHURCH)
+		{
+			exits.put(Direction.NORTH, GRAVEYARD);
 		}
 		return exits;
 	}

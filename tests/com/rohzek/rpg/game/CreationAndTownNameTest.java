@@ -84,7 +84,7 @@ class CreationAndTownNameTest
 
 		// Pre-name save: strip the field, migration generates one and
 		// the next save keeps it.
-		String legacy = town.toJson().replaceAll("\"name\": \"[^\"]*\",", "");
+		String legacy = town.toJson().replaceFirst("\"name\": \"[^\"]*\",", "");
 		Town migrated = Town.fromJson(legacy);
 		assertFalse(migrated.name.isBlank());
 		assertEquals(migrated.name, Town.fromJson(migrated.toJson()).name);
