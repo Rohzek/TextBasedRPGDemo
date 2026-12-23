@@ -17,6 +17,9 @@ import type { Town } from "../town/Town.js";
 export namespace Quests {
   export type Kind = "SLAY" | "BOSS" | "DEPTH" | "EXPLORE" | "RETRIEVE"
     | "BRING" | "SELL" | "DEPOSIT" | "LEARN" | "HEAL" | "DONATE" | "GIVE_COIN" | "CAT";
+  /** The three physical notice boards and their quest pools. */
+  export type Board = "dungeon" | "woods" | "civic";
+  export const BOARDS: Board[] = ["dungeon", "woods", "civic"];
 
   export class Quest {
     id = "";
@@ -33,6 +36,8 @@ export namespace Quests {
     rewardItem: string | null = null;
     opinion = 5;
     acceptedBy = "";
+    /** Which notice board posted it (migration classifies old saves). */
+    board: Board = "dungeon";
     /** CAT quests: coat color, hiding tile id, carried home. */
     catColor = "";
     catTile = "";
@@ -134,15 +139,61 @@ export namespace Quests {
   new Template("lamp-string", TownNpc.LAMP, "RETRIEVE", "Lute String", 1, 500, null, 7, "The Lost String", "Lost a lute string down there years ago. It still hums, probably."),
   new Template("skye-ledger", TownNpc.SKYE, "RETRIEVE", "Torn Ledger Page", 1, 700, null, 7, "A Page for the Ledger", "A page of my ledger is down there somewhere. Names matter. Bring it back."),
   new Template("skye-slay", TownNpc.SKYE, "SLAY", "Kobold", 3, 600, null, 6, "Keep the Stairs Clear", "Kobolds nest near the entrance and pick at my recoveries. Discourage them."),
+  // Woods board: forage, hunt, and the escaped kobold.
+  new Template("woods-rose-pelts", TownNpc.ROSE, "BRING", "Rabbit Pelt", 3, 500, null, 5, "Pelts for the Shelf", "Bring me three rabbit pelts from the woods. Clean ones, mind."),
+  new Template("woods-erika-peppers", TownNpc.ERIKA, "BRING", "Bell Pepper", 2, 400, null, 5, "Peppers for the Pot", "The woods grow bell peppers nobody planted. Bring me two for the inn pot."),
+  new Template("woods-mousey-herbs", TownNpc.MOUSEY, "BRING", "Wild Herbs", 3, 500, null, 6, "Herbs for the Church", "Wild herbs from the woods, three bunches. The poultices are running low."),
+  new Template("woods-ali-mushrooms", TownNpc.ALI, "BRING", "Wild Mushrooms", 2, 600, null, 6, "Mushrooms, Carefully", "Two lots of wild mushrooms. Do not eat the evidence."),
+  new Template("woods-skye-kobold", TownNpc.SKYE, "SLAY", "Kobold", 2, 600, null, 6, "The One That Got Out", "A kobold slipped out of the dungeon and hides in the woods. Discourage it, twice if it insists."),
+  new Template("woods-lamp-berries", TownNpc.LAMP, "BRING", "Wild Berries", 2, 300, null, 5, "Berries for a Verse", "Wild berries, two handfuls. A song is better with stained fingers."),
+  new Template("woods-liefling-venison", TownNpc.LIEFLING, "BRING", "Venison", 2, 700, null, 6, "Venison for the Hall", "The hall table could use venison from the woods. Two cuts, properly hunted."),
+  // Civic board additions at the mayor's hall.
+  new Template("civic-liefling-market", TownNpc.LIEFLING, "SELL", "", 1000, 500, null, 6, "Keep Trade Moving", "Sell Rose 10 gp worth of finds. A town that trades is a town that lasts."),
+  new Template("civic-liefling-berries", TownNpc.LIEFLING, "BRING", "Wild Berries", 1, 300, null, 5, "For the Flower Garden", "A handful of wild berries for the garden bench crowd. Civic morale, edible division."),
+  new Template("civic-liefling-deposit", TownNpc.LIEFLING, "DEPOSIT", "", 1500, 500, null, 6, "A Solvent Citizenry", "Hold a respectable bank balance. The charter approves of solvency."),
       ];
     }
     return templatesCache;
   }
 
-  export const BOARD_SIZE = 4;
-  export const BOARD_MAX = 5;
+  /** Postings shown per board (three boards, nine postings total). */
+  export const BOARD_SIZE = 3;
+  export const BOARD_MAX = 4;
   export const MAX_ACTIVE = 3;
   export const SMALL_OPINION_CEILING = 15;
+
+  const BOARD_BY_TEMPLATE: Record<string, Board> = {
+    "rose-ore": "dungeon", "rose-slay": "dungeon",
+    "elior-coins": "dungeon", "elior-depth": "dungeon",
+    "erika-boss": "dungeon", "erika-explore": "dungeon",
+    "ali-scroll": "dungeon", "ali-tome": "dungeon",
+    "mousey-heal": "dungeon", "mousey-slay": "dungeon",
+    "lamp-string": "dungeon", "skye-ledger": "dungeon",
+    "skye-slay": "dungeon",
+    "rose-sell": "civic", "elior-deposit": "civic",
+    "erika-supplies": "civic", "ali-learn": "civic",
+    "mousey-donate": "civic", "mousey-cat": "civic",
+    "lamp-wine": "civic", "lamp-coins": "civic",
+  };
+  export function boardForTemplate(template: string): Board {
+    if (template.startsWith("woods-")) return "woods";
+    if (template.startsWith("civic-")) return "civic";
+    return BOARD_BY_TEMPLATE[template] ?? "dungeon";
+  }
+  export function boardLabel(board: Board): string {
+    return board === "dungeon" ? "Dungeon board (town gate)"
+      : board === "woods" ? "Woods board (woods edge)"
+      : "Civic board (mayor's hall)";
+  }
+  export function boardForTile(tileId: string): Board | null {
+    return tileId === "gate" ? "dungeon"
+      : tileId === "woods-edge" ? "woods"
+      : tileId === "mayor-hall" ? "civic" : null;
+  }
+  export function postings(town: Town, board: Board): Quest[] {
+    ensureBoard(town);
+    return town.questBoard.filter((q) => q.board === board);
+  }
 
   export function isQuestItem(itemName: string | null): boolean {
     switch (itemName ?? "") {
@@ -177,30 +228,48 @@ export namespace Quests {
 
   export function ensureBoard(town: Town): void {
     for (let i = town.questBoard.length - 1; i >= 0; i--) {
-      const giver = town.questBoard[i].giverNpc();
+      const quest = town.questBoard[i];
+      // Migration: pre-board saves classify by template; active
+      // quests keep their giver/progress untouched.
+      if (!BOARDS.includes(quest.board)) {
+        quest.board = boardForTemplate(quest.template);
+      }
+      const giver = quest.giverNpc();
       if (giver == null || !town.alive(giver)) {
         town.questBoard.splice(i, 1);
       }
     }
-    while (town.questBoard.length < BOARD_SIZE) {
-      const quest = nextPosting(town);
-      if (quest == null) {
-        return;
+    for (const quest of town.activeQuests) {
+      if (!BOARDS.includes(quest.board)) {
+        quest.board = boardForTemplate(quest.template);
       }
-      town.questBoard.push(quest);
+    }
+    for (const board of BOARDS) {
+      while (town.questBoard.filter((q) => q.board === board).length < BOARD_SIZE) {
+        const quest = nextPosting(town, board);
+        if (quest == null) break;
+        town.questBoard.push(quest);
+      }
     }
   }
 
-  export function refreshBoard(town: Town): void {
-    town.questBoard.length = 0;
+  export function refreshBoard(town: Town, board?: Board): void {
+    if (board == null) {
+      town.questBoard.length = 0;
+    } else {
+      for (let i = town.questBoard.length - 1; i >= 0; i--) {
+        if (town.questBoard[i].board === board) town.questBoard.splice(i, 1);
+      }
+    }
     town.questSerial++;
     ensureBoard(town);
   }
 
-  function nextPosting(town: Town): Quest | null {
-    const shuffled = [...templates()];
+  function nextPosting(town: Town, board: Board): Quest | null {
+    const shuffled = templates().filter((t) => boardForTemplate(t.id) === board);
     const random = new Lcg(hash32(town.name + "|" + town.questSerial + "|"
-      + town.townBossesBeaten + "|" + town.questBoard.length + "|"
+      + town.townBossesBeaten + "|" + board + "|"
+      + town.questBoard.filter((q) => q.board === board).length + "|"
       + town.activeQuests.length));
     for (let i = shuffled.length - 1; i > 0; i--) {
       const j = random.nextInt(i + 1);
@@ -214,7 +283,7 @@ export namespace Quests {
         if (!town.alive(template.giver) || templateInUse(town, template.id)) {
           continue;
         }
-        if (pass === 0 && giverInUse(town, template.giver)) {
+        if (pass === 0 && giverInUse(town, template.giver, board)) {
           continue;
         }
         chosen = template;
@@ -238,6 +307,7 @@ export namespace Quests {
       + Math.min(300, town.townBossesBeaten * 100);
     quest.rewardItem = chosen.rewardItem;
     quest.opinion = chosen.opinion;
+    quest.board = board;
     if (quest.kind === "CAT") {
       dressCatQuest(quest, town);
     }
@@ -258,8 +328,8 @@ export namespace Quests {
       || town.activeQuests.some((q) => q.template === templateId);
   }
 
-  function giverInUse(town: Town, giver: TownNpc): boolean {
-    return town.questBoard.some((q) => q.giver === giver.name)
+  function giverInUse(town: Town, giver: TownNpc, board: Board): boolean {
+    return town.questBoard.some((q) => q.board === board && q.giver === giver.name)
       || town.activeQuests.some((q) => q.giver === giver.name);
   }
 
@@ -291,17 +361,21 @@ export namespace Quests {
   }
 
   export function accept(town: Town, character: Character,
-    query: string): string {
+    query: string, board?: Board): string {
     ensureBoard(town);
     if (town.activeQuests.length >= MAX_ACTIVE) {
       return "Your journal is full (" + MAX_ACTIVE
         + " quests). Finish or abandon one first.";
     }
-    const quest = match(town.questBoard, query);
+    const pool = board == null ? town.questBoard
+      : town.questBoard.filter((q) => q.board === board);
+    const quest = match(pool, query);
     if (quest == null) {
       return query == null || query.trim() === ""
-        ? "Accept which posting? 'accept <number>' from the board."
-        : "No posting matches \"" + query + "\". 'read notice board' lists them.";
+        ? "Accept which posting? 'accept <number>' from this board."
+        : "No posting on this board matches \"" + query
+          + "\". 'read notice board' lists this board's work; "
+          + "the other boards post different work.";
     }
     town.questBoard.splice(town.questBoard.indexOf(quest), 1);
     quest.acceptedBy = character.name;
@@ -322,8 +396,10 @@ export namespace Quests {
     }
     town.activeQuests.push(quest);
     refreshProgress(town, character);
-    return "Accepted: " + quest.describe() + " Turn in to " + quest.giver
-      + " when it is done. ('quests' shows your journal.)";
+    return "Accepted from the " + boardLabel(quest.board) + ": "
+      + quest.describe() + " Turn in to " + quest.giver
+      + " when it is done. ('quests' shows your journal; "
+      + MAX_ACTIVE + " active across all boards.)";
   }
 
   export function abandon(town: Town, character: Character,
@@ -359,7 +435,7 @@ export namespace Quests {
     quest.catLastClue = "";
     const giver = quest.giverNpc();
     if (giver != null && town.alive(giver)
-      && town.questBoard.length < BOARD_MAX
+      && town.questBoard.filter((q) => q.board === quest.board).length < BOARD_MAX
       && !templateInUse(town, quest.template)) {
       town.questBoard.push(quest);
     }
@@ -480,17 +556,23 @@ export namespace Quests {
     }
   }
 
-  export function boardLines(town: Town, character: Character): string[] {
+  export function boardLines(town: Town, character: Character,
+    board: Board = "dungeon"): string[] {
     ensureBoard(town);
     refreshProgress(town, character);
-    const lines: string[] = ["Bounty board -- 'accept <number or name>' at the gate, "
-      + "'quests' for your journal, turn in to the giver:"];
-    if (town.questBoard.length === 0) {
-      lines.push("  (No postings. The town is, briefly, content.)");
+    const pool = town.questBoard.filter((q) => q.board === board);
+    const lines: string[] = [boardLabel(board)
+      + " -- 'accept <number or name>' here, 'quests' for your journal, "
+      + "turn in to the giver. Journal holds " + MAX_ACTIVE
+      + " active across all three boards:"];
+    if (pool.length === 0) {
+      lines.push("  (No postings. This corner of town is, briefly, content.)");
     }
-    town.questBoard.forEach((quest, i) => {
+    pool.forEach((quest, i) => {
       lines.push("  " + (i + 1) + ". " + quest.describe());
     });
+    lines.push("  Other boards: dungeon work at the town gate, woods work "
+      + "at the woods edge, civic work at the mayor's hall.");
     return lines;
   }
 
@@ -499,7 +581,7 @@ export namespace Quests {
     const lines: string[] = ["Quest journal (" + town.activeQuests.length
       + "/" + MAX_ACTIVE + " active):"];
     if (town.activeQuests.length === 0) {
-      lines.push("  No active quests. The notice board at the town gate posts work.");
+      lines.push("  No active quests. Boards post work at the town gate (dungeon), woods edge (woods), and mayor's hall (civic).");
     }
     town.activeQuests.forEach((quest, i) => {
       const state = quest.complete()
@@ -709,7 +791,7 @@ export namespace Quests {
     tileId: string, roll: number): string {
     const quest = catQuest(town, character);
     if (quest == null) {
-      return "No missing cat is yours to find. The board at the gate posts work.";
+      return "No missing cat is yours to find. The civic board at the mayor's hall posts lost cats.";
     }
     if (quest.catCarried) {
       return quest.target + " is already in your arms, purring. "

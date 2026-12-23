@@ -203,13 +203,14 @@ export class Game {
 		// the gate accept by number; completed quests turn in at
 		// their giver; the log is reachable everywhere.
 		Quests.refreshProgress(this.town(), this.character);
-		if (tile.id === "gate") {
-			Quests.ensureBoard(this.town());
-			this.town().questBoard.forEach((quest, i) => {
+		const boardHere = Quests.boardForTile(tile.id);
+		if (boardHere !== null) {
+			Quests.postings(this.town(), boardHere).forEach((quest, i) => {
 				choices.push({ kind: "quest",
 					label: quest.title + " (" + quest.giver + ")",
 					command: "accept " + (i + 1),
-					detail: quest.progressText() + "; reward "
+					detail: Quests.boardLabel(boardHere) + "; "
+						+ quest.progressText() + "; reward "
 						+ Money.describeCopper(quest.rewardCopper) });
 			});
 		}
@@ -259,11 +260,9 @@ export class Game {
 	/** Is this quest's giver standing on this tile (Lamp/Skye rules)? */
 	private questGiverHere(quest: Quests.Quest, tile: TownMap.Tile): boolean {
 		const giver = quest.giverNpc();
-		if (giver == null) {
-			return tile.id === "gate";
-		}
-		if (!this.town().alive(giver)) {
-			return tile.id === "gate"; // Board pays out for the dead.
+		if (giver == null || !this.town().alive(giver)) {
+			// The board that posted it pays out for the dead.
+			return Quests.boardForTile(tile.id) === quest.board;
 		}
 		if (giver === TownNpc.LAMP) {
 			return this.town().lampHere(tile.id);
@@ -1245,10 +1244,8 @@ export class Game {
 			}
 			actions.push("give coin");
 		}
-		if (tile.feature !== null)
-		{
-			actions.push(tile.feature === "well" ? "drink" : "read " + tile.feature);
-		}
+		const featureAction = TownMap.featureAction(tile.feature);
+		if (featureAction !== null) actions.push(featureAction);
 		if (tile.id === "gate")
 		{
 			if (this.town().skyeHere(tile.id))
@@ -1594,9 +1591,9 @@ export class Game {
 					"A staircase going down into the dark, sealed by old stone and older "
 					+ "warnings. 'enter dungeon' when you're ready. Leaving needs a dead boss."));
 			targets.push(new Examine.Target("notice board", ["board", "notices"],
-					"Bounty postings from everyone in " + this.town().name
-					+ ", lost cats, and names crossed out in a careful hand. "
-					+ "'read notice board' for the current crop; 'accept <number>' to take work."));
+					"The dungeon board at the gate: delving work, bounties, and names "
+					+ "crossed out in a careful hand. 'read notice board' for dungeon "
+					+ "work; woods work is at the woods edge, civic work at the mayor's hall."));
 			if (this.town().skyeHere(tile.id))
 			{
 				targets.push(new Examine.Target(TownNpc.SKYE.fullName(),
@@ -1698,6 +1695,58 @@ export class Game {
 				["chalk", "grid", "laundry"],
 				"A chalked hopscotch grid, and beside it, thinking better of it, a "
 				+ "chalked warning sign. Laundry hangs overhead like flags."));
+			break;
+		case "woods-edge": {
+			targets.push(new Examine.Target("trees", ["tree", "woods", "path"],
+					"The trees start politely and get serious quickly. 'enter woods' "
+					+ "takes the path in; the woods rearrange themselves, and you can "
+					+ "leave from anywhere inside."));
+			targets.push(new Examine.Target("notice board", ["board", "notices", "woods board"],
+					"The woods board: forage, pelts, herbs, and one escaped kobold. "
+					+ "'read notice board' for woods work; dungeon work is at the gate, "
+					+ "civic work at the mayor's hall."));
+			targets.push(new Examine.Target("mushroom ring", ["mushrooms", "stump"],
+					"Mushrooms ring a stump in a near-perfect circle. Squirrels conduct "
+					+ "surveillance from the branches and find you wanting."));
+		}
+			break;
+		case "flower-garden": {
+			targets.push(new Examine.Target("flowers", ["flower", "beds", "garden", "bees"],
+					"Raised beds, marigolds, lavender, one defiant rose bush, and bees "
+					+ "working the blooms like it is their job. It is. A sign reads: "
+					+ "PLEASE ENJOY. THE BEES INSIST."));
+			targets.push(new Examine.Target("bench", ["sign"],
+					"A bench faces the flowers, for sitting and being improved by them."));
+		}
+			break;
+		case "mayor-hall": {
+			targets.push(new Examine.Target("notice board", ["board", "notices", "civic board"],
+					"The civic board: town work, lost cats, donations, and Liefling's "
+					+ "solvency campaigns. 'read notice board' here; dungeon work is at "
+					+ "the gate, woods work at the woods edge."));
+			targets.push(new Examine.Target("charter", ["map", "desk", "flag"],
+					"A charter under glass, a big desk, and a bigger map of "
+					+ this.town().name + " that never quite matches the streets."));
+		}
+			break;
+		case "house-plot": {
+			targets.push(new Examine.Target("sign", ["for sale sign", "plot", "house"],
+					"A sign reads: FOR SALE -- SEE MAYOR LIEFLING. Good soil, a fence "
+					+ "that mostly fences, and room for a garden, an orchard, and a life."));
+		}
+			break;
+		case "home-garden":
+			targets.push(new Examine.Target("garden beds", ["beds", "garden", "crops"],
+					"Your beds, your soil, your future harvests. 'plant' and 'harvest' here."));
+			break;
+		case "home-orchard":
+			targets.push(new Examine.Target("fruit trees", ["trees", "orchard", "fruit"],
+					"Your trees take their time and then give generously. 'plant' and 'harvest' here."));
+			break;
+		case "home-interior":
+			targets.push(new Examine.Target("hearth", ["fireplace", "bed", "chest"],
+					"Your hearth, your bed, your chest. Resting here heals and refreshes "
+					+ "spells; cooking happens at the hearth once the kitchen is in."));
 			break;
 		default: {
 		}
@@ -2205,6 +2254,22 @@ export class Game {
 				continue;
 			}
 
+			if (choice.startsWith("read ")
+					&& choice !== "read notice board"
+					&& choice !== "read gravestones")
+			{
+				// Typed "read trees/flowers/..." reads the scenery itself:
+				// examine-flavor, never the generic command hint.
+				await this.examineTown(tile,
+					choice.substring("read ".length).replace(/^the /, "").trim());
+				if (!await this.pauseAndClear())
+				{
+					await this.saveCharacter();
+					return;
+				}
+				continue;
+			}
+
 			if (choice === "lay on hands" || choice.startsWith("lay on hands "))
 			{
 				await this.layOnHandsTown(choice.substring("lay on hands".length).trim());
@@ -2635,7 +2700,7 @@ export class Game {
 			case "board":
 				if ("notice board" === tile.feature)
 				{
-					await this.readNoticeBoard();
+					await this.readNoticeBoard(tile);
 				} else
 				{
 					await Typewriter.Type("Nothing to read here.", Style.WARNING);
@@ -2725,8 +2790,10 @@ export class Game {
 						+ "HP does not refill by leaving -- Mousey heals for a sum; inn rest "
 						+ "restores slots/pool, not HP. 'enter room' at the inn goes "
 						+ "upstairs to your storage; 'talk' opens a conversation "
-						+ "('ask Rose about dungeon' jumps to a topic); the gate board posts "
-						+ "quests ('read notice board', 'accept 1', 'quests', 'turn in <quest>'); "
+						+ "('ask Rose about dungeon' jumps to a topic); three boards post "
+						+ "different quests -- dungeon at the gate, woods at the woods edge, "
+						+ "civic at the mayor's hall ('read notice board', 'accept 1', 'quests', "
+						+ "'turn in <quest>'; three active across all boards); "
 						+ "Skye at the gate buys back what the dead carried ('buyback'); "
 						+ "'map' shows discovered places "
 						+ "('map off' swaps it for your paper sheet). 'climb up' at the shop/inn/bank/"
@@ -3082,7 +3149,7 @@ export class Game {
 			if (quest === null)
 			{
 				await Typewriter.Type(this.town().activeQuests.length === 0
-						? "No active quests. The board at the gate posts work."
+						? "No active quests. Boards post work at the gate, woods edge, and mayor's hall."
 						: "Turn in which quest? 'quests' lists them.", Style.WARNING);
 				return true;
 			}
@@ -3092,7 +3159,7 @@ export class Game {
 				await Typewriter.Type("\"" + quest.title + "\" turns in to " + quest.giver
 						+ " in person"
 						+ (giver !== null && !this.town().alive(giver)
-								? " -- or to the board at the gate, now that they are gone."
+								? " -- or to the " + Quests.boardLabel(quest.board) + ", now that they are gone."
 								: ". Find them first."), Style.WARNING);
 				return true;
 			}
@@ -3378,9 +3445,10 @@ export class Game {
 		}
 	}
 
-	private async readNoticeBoard(): Promise<void> {
-		await Typewriter.Type("The notice board:", Style.TITLE);
-		for (const line of Quests.boardLines(this.town(), this.character))
+	private async readNoticeBoard(tile: TownMap.Tile): Promise<void> {
+		const board = Quests.boardForTile(tile.id) ?? "dungeon";
+		await Typewriter.Type("The " + Quests.boardLabel(board) + ":", Style.TITLE);
+		for (const line of Quests.boardLines(this.town(), this.character, board))
 		{
 			await Typewriter.TypeInstant(line, Style.ITEM);
 		}

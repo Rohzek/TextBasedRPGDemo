@@ -2803,6 +2803,7 @@ export class Town {
     }
     json["opinion"] = quest.opinion;
     json["accepted_by"] = quest.acceptedBy;
+    json["board"] = quest.board;
     json["cat_color"] = quest.catColor;
     json["cat_tile"] = quest.catTile;
     json["cat_carried"] = quest.catCarried;
@@ -2834,6 +2835,8 @@ export class Town {
       ? Town.reqString(json, "reward_item") : null;
     quest.opinion = Town.reqInt(json, "opinion");
     quest.acceptedBy = Town.reqString(json, "accepted_by");
+    quest.board = (typeof json["board"] === "string"
+      ? json["board"] : Quests.boardForTemplate(quest.template)) as Quests.Board;
     quest.catColor = Town.reqString(json, "cat_color");
     quest.catTile = Town.reqString(json, "cat_tile");
     quest.catCarried = json["cat_carried"] === true;

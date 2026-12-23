@@ -14,6 +14,7 @@ import { Town } from "../src/game/town/Town.js";
 import { TownConversation } from "../src/game/town/TownConversation.js";
 import { TownDialogue, Situation } from "../src/game/town/TownDialogue.js";
 import { TownNpc } from "../src/game/town/TownNpc.js";
+import { TownMap } from "../src/game/town/TownMap.js";
 import { figureVariant } from "../src/ui/FigureArt.js";
 import type { ContextChoice, GameIO } from "../src/util/GameIO.js";
 import { Rng } from "../src/util/Rng.js";
@@ -61,21 +62,25 @@ test("board is seeded deterministic with distinct givers", () => {
   };
   const first = make();
   const second = make();
-  assert.equal(first.questBoard.length, Quests.BOARD_SIZE);
+  assert.equal(first.questBoard.length, Quests.BOARD_SIZE * 3);
   assert.deepEqual(first.questBoard.map((q) => q.id),
     second.questBoard.map((q) => q.id));
-  assert.equal(new Set(first.questBoard.map((q) => q.giver)).size,
+  for (const board of Quests.BOARDS) {
+    const pool = Quests.postings(first, board);
+    assert.equal(pool.length, Quests.BOARD_SIZE);
+    assert.equal(new Set(pool.map((q) => q.giver)).size, pool.length);
+    assert.ok(pool.every((q) => Quests.boardForTemplate(q.template) === board));
+  }
+  // No template is posted on two boards at once.
+  assert.equal(new Set(first.questBoard.map((q) => q.template)).size,
     first.questBoard.length);
-  // Parity vector with the Java reference (same seed inputs).
-  assert.deepEqual(first.questBoard.map((q) => q.template),
-    ["rose-sell", "mousey-donate", "ali-scroll", "elior-depth"]);
 });
 
 test("accept -> progress -> turn in lifecycle", () => {
   const town = townWithPosting("lamp-wine");
   const testa = character("Testa");
   testa.inventory.setCoins(new Coins(0, 0, 0, 50, 0));
-  assert.match(Quests.accept(town, testa, "lamp-wine"), /^Accepted:/);
+  assert.match(Quests.accept(town, testa, "lamp-wine", "civic"), /^Accepted from the Civic board/);
   const quest = town.activeQuests[0];
   assert.equal(quest.complete(), false);
   const wine = Items.byName("Bottle of Cheap Wine")!;
@@ -91,7 +96,7 @@ test("accept -> progress -> turn in lifecycle", () => {
   assert.equal(town.opinion(TownNpc.LAMP), opinionBefore + quest.opinion);
   assert.equal(town.activeQuests.length, 0);
   assert.equal(town.questCompletions.get("lamp-wine"), 1);
-  assert.equal(town.questBoard.length, Quests.BOARD_SIZE);
+  assert.equal(town.questBoard.length, Quests.BOARD_SIZE * 3);
 });
 
 test("abandon returns posting with progress reset", () => {
@@ -181,7 +186,7 @@ test("board refresh on boss milestone", () => {
   const serialBefore = town.questSerial;
   town.noteBossesBeaten(1);
   assert.ok(town.questSerial > serialBefore);
-  assert.equal(town.questBoard.length, Quests.BOARD_SIZE);
+  assert.equal(town.questBoard.length, Quests.BOARD_SIZE * 3);
   assert.notDeepEqual(town.questBoard.map((q) => q.id), before);
 });
 
@@ -205,7 +210,7 @@ test("v4 save migrates; v8 roundtrip preserves quest + Skye state", () => {
   assert.equal(migrated.name, "Meadowhelm");
   assert.equal(migrated.alive(TownNpc.SKYE), true);
   assert.deepEqual(migrated.skyeStock, ["Lesser Potion of Healing"]);
-  assert.equal(migrated.questBoard.length, Quests.BOARD_SIZE);
+  assert.equal(migrated.questBoard.length, Quests.BOARD_SIZE * 3);
   assert.ok(migrated.stockQuantity("Bottle of Cheap Wine") > 0);
   // Pre-0.5.0 town: legacy layout until the opt-in feature update.
   assert.equal(migrated.needsFeatureUpdate(), true);
@@ -599,4 +604,60 @@ test("bank access is per character, balance persists", () => {
   Quests.refreshProgress(boardTown, second);
   assert.ok(deposit.progress > 0);
   assert.equal(second.copy().bankAccess, true);
+});
+
+
+test("three boards: scoped accept, shared journal limit, migration", () => {
+  const town = new Town();
+  town.name = "Boardwick";
+  town.questBoard.length = 0;
+  Quests.ensureBoard(town);
+  const hero = character("Boardy");
+  // Numeric accept is scoped to the board you are standing at.
+  const dungeonFirst = Quests.postings(town, "dungeon")[0];
+  assert.match(Quests.accept(town, hero, "1", "dungeon"), /Dungeon board/);
+  assert.equal(town.activeQuests[0].template, dungeonFirst.template);
+  // A civic template cannot be accepted from the dungeon board.
+  const civic = Quests.postings(town, "civic")[0];
+  assert.match(Quests.accept(town, hero, civic.template, "dungeon"),
+    /No posting on this board/);
+  assert.match(Quests.accept(town, hero, "1", "woods"), /Woods board/);
+  assert.match(Quests.accept(town, hero, "1", "civic"), /Civic board/);
+  // Journal limit is shared across boards.
+  assert.match(Quests.accept(town, hero, "1", "dungeon"), /journal is full/);
+  assert.equal(town.activeQuests.length, Quests.MAX_ACTIVE);
+  // Board lines label the pool and the shared limit.
+  assert.match(Quests.boardLines(town, hero, "woods")[0], /Woods board/);
+  assert.match(Quests.boardLines(town, hero, "woods")[0], /across all three boards/);
+  // Old save without board fields migrates by template, active intact.
+  const json = JSON.parse(town.toJson()) as Record<string, unknown>;
+  for (const key of ["quest_board", "active_quests"]) {
+    for (const q of json[key] as Record<string, unknown>[]) delete q["board"];
+  }
+  const migrated = Town.fromJson(JSON.stringify(json));
+  assert.equal(migrated.activeQuests.length, Quests.MAX_ACTIVE);
+  assert.ok(migrated.activeQuests.every(
+    (q) => q.board === Quests.boardForTemplate(q.template)));
+  assert.ok(migrated.questBoard.every(
+    (q) => q.board === Quests.boardForTemplate(q.template)));
+});
+
+
+test("dynamic feature buttons are valid commands, never read scenery", () => {
+  const allowed = new Set(["drink", "read notice board",
+    "read gravestones", "browse", "examine sign"]);
+  for (const tile of TownMap.TILES) {
+    const action = TownMap.featureAction(tile.feature);
+    assert.ok(action === null || allowed.has(action),
+      tile.id + " feature " + tile.feature + " -> " + action);
+    assert.ok(action === null || !/^read (trees|flowers|market stalls|garden beds|fruit trees|hearth|for sale sign)$/.test(action));
+  }
+  assert.equal(TownMap.featureAction("trees"), null);
+  assert.equal(TownMap.featureAction("flowers"), null);
+  assert.equal(TownMap.featureAction("market stalls"), "browse");
+  // All three board tiles offer the readable board button.
+  for (const id of ["gate", "woods-edge", "mayor-hall"]) {
+    assert.equal(TownMap.featureAction(TownMap.byId(id).feature),
+      "read notice board", id);
+  }
 });
