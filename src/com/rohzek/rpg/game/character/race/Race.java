@@ -61,13 +61,14 @@ public class Race implements Serializable
 
 	public String getHeight(String way)
 	{
-		return way.equalsIgnoreCase("imperial") ? this.heightFeet + "'" + this.heightInches + "\""
-				: this.heightCentimeters + "cm";
+		return com.rohzek.rpg.util.Units.height(this.heightFeet, this.heightInches,
+				this.heightCentimeters, !"imperial".equalsIgnoreCase(way));
 	}
 
 	public String getWeight(String way)
 	{
-		return way.equalsIgnoreCase("imperial") ? this.weight + "lbs" : this.weight / 2.205F + "kgs";
+		return com.rohzek.rpg.util.Units.bodyWeight(this.weight,
+				!"imperial".equalsIgnoreCase(way));
 	}
 
 	public void centimetersToFeetInches(float cm)

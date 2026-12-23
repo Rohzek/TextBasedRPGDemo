@@ -1787,9 +1787,10 @@ public class Exploration
 	{
 		Typewriter.Type("\nPurse: " + Money.describePurse(character.inventory), Style.CURRENCY);
 		Typewriter.Type("Carrying: "
-				+ com.rohzek.rpg.game.character.Coins.trimWeight(
+				+ com.rohzek.rpg.util.Units.weight(
 						character.inventory.totalWeightPounds())
-				+ " lb total (coins at 50 to the pound)", Style.ITEM);
+				+ " total (" + com.rohzek.rpg.util.Units.coinNote() + ")",
+				Style.ITEM);
 		List<Item> equipped = character.inventory.equipped();
 		Typewriter.Type("Equipped: " + (equipped.isEmpty() ? "nothing" : joinNames(equipped))
 				+ "  (AC " + character.recalculateAC() + ")", Style.ITEM);

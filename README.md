@@ -220,6 +220,9 @@ unlisted during exploration, e.g. `speed fast`, `text speed instant`,
 (instant/fast/normal/slow or custom ms) and color on/off. Changes apply
 immediately and persist -- important for web players, who can't reach
 the file. Merchant/stock lists always print instantly; piped input too.
+The same screen (or `units metric` / `units imperial` typed anywhere)
+switches height/weight display between imperial and metric -- display
+only, internal values unchanged.
 Older settings files without a key keep the default. Deleting
 `town.json` resets the town completely -- stock, bank, inn storage,
 opinions, and any NPC who died. That is the only way they come back. An example save and settings file are in

@@ -93,6 +93,26 @@ public class Settings
 		return true;
 	}
 
+	/** Set imperial/metric units. Applies immediately and persists. */
+	public static boolean setUnits(String value)
+	{
+		if (value == null)
+		{
+			return false;
+		}
+		switch (value.trim().toLowerCase(java.util.Locale.ROOT))
+		{
+		case "imperial", "us", "feet" -> measurements = "imperial";
+		case "metric", "si", "meters", "metres" -> measurements = "metric";
+		default ->
+		{
+			return false;
+		}
+		}
+		Save();
+		return true;
+	}
+
 	/** Load settings via the storage seam, creating defaults if missing. */
 	public static void Check()
 	{

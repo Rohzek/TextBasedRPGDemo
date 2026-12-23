@@ -130,7 +130,8 @@ class BackShortcutTest
 					"settings", "speed fast", "color off", "back"));
 			lines.addAll(CREATE);
 			lines.addAll(List.of(
-					"text speed instant", "back", // unlisted in town; applies, screen, back
+					"text speed instant", "units metric", "back", // unlisted in town
+					"character", "inventory",
 					"save and quit", "quit"));
 			String out = runGame(home, lines);
 			assertTrue(out.contains("[new / load / manage saves / settings / quit]"), out);
@@ -138,15 +139,20 @@ class BackShortcutTest
 			assertTrue(out.contains("Text speed: fast"), out);
 			assertTrue(out.contains("Color: off"), out);
 			assertTrue(out.contains("Text speed: instant"), out);
+			assertTrue(out.contains("Units: metric"), out);
+			assertTrue(out.contains(" cm"), out);
+			assertTrue(out.contains(" kg"), out);
 			String saved = java.nio.file.Files.readString(
 					home.resolve("settings").resolve("settings.json"));
 			assertTrue(saved.contains("\"type_speed\": 0"), saved);
 			assertTrue(saved.contains("\"color\": false"), saved);
+			assertTrue(saved.contains("\"measurements\": \"metric\""), saved);
 		} finally
 		{
 			com.rohzek.rpg.util.Settings.typeSpeed =
 					com.rohzek.rpg.util.Settings.SPEED_NORMAL;
 			com.rohzek.rpg.util.Settings.color = true;
+			com.rohzek.rpg.util.Settings.measurements = "imperial";
 			if (previousHome == null)
 			{
 				System.clearProperty("rpg.home");
