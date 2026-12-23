@@ -40,6 +40,8 @@ public class Character
 	public int battles = 0;
 	/** Deepest dungeon floor reached (0 = never entered). */
 	public int deepestFloor = 0;
+	/** Transient: who/what killed this character, for the death screen. */
+	public String deathCause = "";
 	/** Bosses beaten, ever. Rose's shipments improve as this grows. */
 	public int bossesBeaten = 0;
 	/**

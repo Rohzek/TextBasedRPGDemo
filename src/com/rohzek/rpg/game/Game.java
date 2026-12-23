@@ -595,8 +595,21 @@ public class Game
 		this.saves.removeIf(save -> save.getFileName().toString()
 				.equals(RunSave.charFile(name).getFileName().toString()));
 		Typewriter.Type("\n*** GAME OVER ***", Style.ENEMY);
-		Typewriter.Type(name + fate + " Death is permanent: the character and everything "
-				+ "they carried are gone.");
+		Typewriter.Type(name + fate);
+		if (this.character.deathCause != null && !this.character.deathCause.isBlank())
+		{
+			Typewriter.Type("Killed by " + this.character.deathCause + ".");
+		}
+		Typewriter.Type(name + " was level " + this.character.level + ", reached floor "
+				+ Math.max(1, this.character.deepestFloor) + ", and beat "
+				+ this.character.bossesBeaten + " boss"
+				+ (this.character.bossesBeaten == 1 ? "" : "es") + ".");
+		Typewriter.Type("Death is permanent: the character and everything they carried "
+				+ "are gone. The town of " + town().name + " remembers.");
+		// Let them read it. Interactive only -- piped/scripted input
+		// skips like every other pause, and this is the single pause
+		// on every death path (combat returns straight here).
+		pauseAndClear();
 	}
 
 	// ------------------------------------------------------------------
@@ -1426,6 +1439,7 @@ public class Game
 		case DEFEAT:
 			state.currentHp = Math.max(1, enemy.hp);
 			town().save();
+			this.character.deathCause = npc.fullName() + ", in " + town().name;
 			permadeath(" was killed by " + npc.fullName() + " in town.");
 			break;
 		case FLED:

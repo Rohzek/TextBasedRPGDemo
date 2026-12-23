@@ -576,6 +576,8 @@ public class Exploration
 			autosave();
 			return null;
 		case DEFEAT:
+			this.character.deathCause = (room.boss ? "the boss, " : "") + enemy.name
+					+ ", on floor " + this.dungeon.floor;
 			return Result.DIED;
 		case FLED:
 			autosave();
@@ -1042,6 +1044,8 @@ public class Exploration
 						+ this.character.health.current + "/" + this.character.health.max + " HP)");
 				if (this.character.health.current < 1)
 				{
+					this.character.deathCause = "foul fountain water, on floor "
+							+ this.dungeon.floor;
 					return Result.DIED;
 				}
 			} else
@@ -1065,6 +1069,8 @@ public class Exploration
 						+ this.character.health.current + "/" + this.character.health.max + " HP)");
 				if (this.character.health.current < 1)
 				{
+					this.character.deathCause = "foul fountain water, on floor "
+							+ this.dungeon.floor;
 					return Result.DIED;
 				}
 			}
@@ -1112,6 +1118,8 @@ public class Exploration
 		Combat.Outcome outcome = new Combat(io, this.character).Encounter(enemy);
 		if (outcome == Combat.Outcome.DEFEAT)
 		{
+			this.character.deathCause = enemy.name + " (a chest mimic ambush), on floor "
+					+ this.dungeon.floor;
 			return Result.DIED;
 		}
 		if (outcome == Combat.Outcome.INPUT_ENDED)
@@ -1576,6 +1584,7 @@ public class Exploration
 					+ "unclaimed -- take what you choose.", Style.ITEM);
 			break;
 		case DEFEAT:
+			this.character.deathCause = room.npcName + ", on floor " + this.dungeon.floor;
 			NpcRegistry.updateFromRoom(room, this.character.name);
 			autosave();
 			return Result.DIED;
