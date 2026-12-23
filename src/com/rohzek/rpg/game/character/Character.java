@@ -14,6 +14,7 @@ import com.rohzek.rpg.game.character.race.Races;
 import com.rohzek.rpg.game.character.religion.God;
 import com.rohzek.rpg.game.character.religion.Gods;
 import com.rohzek.rpg.game.character.stats.Stats;
+import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.util.Rng;
 import com.rohzek.rpg.util.Settings;
 import com.rohzek.rpg.util.Typewriter;
@@ -33,6 +34,8 @@ public class Character
 	public List<Magic> magicks;
 	public Inventory inventory;
 	public int battles = 0;
+	/** Deepest dungeon floor reached (0 = never entered). */
+	public int deepestFloor = 0;
 
 	public Character()
 	{
@@ -63,8 +66,41 @@ public class Character
 
 	public Character copy()
 	{
-		return new Character(this.name, this.gender, this.health, this.mana, this.ac, this.level, this.experience,
-				this.stats, this.race, this.character_class, this.magicks, this.inventory, this.battles);
+		Character copied = new Character(this.name, this.gender, this.health.copy(), this.mana.copy(), this.ac,
+				this.level, this.experience, this.stats, this.race, this.character_class, this.magicks,
+				this.inventory.copy(), this.battles);
+		copied.deepestFloor = this.deepestFloor;
+		return copied;
+	}
+
+	/**
+	 * AC is 10 + Dexterity modifier, plus every equipped armor piece and an
+	 * off-hand shield (the original summed the whole leather set the same
+	 * way in the combat test). Called whenever equipment changes.
+	 */
+	public int recalculateAC()
+	{
+		this.ac = 10 + this.stats.core.GetDexterityMod() + this.inventory.armorClassBonus();
+		return this.ac;
+	}
+
+	/**
+	 * A new character starts with nothing but a dagger and a randomized
+	 * purse: (2d6+2) x 5 gold, plus a little silver and copper. The
+	 * merchant outside the dungeon is where a lucky roll turns into gear.
+	 * Returns a line describing the roll, for character creation.
+	 */
+	public String grantStartingLoadout()
+	{
+		this.inventory = new Inventory();
+		this.inventory.main_hand = Items.DAGGER.copy();
+		int goldRoll = Rng.roll("2d6") + 2;
+		this.inventory.gold = goldRoll * 5;
+		this.inventory.silver = Rng.roll("1d10");
+		this.inventory.copper = Rng.roll("1d20");
+		this.recalculateAC();
+		return "You start with a dagger and a purse of " + Money.describe(this.inventory)
+				+ " (rolled " + goldRoll + " on 2d6+2, times 5 gold).";
 	}
 
 	public void GainEXP(int xp)
@@ -99,7 +135,7 @@ public class Character
 
 	public void CalculateBaseAC()
 	{
-		this.ac = 10 + this.stats.core.GetDexterityMod();
+		this.recalculateAC();
 	}
 
 	public void ChooseClass(String className)

@@ -1,41 +1,85 @@
 package com.rohzek.rpg.game.dungeon;
 
-import com.rohzek.rpg.util.Rng;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
 
+/**
+ * One dungeon room: grid position, exits, contents, and the state that
+ * changes as the player explores (visited, searched, looted, enemy
+ * alive). Everything here is plain data so a run save is just JSON and
+ * the TypeScript port can mirror the shape exactly.
+ *
+ * Enemy state is stored denormalized (name, AC, XP, action hit dice,
+ * preset loot) so a fled-from enemy keeps its wounds and a boss keeps
+ * its guaranteed loot across save/load.
+ */
 public class Room
 {
-	int id;
-	int x;
-	int y;
-	int active;
-	Room north;
-	Room south;
-	Room east;
-	Room west;
+	public enum Kind
+	{
+		START, BOSS, COMBAT, EMPTY, LOOT, HIDDEN, FEATURE, NPC
+	}
+
+	public int id;
+	public int x;
+	public int y;
+	public EnumSet<Direction> exits = EnumSet.noneOf(Direction.class);
+	public Kind kind = Kind.EMPTY;
+	/** Feature key for FEATURE rooms ("cracked wall", "chest", ...), else null. */
+	public String feature;
+	/** Seeded template description; stable on revisit and after reload. */
+	public String description = "";
+
+	// Enemy (COMBAT, BOSS, or a mimic hiding in a chest feature).
+	public String enemyName;
+	public String enemyBaseName;
+	public boolean boss;
+	public boolean mimic;
+	public int enemyHp;
+	public int enemyMaxHp;
+	public int enemyAc;
+	public int enemyXp;
+	/** "ActionName|hitDice" entries, already floor-scaled. */
+	public List<String> enemyActions = new ArrayList<>();
+	public List<String> enemyLootItems = new ArrayList<>();
+	public int enemyLootCopper;
+
+	// Loot lying in the open vs. hidden until searched/interacted.
+	public List<String> lootItems = new ArrayList<>();
+	public int lootCopper;
+	public List<String> hiddenItems = new ArrayList<>();
+	public int hiddenCopper;
+
+	// NPC (kind NPC): display name and flavor key.
+	public String npcName;
+	public String npcKind;
+
+	// Exploration state.
+	public boolean visited;
+	public boolean searched;
+	public boolean featureResolved;
+	public boolean npcTalked;
 
 	public Room(int id, int x, int y)
 	{
 		this.id = id;
 		this.x = x;
 		this.y = y;
-		this.Generate();
 	}
 
-	private void Generate()
+	public boolean hasLiveEnemy()
 	{
-		int number = Rng.nextInt(100) + 1;
-		if (number < 65)
-		{
-			this.active = 1;
-		} else
-		{
-			this.active = 0;
-		}
+		return this.enemyName != null && this.enemyHp > 0;
+	}
 
+	public boolean isDeadEnd()
+	{
+		return this.exits.size() == 1 && this.kind != Kind.START && this.kind != Kind.BOSS;
 	}
 
 	public String toString()
 	{
-		return String.valueOf(this.active);
+		return "Room " + this.id + " (" + this.x + "," + this.y + ") " + this.kind + " exits=" + this.exits;
 	}
 }

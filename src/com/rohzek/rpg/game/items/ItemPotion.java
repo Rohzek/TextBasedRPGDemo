@@ -15,6 +15,12 @@ public class ItemPotion extends Item
 		this.level = level;
 	}
 
+	@Override
+	public ItemPotion copy()
+	{
+		return new ItemPotion(this.name, this.value, this.weight, this.type, this.level);
+	}
+
 	public void onUse(Character character)
 	{
 		switch (this.type)

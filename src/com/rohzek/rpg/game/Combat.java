@@ -5,43 +5,76 @@ import com.rohzek.rpg.game.character.Character;
 import com.rohzek.rpg.game.enemies.Enemy;
 import com.rohzek.rpg.game.enemies.actions.EAction;
 import com.rohzek.rpg.game.items.Item;
+import com.rohzek.rpg.game.items.ItemPotion;
 import com.rohzek.rpg.game.items.Items;
+import com.rohzek.rpg.game.items.Weapon;
 import com.rohzek.rpg.util.GameIO;
 import com.rohzek.rpg.util.Rng;
 import com.rohzek.rpg.util.Typewriter;
 import com.rohzek.rpg.util.savegame.Save;
 
 /**
- * Turn-based combat encounters. Narration and prompts go through
- * {@link Typewriter} / {@link GameIO} so a web front end can present the
- * same fight. Returns false from {@link #Encounter} if input ended.
+ * Turn-based combat encounters. The mechanics are the original tested
+ * ones -- same initiative, same attack roll against AC, same enemy hit
+ * dice rolled against the character's AC for damage, same narration.
+ * What changed for the dungeon is only the wiring: attacks use the
+ * equipped weapon instead of a hardcoded longsword, AC comes from
+ * equipped armor/shield, Heal consumes a real potion, fleeing leaves
+ * the enemy alive, and {@link #Encounter} reports an {@link Outcome}
+ * so exploration can react (victory, defeat/permadeath, fled, EOF).
+ *
+ * In combat-test mode ({@code --combat-test}) the old behavior is kept:
+ * test loadout longsword, endless lesser-potion healing, save on victory
+ * and on run, so the tested loop still exists exactly as before.
  */
 public class Combat
 {
+	public enum Outcome
+	{
+		VICTORY, DEFEAT, FLED, INPUT_ENDED
+	}
+
 	private final GameIO io;
+	private final boolean combatTestMode;
 	Character character;
 	Enemy enemy;
+	private boolean fled;
 
 	public Combat(GameIO io, Character character)
 	{
-		this.io = io;
-		this.character = character;
+		this(io, character, false);
 	}
 
-	public boolean Encounter(Enemy enemy)
+	public Combat(GameIO io, Character character, boolean combatTestMode)
+	{
+		this.io = io;
+		this.character = character;
+		this.combatTestMode = combatTestMode;
+	}
+
+	public Outcome Encounter(Enemy enemy)
 	{
 		this.enemy = enemy;
+		this.fled = false;
+		if (!combatTestMode)
+		{
+			this.character.recalculateAC();
+		}
 		if (!InitiativePhase())
 		{
-			return false;
+			return Outcome.INPUT_ENDED;
 		}
-		if (this.character.stats.core.initiative > enemy.stats.initiative)
+		Outcome outcome = this.character.stats.core.initiative > enemy.stats.initiative ? PlayerStart()
+				: EnemyStart();
+		if (outcome != null)
 		{
-			return PlayerStart();
-		} else
-		{
-			return EnemyStart();
+			return outcome;
 		}
+		if (this.fled)
+		{
+			return Outcome.FLED;
+		}
+		return this.character.health.current < 1 ? Outcome.DEFEAT : Outcome.VICTORY;
 	}
 
 	private boolean InitiativePhase()
@@ -61,110 +94,172 @@ public class Combat
 		return true;
 	}
 
-	private boolean PlayerStart()
+	/** Returns INPUT_ENDED, or null when the fight resolved normally. */
+	private Outcome PlayerStart()
 	{
 		UpdateTitleWindow();
 
-		while (this.character.health.current > 0 && this.enemy.hp > 0)
+		while (this.character.health.current > 0 && this.enemy.hp > 0 && !this.fled)
 		{
 			if (!PlayerTurn())
 			{
-				return false;
+				return Outcome.INPUT_ENDED;
 			}
-			if (this.enemy.hp > 0)
+			if (this.enemy.hp > 0 && !this.fled)
 			{
 				EnemyTurn();
 				Typewriter.Type("\n\nPress Enter to continue...");
 				if (io.readLine() == null)
 				{
-					return false;
+					return Outcome.INPUT_ENDED;
 				}
 				RPGGame.clrscr();
 			}
 		}
-		return true;
+		return null;
 	}
 
-	private boolean EnemyStart()
+	/** Returns INPUT_ENDED, or null when the fight resolved normally. */
+	private Outcome EnemyStart()
 	{
 		UpdateTitleWindow();
 
-		while (this.enemy.hp > 0 && this.character.health.current > 0)
+		while (this.enemy.hp > 0 && this.character.health.current > 0 && !this.fled)
 		{
 			EnemyTurn();
 			if (this.character.health.current > 0)
 			{
 				if (!PlayerTurn())
 				{
-					return false;
+					return Outcome.INPUT_ENDED;
 				}
-				Typewriter.Type("\n\nPress Enter to continue...");
-				if (io.readLine() == null)
+				if (!this.fled && this.enemy.hp > 0)
 				{
-					return false;
+					Typewriter.Type("\n\nPress Enter to continue...");
+					if (io.readLine() == null)
+					{
+						return Outcome.INPUT_ENDED;
+					}
+					RPGGame.clrscr();
 				}
-				RPGGame.clrscr();
 			}
 		}
-		return true;
+		return null;
 	}
 
+	/** Returns false only when input ended. */
 	private boolean PlayerTurn()
 	{
 		UpdateTitleWindow();
-		Typewriter.Type("\nWhat would you like to do?");
-		Typewriter.Type("[Attack, Heal, Run]");
-		String playerInput = io.readLine();
-		if (playerInput == null)
+		while (true)
 		{
-			return false;
-		}
-		playerInput = playerInput.trim().toLowerCase();
-
-		while (!playerInput.equals("attack") && !playerInput.equals("heal") && !playerInput.equals("run"))
-		{
-			Typewriter.Type("\nInvalid action. Try again.");
-			Typewriter.Type("What would you like to do?");
+			Typewriter.Type("\nWhat would you like to do?");
 			Typewriter.Type("[Attack, Heal, Run]");
-			playerInput = io.readLine();
+			String playerInput = io.readLine();
 			if (playerInput == null)
 			{
 				return false;
 			}
 			playerInput = playerInput.trim().toLowerCase();
-		}
 
-		if (playerInput.equals("attack"))
-		{
-			Typewriter.Type("\nRolling for attack.");
-			int roll = this.character.stats.core.GetAttackRoll();
-			Typewriter.Type("Got: " + roll);
-			if (roll >= this.enemy.ac)
+			if (playerInput.equals("attack") || playerInput.equals("a"))
 			{
-				Typewriter.Type("\nAttacking " + this.enemy.name + " with " + Items.LONGSWORD);
-				Typewriter.Type("Rolling for damage");
-				roll = Rng.roll(Items.LONGSWORD.damage);
-				Typewriter.Type("Hit " + this.enemy.name + " for " + roll + " damage");
-				this.enemy.hp -= roll;
-				CheckEnemyHP();
-			} else
-			{
-				Typewriter.Type("\nYou missed with " + Items.LONGSWORD.name);
+				Attack();
+				return true;
 			}
+			if (playerInput.equals("heal") || playerInput.equals("h"))
+			{
+				if (Heal())
+				{
+					return true;
+				}
+				// No potion: don't waste the turn, ask again.
+				continue;
+			}
+			if (playerInput.equals("run") || playerInput.equals("r") || playerInput.equals("flee"))
+			{
+				Run();
+				return true;
+			}
+			Typewriter.Type("\nInvalid action. Try again.");
 		}
+	}
 
-		if (playerInput.equals("heal"))
+	private void Attack()
+	{
+		Weapon weapon = combatTestMode ? Items.LONGSWORD : this.character.inventory.mainHandWeapon();
+		String weaponName = weapon == null ? "fists" : weapon.name;
+		String damageDice = weapon == null ? "1d2" : weapon.damage;
+
+		Typewriter.Type("\nRolling for attack.");
+		int roll = this.character.stats.core.GetAttackRoll();
+		Typewriter.Type("Got: " + roll);
+		if (roll >= this.enemy.ac)
+		{
+			Typewriter.Type("\nAttacking " + this.enemy.name + " with " + weaponName);
+			Typewriter.Type("Rolling for damage");
+			roll = Rng.roll(damageDice);
+			Typewriter.Type("Hit " + this.enemy.name + " for " + roll + " damage");
+			this.enemy.hp -= roll;
+			CheckEnemyHP();
+		} else
+		{
+			Typewriter.Type("\nYou missed with " + weaponName);
+		}
+	}
+
+	/** Returns false when there's no healing potion to drink. */
+	private boolean Heal()
+	{
+		if (combatTestMode)
 		{
 			this.character.health.Restore(Rng.roll(Items.LESSER_POTION_OF_HEALING.level.getValue()));
+			Typewriter.Type("\nYou have " + this.character.health.current + " HP left.");
+			return true;
 		}
-
-		if (playerInput.equals("run"))
+		ItemPotion potion = weakestHealingPotion();
+		if (potion == null)
 		{
+			Typewriter.Type("\nYou have no healing potion to drink!");
+			return false;
+		}
+		this.character.inventory.items.remove(potion);
+		int before = this.character.health.current;
+		potion.onUse(this.character);
+		Typewriter.Type("\nYou drink the " + potion.name + " and recover "
+				+ (this.character.health.current - before) + " HP.");
+		Typewriter.Type("You have " + this.character.health.current + " HP left.");
+		return true;
+	}
+
+	/** Weakest healing potion in the backpack, so big ones are saved for later. */
+	private ItemPotion weakestHealingPotion()
+	{
+		ItemPotion weakest = null;
+		for (Item item : this.character.inventory.items)
+		{
+			if (item instanceof ItemPotion potion
+					&& potion.type == ItemPotion.PotionType.HEALTH_POTION)
+			{
+				if (weakest == null || potion.level.ordinal() < weakest.level.ordinal())
+				{
+					weakest = potion;
+				}
+			}
+		}
+		return weakest;
+	}
+
+	private void Run()
+	{
+		if (combatTestMode)
+		{
+			// Original combat-test behavior.
 			this.enemy.hp = 0;
 			Save.Write(this.character, this.character.name + ".char");
 		}
-
-		return true;
+		this.fled = true;
+		Typewriter.Type("\nYou run away!");
 	}
 
 	private void EnemyTurn()
@@ -207,7 +302,12 @@ public class Combat
 			this.character.GainEXP(this.enemy.xp);
 			LootDrops();
 			this.character.battles++;
-			Save.Write(this.character, this.character.name + ".char");
+			if (combatTestMode)
+			{
+				Save.Write(this.character, this.character.name + ".char");
+			}
+			// In the dungeon, banking happens when you leave after the
+			// boss; the run save (not the .char) tracks progress meanwhile.
 		} else
 		{
 			Typewriter.Type("\nEnemy has " + this.enemy.hp + " HP left.");

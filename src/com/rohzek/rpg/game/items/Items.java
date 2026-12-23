@@ -16,6 +16,8 @@ public class Items
 	public static final List<Armor> LEATHER_SET;
 	public static final List<Armor> ARMORS;
 	public static final Weapon NOTHING;
+	public static final Weapon DAGGER;
+	public static final Weapon SHORTSWORD;
 	public static final Weapon LONGSWORD;
 	public static final Weapon LONGSWORD_1;
 	public static final Weapon LONGSWORD_2;
@@ -67,6 +69,12 @@ public class Items
 		ARMORS = Arrays.asList(LEATHER_HELMET, LEATHER_PAULDRONS, LEATHER_BREASTPLATE, LEATHER_COUTER, LEATHER_BRACERS,
 				LEATHER_GLOVES, LEATHER_GREAVES, LEATHER_BOOTS);
 		NOTHING = new Weapon("", 0.0D, 0.0F, "", Weapon.DamageType.NONE, Weapon.Enchantment.NONE, 1, true);
+		// The starting weapon: every new character begins with just this
+		// and a randomized purse (see Character.grantStartingLoadout).
+		DAGGER = new Weapon("Dagger", 2.0D, 1.0F, "d4", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 1,
+				true);
+		SHORTSWORD = new Weapon("Shortsword", 10.0D, 2.0F, "d6", Weapon.DamageType.PIERCING,
+				Weapon.Enchantment.NONE, 1, true);
 		LONGSWORD = new Weapon("Longsword", 15.0D, 3.0F, "d8", Weapon.DamageType.SLASHING, Weapon.Enchantment.NONE, 1,
 				true);
 		LONGSWORD_1 = new Weapon("Longsword+1", 20.0D, 3.0F, "d8+1", Weapon.DamageType.SLASHING,
@@ -111,7 +119,7 @@ public class Items
 				ItemPotion.PotionLevel.LARGE);
 		GREATER_POTION_OF_MANA = new ItemPotion("Greater Potion of Mana", 3.0D, 1.0F, ItemPotion.PotionType.MANA_POTION,
 				ItemPotion.PotionLevel.GREATER);
-		ITEMS = Arrays.asList(LEATHER_HELMET, LEATHER_PAULDRONS, LEATHER_BREASTPLATE, LEATHER_COUTER, LEATHER_BRACERS, LEATHER_GLOVES,
+		ITEMS = Arrays.asList(DAGGER, SHORTSWORD, LEATHER_HELMET, LEATHER_PAULDRONS, LEATHER_BREASTPLATE, LEATHER_COUTER, LEATHER_BRACERS, LEATHER_GLOVES,
 				LEATHER_GREAVES, LEATHER_BOOTS, LONGSWORD, LONGSWORD_1, LONGSWORD_2, LONGSWORD_3, IRON_BUCKLER,
 				LEATHER_BUCKLER, WOODEN_BUCKLER, IRON_HEATER, LEATHER_HEATER, WOODEN_HEATER, IRON_KITE, LEATHER_KITE,
 				WOODEN_KITE, IRON_GREATSHIELD, LEATHER_GREATSHIELD, WOODEN_GREATSHIELD, LESSER_POTION_OF_HEALING,
@@ -142,8 +150,6 @@ public class Items
 				new Armor("Iron Gauntlets", 12.0D, 3.0F, 5, Armor.ArmorMaterial.IRON, Armor.ArmorSlot.HANDS),
 				new Armor("Iron Greaves", 24.0D, 10.0F, 5, Armor.ArmorMaterial.IRON, Armor.ArmorSlot.LEGS),
 				new Armor("Iron Sabaton", 12.0D, 5.0F, 5, Armor.ArmorMaterial.IRON, Armor.ArmorSlot.FEET),
-				new Weapon("Shortsword", 10.0D, 2.0F, "d6", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 1,
-						true),
 				new Weapon("Shortsword+1", 12.0D, 2.0F, "d6+1", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 1,
 						true),
 				new Weapon("Shortsword+2", 14.0D, 2.0F, "d6+2", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 1,
@@ -202,6 +208,58 @@ public class Items
 			}
 		}
 
+		return null;
+	}
+
+	/** Exact-name lookup (case-insensitive), for save files and loot tables. */
+	public static Item byName(String name)
+	{
+		if (name == null || name.isEmpty())
+		{
+			return NOTHING;
+		}
+		for (Item item : ITEMS)
+		{
+			if (item.name.equalsIgnoreCase(name))
+			{
+				return item;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Player-typed lookup within a candidate list: exact match first, then
+	 * prefix, then substring. Returns null when nothing matches.
+	 */
+	public static Item findIn(List<? extends Item> candidates, String name)
+	{
+		if (name == null || name.isBlank())
+		{
+			return null;
+		}
+		String wanted = name.trim().toLowerCase();
+		for (Item item : candidates)
+		{
+			if (item.name.equalsIgnoreCase(wanted))
+			{
+				return item;
+			}
+		}
+		for (Item item : candidates)
+		{
+			if (item.name.toLowerCase().startsWith(wanted))
+			{
+				return item;
+			}
+		}
+		for (Item item : candidates)
+		{
+			if (item.name.toLowerCase().contains(wanted))
+			{
+				return item;
+			}
+		}
 		return null;
 	}
 }

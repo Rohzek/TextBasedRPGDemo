@@ -13,6 +13,8 @@ import com.rohzek.rpg.util.Rng;
 public class Enemy
 {
 	public String name = "";
+	/** Roster name this enemy was scaled from (bosses get display names). */
+	public String baseName = "";
 	public EnemyType type;
 	Alignment alignment;
 	public int hp = 0;
@@ -34,6 +36,7 @@ public class Enemy
 			int speed, Inventory inventory, List<EAction> actions)
 	{
 		this.name = name;
+		this.baseName = name;
 		this.type = type;
 		this.alignment = alignment;
 		this.hitDie = hp;
@@ -51,8 +54,11 @@ public class Enemy
 
 	public Enemy copy()
 	{
-		return new Enemy(this.name, this.type, this.alignment, this.hitDie, this.ac, this.xp, this.stats.copy(),
-				this.speed, this.inventory.copy(), this.actions);
+		Enemy copied = new Enemy(this.name, this.type, this.alignment, this.hitDie, this.ac, this.xp,
+				this.stats.copy(), this.speed, this.inventory.copy(), this.actions);
+		copied.baseName = this.baseName;
+		copied.hp = this.hp;
+		return copied;
 	}
 
 	public void RandomizeInventory()

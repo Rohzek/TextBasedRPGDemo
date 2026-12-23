@@ -10,9 +10,12 @@ homes in mind:
 2. **A web version** — planned as a TypeScript port playable in the browser
    on [rohzek.com](https://rohzek.com). See [docs/WEB_PORT.md](docs/WEB_PORT.md).
 
-Right now the game has character generation (race, class, god, alignment,
-languages, stats) and a combat test loop. Dungeon generation exists but
-exploration was never finished — that's the next phase.
+As of 0.1.0-alpha the dungeon is playable: character generation (race,
+class, god, alignment, languages, stats), a town with a merchant, and
+randomly generated dungeon floors you explore Zork-style -- rooms with
+descriptions, hidden loot, feature interactions, NPCs, and a boss guarding
+the way out. The original combat test loop is still there behind
+`--combat-test`.
 
 ## Play (downloadable)
 
@@ -27,10 +30,62 @@ Options:
 ```
 java -jar TextBasedRPGDemo.jar --seed 42        reproducible randomness
 java -jar TextBasedRPGDemo.jar --home <path>    where saves/settings live
+java -jar TextBasedRPGDemo.jar --combat-test    original spawn-any-enemy loop
 java -jar TextBasedRPGDemo.jar --help
 ```
 
-Type `quit` at the enemy prompt to exit.
+## How to play
+
+A new character starts with **a dagger and a randomized purse**
+((2d6+2) x 5 gold, plus a little silver and copper -- the roll is shown at
+creation). No armor, no test loadout. Spend the purse at Marta the
+Merchant in town first if the roll was kind; if it wasn't, the dagger and
+your wits will have to do.
+
+The loop: **town** (merchant buys at item value, sells your loot back at
+half; equip/unequip gear; rest) -> **enter the dungeon** -> explore ->
+**kill the boss** -> choose to **descend** to a harder floor (small rest
+heal) or **leave** and bank your loot, money, and XP in town.
+
+> **Death is permanent.** If your character dies in the dungeon, the
+> character and everything they carried are deleted. Leaving is only
+> possible after the boss -- but you can `save` and `quit` mid-run and
+> resume the same dungeon later.
+
+Each floor is randomly generated: a winding guaranteed path from entrance
+to boss (never a straight line), dead ends with better loot, and rooms
+that are not all fights -- empty rooms, open loot, hidden loot you have to
+`search` for, features to interact with, and the occasional NPC. No two
+runs are alike.
+
+### Commands
+
+In town: `merchant`, `equip`, `inventory`, `character`, `dungeon`,
+`save and quit` (also `equip <item>` directly).
+
+In the dungeon (each room lists its actions; `help` shows all):
+
+```
+look / look around     describe the room again
+search                 hunt for hidden loot or secrets
+walk north (or n)      move; go/move and bare directions work too
+take <item>            pick up visible loot (take all works)
+use <item>             drink a potion, etc.
+use <item> on <thing>  interact with a room feature (outcomes vary!)
+open chest             ...carefully. Some chests bite.
+talk                   speak with whoever is here
+fight                  start combat with the room's enemy
+inventory / character  your pack, purse, and stats
+equip <item>           wield/wear something from your pack
+unequip <item>         put it back in your pack
+descend / leave        after the boss: go deeper, or bank your loot
+save / quit            save the run and stop; resume later
+```
+
+Combat is the original tested system (Attack / Heal / Run): attacks use
+your equipped weapon, AC comes from equipped armor and shield (10 + Dex
+modifier unarmored), Heal drinks your weakest healing potion, and Run
+flees to the previous room with the enemy still alive.
 
 ### Launcher scripts
 
@@ -57,8 +112,9 @@ ANSI escapes, so it gets `cls`/`title` instead).
 ### Saves and settings
 
 Portable by default: a `characters/` folder (one JSON `.char` file per
-character) and a `settings/` folder (`settings.json`) are created **next to
-the jar**, so the whole game can live on a USB stick or a Pi SD card. Use
+character, plus a `.run` file while a dungeon run is in progress -- seed,
+floor, room graph, position, and a character snapshot) and a `settings/`
+folder (`settings.json`) are created **next to the jar**, so the whole game can live on a USB stick or a Pi SD card. Use
 `--home`, `-Drpg.home=<path>`, or the `RPG_HOME` environment variable to put
 them somewhere else.
 
@@ -109,10 +165,9 @@ are what make the web port a port instead of a rewrite.
 
 ## Known issues / next phases
 
-1. **Finish the dungeon** in Java as the reference version: fix generation
-   (`MakePath` can run off the grid or overshoot the boss room, straight
-   sections link rooms to themselves, size 10 is hard-coded in places),
-   give rooms contents, and implement exploration around the existing combat.
+1. **Dungeon phase 2**: deeper NPCs, merchant stock tiers by deepest
+   floor, more feature interactions and room content, balance tuning from
+   playtesting.
 2. **Port the engine to TypeScript** for rohzek.com (see docs/WEB_PORT.md).
 3. Smaller known quirks, preserved on purpose during cleanup because fixing
    them changes game balance: racial stat bonuses currently have no effect
