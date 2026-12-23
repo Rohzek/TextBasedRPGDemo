@@ -1,7 +1,10 @@
 package com.rohzek.rpg.util;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -43,6 +46,10 @@ public class ConsoleIO implements GameIO
 	private static final String TITLE_ENV_VAR = "RPG_CONSOLE_TITLE";
 
 	private final Scanner scanner;
+	/** Raw stdin for the real console; null in Scanner test mode. */
+	private final InputStream in;
+	/** Bytes read ahead by discardQueuedInput (partial line tail). */
+	private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
 	private final PrintStream out;
 	private final Mode mode;
 	private final BiConsumer<List<String>, Map<String, String>> commandRunner;
@@ -52,7 +59,7 @@ public class ConsoleIO implements GameIO
 
 	public ConsoleIO()
 	{
-		this(new Scanner(System.in), System.out,
+		this(System.in, System.out,
 				detectMode(System.console() != null, System.getProperty("os.name", ""), System.getenv()),
 				ConsoleIO::runCommand, System.getenv().containsKey("NO_COLOR"));
 	}
@@ -63,10 +70,23 @@ public class ConsoleIO implements GameIO
 		this(scanner, out, mode, commandRunner, false);
 	}
 
+	private ConsoleIO(InputStream in, PrintStream out, Mode mode,
+			BiConsumer<List<String>, Map<String, String>> commandRunner,
+			boolean noColorEnv)
+	{
+		this.scanner = null;
+		this.in = in;
+		this.out = out;
+		this.mode = mode;
+		this.commandRunner = commandRunner;
+		this.noColorEnv = noColorEnv;
+	}
+
 	ConsoleIO(Scanner scanner, PrintStream out, Mode mode,
 			BiConsumer<List<String>, Map<String, String>> commandRunner, boolean noColorEnv)
 	{
 		this.scanner = scanner;
+		this.in = null;
 		this.out = out;
 		this.mode = mode;
 		this.commandRunner = commandRunner;
@@ -242,7 +262,106 @@ public class ConsoleIO implements GameIO
 	@Override
 	public String readLine()
 	{
-		return scanner.hasNextLine() ? scanner.nextLine() : null;
+		if (this.in == null)
+		{
+			return scanner.hasNextLine() ? scanner.nextLine() : null;
+		}
+		// Byte-wise so discardQueuedInput can peek at what the
+		// terminal has already buffered without a Scanner eating
+		// it first. Lines decode as UTF-8; a trailing CR is dropped.
+		ByteArrayOutputStream line = new ByteArrayOutputStream();
+		byte[] buffered = this.pending.toByteArray();
+		this.pending.reset();
+		int index = 0;
+		try
+		{
+			while (true)
+			{
+				int b;
+				if (index < buffered.length)
+				{
+					b = buffered[index++] & 0xFF;
+				} else
+				{
+					b = this.in.read();
+				}
+				if (b < 0)
+				{
+					// EOF: a partial final line still counts.
+					return line.size() == 0 && index == 0 ? null
+							: stripCr(line.toString(StandardCharsets.UTF_8));
+				}
+				if (b == '\n')
+				{
+					if (index < buffered.length)
+					{
+						this.pending.write(buffered, index, buffered.length - index);
+					}
+					return stripCr(line.toString(StandardCharsets.UTF_8));
+				}
+				line.write(b);
+			}
+		} catch (IOException e)
+		{
+			return line.size() == 0 ? null
+					: stripCr(line.toString(StandardCharsets.UTF_8));
+		}
+	}
+
+	private static String stripCr(String line)
+	{
+		return line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
+	}
+
+	/**
+	 * Drop complete lines already sitting in the terminal buffer --
+	 * an Enter pressed while dialogue was still typing. Without
+	 * this, that stale Enter is consumed by the next "Press Enter
+	 * to continue..." pause and the scene clears before the player
+	 * reads a word ("talk only refreshes the scene"). A partial
+	 * line (typed, no Enter yet) is kept for the next readLine.
+	 */
+	@Override
+	public void discardQueuedInput()
+	{
+		if (this.in == null || !interactive())
+		{
+			return;
+		}
+		try
+		{
+			int available = this.in.available();
+			if (available <= 0)
+			{
+				return;
+			}
+			byte[] fresh = this.in.readNBytes(available);
+			byte[] prior = this.pending.toByteArray();
+			byte[] drained = new byte[prior.length + fresh.length];
+			System.arraycopy(prior, 0, drained, 0, prior.length);
+			System.arraycopy(fresh, 0, drained, prior.length, fresh.length);
+			int lastNewline = -1;
+			for (int i = drained.length - 1; i >= 0; i--)
+			{
+				if (drained[i] == '\n')
+				{
+					lastNewline = i;
+					break;
+				}
+			}
+			this.pending.reset();
+			if (lastNewline >= 0 && lastNewline + 1 < drained.length)
+			{
+				this.pending.write(drained, lastNewline + 1,
+						drained.length - lastNewline - 1);
+			} else if (lastNewline < 0)
+			{
+				this.pending.write(drained, 0, drained.length);
+			}
+		} catch (IOException e)
+		{
+			// Draining is best-effort; never crash the game for it.
+		}
 	}
 
 	@Override

@@ -142,7 +142,7 @@ class ClassesTest
 	void aliMouseyTownAndMap()
 	{
 		assertTrue(TownMap.allReachable());
-		assertEquals(13, TownMap.TILES.size());
+		assertEquals(14, TownMap.TILES.size()); // 13 walkable + inn room
 		// NPC tiles not adjacent to other NPC tiles.
 		for (TownMap.Tile tile : TownMap.TILES)
 		{

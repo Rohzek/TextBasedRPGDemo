@@ -2,5 +2,6 @@
   "measurements": "imperial",
   "type_speed": 20,
   "color": true,
-  "dynamic_text": true
+  "dynamic_text": true,
+  "show_map": true
 }

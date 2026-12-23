@@ -4,7 +4,9 @@ import { Style } from "../util/Style.js";
 import { Typewriter } from "../util/Typewriter.js";
 
 /**
- * In-game settings screen: text speed, dynamic text, units, color.
+ * In-game settings screen: text speed, dynamic text, units, color,
+ * and the discovered-places map ("map on/off/toggle", unlisted in
+ * exploration action lists; bare "map" shows the map instead).
  * Listed on the title menu and reachable unlisted during
  * exploration ("settings", "text speed", "speed fast",
  * "dynamic off", ...), because web players can't edit
@@ -25,7 +27,10 @@ export class SettingsMenu {
       || choice === "metric" || choice === "imperial"
       || choice === "dynamic" || choice.startsWith("dynamic ")
       || choice === "dynamic text"
-      || choice.startsWith("dynamic text ");
+      || choice.startsWith("dynamic text ")
+      || choice === "map on" || choice === "map off"
+      || choice === "map toggle"
+      || choice === "show map" || choice.startsWith("show map ");
   }
 
   /**
@@ -47,12 +52,16 @@ export class SettingsMenu {
         + " (VT terminals only; NO_COLOR still wins)");
       await Typewriter.Type("Dynamic text: " + (Settings.dynamicText ? "on" : "off")
         + " (known places describe faster; first visits at base speed)");
+      await Typewriter.Type("Map: " + (Settings.showMap ? "on" : "off")
+        + " (discovered places only; 'map' shows it, 'map off' hides it)");
       await Typewriter.Type("[speed instant/fast/normal/slow, speed <0-200 ms>, "
-        + "dynamic on/off, units imperial/metric, color on/off, back]",
+        + "dynamic on/off, units imperial/metric, color on/off, "
+        + "map on/off, back]",
         Style.COMMAND);
+      io.setClickableItems?.("Settings", null);
       io.setActions?.(["speed instant", "speed fast", "speed normal", "speed slow",
         "dynamic on", "dynamic off", "units imperial", "units metric",
-        "color on", "color off", "back"]);
+        "color on", "color off", "map on", "map off", "back"]);
       const input = await io.readLine();
       if (input == null) {
         return false;
@@ -66,7 +75,7 @@ export class SettingsMenu {
       if (!await SettingsMenu.apply(choice)) {
         await Typewriter.Type("Try: speed instant, speed fast, speed normal, "
           + "speed slow, speed 10, units metric, units imperial, "
-          + "color on, color off, back.",
+          + "color on, color off, map on, map off, back.",
           Style.WARNING);
       }
     }
@@ -118,6 +127,20 @@ export class SettingsMenu {
         Style.COMMAND);
       return true;
     }
+    const map = choice.startsWith("show map ")
+      ? choice.substring("show map ".length).trim()
+      : choice.startsWith("map ")
+        ? choice.substring("map ".length).trim() : null;
+    if (map != null) {
+      if (!Settings.setShowMap(map)) {
+        await Typewriter.Type("Map is on or off (map on / map off / map toggle).",
+          Style.WARNING);
+        return true;
+      }
+      await Typewriter.Type("Map: " + (Settings.showMap ? "on" : "off") + ".",
+        Style.COMMAND);
+      return true;
+    }
     if (choice === "color on" || choice === "color off"
       || choice === "color toggle" || choice === "color") {
       Settings.color = choice === "color on" ? true
@@ -130,6 +153,6 @@ export class SettingsMenu {
     return choice === "settings" || choice === "options"
       || choice === "text speed" || choice === "speed"
       || choice === "units" || choice === "dynamic"
-      || choice === "dynamic text";
+      || choice === "dynamic text" || choice === "show map";
   }
 }

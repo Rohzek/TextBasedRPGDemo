@@ -3,7 +3,7 @@ import type { Town } from "./Town.js";
 import { TownNpc } from "./TownNpc.js";
 
 /**
- * The town as a hand-authored mini-dungeon: thirteen tiles you walk
+ * The town as a hand-authored mini-dungeon: fourteen tiles you walk
  * between with the same conventions as dungeon exploration (walk/go/
  * bare directions, entered-from + way back, concise entry text,
  * look around for the rich description, contextual actions).
@@ -76,7 +76,7 @@ export class Tile {
 
 export class TownMap {
   static readonly GATE = new Tile("gate", "Town Gate", 1, 3, null, true, "notice board",
-    "A weathered sign over the gate reads: WELCOME TO {town}. Beside it, the dungeon entrance: a stair going down into "
+    "A weathered sign over the gate reads: WELCOME TO {town}. Beside it, the dungeon entrance: a staircase going down into "
     + "the dark, sealed by old stone and older warnings. A notice board leans "
     + "against the gatepost.",
     "The gate is more symbol than defense; nothing has come up those stairs in "
@@ -189,8 +189,28 @@ export class TownMap {
     "The church is quiet and cold. Mousey is gone.",
     "No Mousey, no church healing. Potions and your own spells will have to do.");
 
+  /**
+   * The rented room upstairs at Erika's inn: its own tile, entered
+   * only from the inn tile ("enter room"), never by walking north
+   * and never wandered into (Lamp's tile weights don't include it,
+   * Erika stays downstairs). Grid position is just north of the
+   * inn for the map; exits() special-cases it like the graveyard.
+   * town_tile persists "inn-room" while inside, so saving and
+   * quitting there resumes in the room (access permitting).
+   */
+  static readonly INN_ROOM = new Tile("inn-room", "Your Room at the Inn", 2, -1,
+    null, false, null,
+    "Your room upstairs at Erika's inn: a bed, a chest for what you "
+      + "can't bear to lose, and a door that locks. What you store "
+      + "here outlives you; Erika keeps it that way.",
+    "The bed is narrow and honest. The chest at its foot holds what "
+      + "you've stored; your pack holds the rest. A small window "
+      + "looks over North Street. Downstairs, the common room "
+      + "murmurs without you.",
+    null, null);
+
   static readonly TILES: Tile[] = [TownMap.GRAVEYARD, TownMap.NORTH_STREET, TownMap.INN, TownMap.SPELL_SHOP,
-    TownMap.ALLEY, TownMap.SQUARE, TownMap.MARKET, TownMap.CHURCH, TownMap.SHOP, TownMap.SOUTH_STREET, TownMap.WELL, TownMap.GATE, TownMap.BANK];
+    TownMap.ALLEY, TownMap.SQUARE, TownMap.MARKET, TownMap.CHURCH, TownMap.SHOP, TownMap.SOUTH_STREET, TownMap.WELL, TownMap.GATE, TownMap.BANK, TownMap.INN_ROOM];
 
   private constructor() {
   }
@@ -227,10 +247,16 @@ export class TownMap {
       exits.set(Direction.SOUTH, TownMap.CHURCH);
       return exits;
     }
+    // The inn room is reached by its door from the inn tile
+    // ("enter room"), not by walking; south/downstairs returns.
+    if (from === TownMap.INN_ROOM) {
+      exits.set(Direction.SOUTH, TownMap.INN);
+      return exits;
+    }
     for (const direction of [Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST]) {
       for (const tile of TownMap.TILES) {
         if (tile.x === from.x + direction.dx && tile.y === from.y + direction.dy
-          && tile !== TownMap.GRAVEYARD) {
+          && tile !== TownMap.GRAVEYARD && tile !== TownMap.INN_ROOM) {
           exits.set(direction, tile);
         }
       }
@@ -248,7 +274,11 @@ export class TownMap {
     return exits;
   }
 
-  /** Every tile reachable from the gate (map sanity, tested). */
+  /**
+   * Every tile reachable from the gate by walking (map sanity,
+   * tested). The inn room is door-only, so it is excluded here;
+   * Game reaches it from the inn tile.
+   */
   static allReachable(): boolean {
     const seen: Tile[] = [];
     const queue: Tile[] = [];
@@ -263,7 +293,7 @@ export class TownMap {
         }
       }
     }
-    return seen.length === TownMap.TILES.length;
+    return seen.length === TownMap.TILES.length - 1 && !seen.includes(TownMap.INN_ROOM);
   }
 }
 

@@ -35,9 +35,20 @@ export class CommandParser {
       text === "dynamic" ||
       text.startsWith("dynamic ") ||
       text === "dynamic text" ||
-      text.startsWith("dynamic text ")
+      text.startsWith("dynamic text ") ||
+      text === "map on" ||
+      text === "map off" ||
+      text === "map toggle" ||
+      text === "show map" ||
+      text.startsWith("show map ")
     ) {
       return new CommandParser.Command(CommandParser.Type.SETTINGS, text, null);
+    }
+
+    // Bare "map" shows the discovered-places map (unlisted);
+    // "map on/off/toggle" above is the settings command.
+    if (text === "map") {
+      return new CommandParser.Command(CommandParser.Type.MAP, "", null);
     }
 
     if (text === "recover" || text === "arcane recovery") {
@@ -213,6 +224,7 @@ export namespace CommandParser {
     GIVE = "GIVE",
     HEAL = "HEAL",
     CAST = "CAST",
+    MAP = "MAP",
     UNKNOWN = "UNKNOWN",
     EMPTY = "EMPTY",
   }

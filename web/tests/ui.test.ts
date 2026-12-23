@@ -62,11 +62,14 @@ describe("isPressEnterPrompt", () => {
 	test("spots the engine's pause lines", () => {
 		assert.equal(isPressEnterPrompt("Press Enter to continue..."), true);
 		assert.equal(isPressEnterPrompt("\n\nPress Enter to start..."), true);
-		assert.equal(isPressEnterPrompt("press  enter"), true);
+		assert.equal(isPressEnterPrompt("press  enter to continue"), true);
 	});
 
 	test("ordinary lines are not pauses", () => {
 		assert.equal(isPressEnterPrompt("What do you do?"), false);
+		// A prompt with a typed alternative is not a pause.
+		assert.equal(isPressEnterPrompt(
+			"Press enter to keep those, or type 'choose' to pick your own"), false);
 		assert.equal(isPressEnterPrompt(""), false);
 	});
 });

@@ -9,6 +9,8 @@ import { RunSave } from "../../util/savegame/RunSave.js";
 import { Combat } from "../Combat.js";
 import { Examine } from "../Examine.js";
 import { SettingsMenu } from "../SettingsMenu.js";
+import { Settings } from "../../util/Settings.js";
+import { MapView } from "../MapView.js";
 import { Character } from "../character/Character.js";
 import { Coins } from "../character/Coins.js";
 import { Inventory } from "../character/Inventory.js";
@@ -92,12 +94,35 @@ export class Exploration {
     if (this.io.interactive != null && !this.io.interactive()) {
       return true;
     }
+    // Fresh Enter only (see Game.pauseAndClear): queued input from
+    // while dialogue typed must not clear it unread.
+    this.io.setClickableItems?.("", null);
+    this.io.discardQueuedInput?.();
     await Typewriter.Type("\nPress Enter to continue...", Style.COMMAND);
-    if ((await this.io.readLine()) == null) {
-      return false;
+    this.io.setActions?.([""]);
+    while (true) {
+      const started = Date.now();
+      const line = await this.io.readLine();
+      if (line == null) {
+        return false;
+      }
+      if (this.io.discardQueuedInput == null && Date.now() - started < 200) {
+        this.io.setActions?.([""]);
+        continue;
+      }
+      break;
     }
     this.io.clearScreen();
     return true;
+  }
+
+  /** Dungeon map panel while exploring and show_map is on, else null. */
+  private emitMap(): void {
+    this.io.setMap?.(
+      Settings.showMap
+        ? MapView.dungeon(this.dungeonField, this.currentRoomId)
+        : null,
+    );
   }
 
   private autosave(): void {
@@ -135,8 +160,15 @@ export class Exploration {
     if (room.hasLiveEnemy() && !room.mimic) {
       actions.push("fight");
     }
+    if (room.feature != null && !room.featureResolved) {
+      actions.push(room.feature === "chest" ? "open chest" : "examine feature");
+    }
     if (room.npcPresent()) {
       actions.push("talk");
+      if (room.npcKind === "wounded") {
+        actions.push("heal");
+        actions.push("give potion");
+      }
     }
     if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()) {
       actions.push("take all");
@@ -145,7 +177,17 @@ export class Exploration {
       actions.push("descend");
       actions.push("leave");
     }
+    if (this.character.isPaladin() && this.character.layOnHandsRemaining() > 0) {
+      actions.push("lay on hands");
+    }
+    actions.push("inventory");
+    actions.push("character");
+    actions.push("help");
+    actions.push("save");
+    actions.push("quit");
     this.io.setActions(actions);
+    this.io.setClickableItems?.("", null);
+    this.emitMap();
   }
 
   async run(): Promise<Exploration.Result> {
@@ -262,6 +304,14 @@ export class Exploration {
       case CommandParser.Type.CAST:
         await this.castExploration(room, command.argument);
         this.autosave();
+        return null;
+      case CommandParser.Type.MAP:
+        // Explicit request shows the map even while show_map is off.
+        this.io.setMap?.(MapView.dungeon(this.dungeonField, this.currentRoomId));
+        await Typewriter.TypeInstant(
+          MapView.ascii(MapView.dungeon(this.dungeonField, this.currentRoomId)),
+          Style.EXIT,
+        );
         return null;
       case CommandParser.Type.HELP:
         await this.printHelp();
@@ -740,6 +790,7 @@ export class Exploration {
     await Typewriter.Type("  lay on hands [amount]  paladin healing pool (restores at inn rest)");
     await Typewriter.Type("  cast <spell>           cast a known spell (heals work on wounded NPCs)");
     await Typewriter.Type("  descend / leave        after the boss: go deeper, or bank your loot");
+    await Typewriter.Type("  map                    discovered rooms only ('map off' hides the panel)");
     await Typewriter.Type("  save / quit            save the run and stop; resume later");
     await Typewriter.Type("  settings               text speed, dynamic text, units, color");
     await Typewriter.Type("                         (known rooms describe faster; 'dynamic off' stops that)");
@@ -939,6 +990,8 @@ export class Exploration {
       );
       await Typewriter.Type("[descend / leave / stay and explore]", Style.COMMAND);
       this.io.setActions?.(["descend", "leave", "stay and explore"]);
+      this.io.setClickableItems?.("", null);
+      this.emitMap();
       const input = await this.io.readLine();
       if (input == null) {
         this.autosave();

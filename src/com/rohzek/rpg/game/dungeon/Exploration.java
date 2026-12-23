@@ -6,6 +6,7 @@ import java.util.Locale;
 
 import com.rohzek.rpg.RPGGame;
 import com.rohzek.rpg.game.Combat;
+import com.rohzek.rpg.game.MapView;
 import com.rohzek.rpg.game.character.Character;
 import com.rohzek.rpg.game.character.Money;
 import com.rohzek.rpg.game.enemies.Enemies;
@@ -22,6 +23,7 @@ import com.rohzek.rpg.util.DynamicText;
 import com.rohzek.rpg.util.GameIO;
 import com.rohzek.rpg.util.Style;
 import com.rohzek.rpg.util.Rng;
+import com.rohzek.rpg.util.Settings;
 import com.rohzek.rpg.util.Typewriter;
 import com.rohzek.rpg.util.savegame.RunSave;
 
@@ -96,13 +98,18 @@ public class Exploration
 		return this.dungeon.room(this.currentRoomId);
 	}
 
-	/** Press-Enter pause + clear; skipped for non-terminal input. */
+	/**
+	 * Press-Enter pause + clear; skipped for non-terminal input.
+	 * Queued input is discarded first so an Enter pressed while
+	 * the result was typing cannot clear it unread (see Game).
+	 */
 	private boolean pauseAndClear()
 	{
 		if (!io.interactive())
 		{
 			return true;
 		}
+		io.discardQueuedInput();
 		Typewriter.Type("\nPress Enter to continue...", Style.COMMAND);
 		if (io.readLine() == null)
 		{
@@ -238,6 +245,11 @@ public class Exploration
 			castExploration(room, command.argument);
 			autosave();
 			return null;
+		case MAP:
+			// Explicit request prints even while show_map is off.
+			Typewriter.TypeInstant(MapView.ascii(
+					MapView.dungeon(this.dungeon, this.currentRoomId)), Style.EXIT);
+			return null;
 		case HELP:
 			printHelp();
 			return null;
@@ -361,6 +373,12 @@ public class Exploration
 		if (full)
 		{
 			Typewriter.Type("Actions: " + actionList(room), Style.COMMAND);
+			if (Settings.showMap)
+			{
+				Typewriter.TypeInstant(MapView.ascii(
+						MapView.dungeon(this.dungeon, this.currentRoomId)),
+						Style.EXIT);
+			}
 		}
 	}
 
@@ -655,7 +673,8 @@ public class Exploration
 		Typewriter.Type("  cast <spell>           cast a known spell (heals work on wounded NPCs)");
 		Typewriter.Type("  descend / leave        after the boss: go deeper, or bank your loot");
 		Typewriter.Type("  save / quit            save the run and stop; resume later");
-		Typewriter.Type("  settings               text speed, dynamic text, units, color");
+		Typewriter.Type("  map                    discovered rooms only ('map off' hides the map)");
+		Typewriter.Type("  settings               text speed, dynamic text, units, color, map");
 		Typewriter.Type("                         (known rooms describe faster; 'dynamic off' stops that)");
 		Typewriter.Type("\nDeath is permanent. Leaving is only possible after the boss.");
 	}

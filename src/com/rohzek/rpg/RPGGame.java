@@ -122,6 +122,7 @@ public class RPGGame
 		Typewriter.Type("\nThanks for playing!");
 		if (io.interactive())
 		{
+			io.discardQueuedInput();
 			Typewriter.Type("Press Enter to continue...",
 					com.rohzek.rpg.util.Style.COMMAND);
 			io.readLine();

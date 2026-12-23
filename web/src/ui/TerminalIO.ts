@@ -1,6 +1,8 @@
 import { Settings } from "../util/Settings.js";
 import { Style } from "../util/Style.js";
-import type { GameIO } from "../util/GameIO.js";
+import type { ClickableItem, GameIO, MapCell, MapState } from "../util/GameIO.js";
+
+export type { ClickableItem, MapCell, MapState };
 
 /**
  * Browser front end: a Night City terminal implementing {@link GameIO}.
@@ -12,8 +14,30 @@ import type { GameIO } from "../util/GameIO.js";
  * pauses into a big Continue button for touch players.
  *
  * DOM contract (index.html): #terminal (output log), #actions (button
- * row), #input-form with #command-input and a submit button. Any of
- * those elements may also be handed in explicitly via the constructor.
+ * row), #input-form with #command-input and a submit button, plus
+ * #clickable-panel (tappable store/storage rows) and #map-panel
+ * (visual map) inside/around a #stage wrapper. Any of those elements
+ * may also be handed in explicitly via the constructor; the two
+ * panels are created on the fly if an older index.html lacks them.
+ *
+ * Button lifecycle (the rules that keep buttons from going missing
+ * or swallowing commands):
+ * - setActions / setClickableItems may be called before readLine();
+ *   the buttons render at once but stay disabled until a read is
+ *   actually pending, so an early tap can never queue a command
+ *   that a later "Press Enter" pause would silently consume.
+ * - A "Press Enter" pause shows Continue *instead of* any action /
+ *   clickable buttons, and answering it does not clear buttons the
+ *   engine already set for the prompt after the pause.
+ * - Answering a normal prompt clears that prompt's buttons, unless
+ *   the engine replaced them while the read was pending (the newer
+ *   set belongs to the next prompt and is kept).
+ * - Button/clickable taps are accepted only while a read is pending
+ *   and only once per prompt: after a submit, further taps are
+ *   ignored until the next readLine(), so a double-tap cannot buy
+ *   twice. Typed lines may still type ahead, but a queued non-empty
+ *   line is held across a pause instead of being eaten by it, and
+ *   queued blank lines are dropped rather than skipping a pause.
  *
  * The pure helpers at the bottom of this file (style mapping, save
  * bundle encode/decode, launch-parameter parsing) are exported for
@@ -25,9 +49,19 @@ export interface TerminalIOElements {
 	actions?: HTMLElement;
 	form?: HTMLFormElement;
 	input?: HTMLInputElement;
+	clickablePanel?: HTMLElement;
+	mapPanel?: HTMLElement;
 }
 
-const PRESS_ENTER_PATTERN = /press\s+enter/i;
+/** localStorage key for the player's map collapsed/expanded choice. */
+export const MAP_COLLAPSED_PREF_KEY = "rpg:ui:map-collapsed";
+
+// Only the engine's actual scene pauses ("Press Enter to
+// continue/start..."). "Press enter to keep those, or type
+// 'choose'..." (spell choice) is a real prompt with a typed
+// alternative; treating it as a pause held the typed answer
+// across it and fed it to the next prompt.
+const PRESS_ENTER_PATTERN = /press\s+enter\s+to\s+(?:continue|start)\b/i;
 
 /** True when a printed line is a "Press Enter to continue..." pause. */
 export function isPressEnterPrompt(message: string): boolean {
@@ -114,6 +148,8 @@ export class TerminalIO implements GameIO {
 	private readonly actionsRow: HTMLElement;
 	private readonly form: HTMLFormElement;
 	private readonly input: HTMLInputElement;
+	private readonly clickablePanel: HTMLElement;
+	private readonly mapPanel: HTMLElement;
 
 	/** Serializes prints so lines never interleave mid-typewriter. */
 	private printChain: Promise<void> = Promise.resolve();
@@ -123,9 +159,29 @@ export class TerminalIO implements GameIO {
 	private lastPrinted = "";
 	/** Action hints from the engine, rendered as tap buttons. */
 	private actions: string[] = [];
+	/** Bumped on every setActions; see the lifecycle note above. */
+	private actionsGeneration = 0;
+	/** Tappable list from the engine (store/storage/...), if any. */
+	private clickableTitle = "";
+	private clickableItems: ClickableItem[] | null = null;
+	/** Bumped on every setClickableItems, like actionsGeneration. */
+	private clickableGeneration = 0;
+	/** Visual map state from the engine, if any. */
+	private mapState: MapState | null = null;
+	private mapCollapsed: boolean;
 	/** Resolver for the readLine() currently waiting, if any. */
 	private pendingRead: ((line: string | null) => void) | null = null;
-	/** Lines submitted before the engine asked (type-ahead). */
+	/** Whether the pending read is a "Press Enter" pause. */
+	private pendingIsPause = false;
+	/** Button generations as presented to the pending read. */
+	private presentedActionsGeneration = -1;
+	private presentedClickableGeneration = -1;
+	/**
+	 * True between a button/clickable submit and the next readLine():
+	 * repeat taps in that window are ignored (no double-buy).
+	 */
+	private tapLock = false;
+	/** Typed lines submitted before the engine asked (type-ahead). */
 	private queuedLines: string[] = [];
 
 	constructor(elements: TerminalIOElements = {}) {
@@ -135,12 +191,18 @@ export class TerminalIO implements GameIO {
 			elements.form ?? (requireElement("input-form") as HTMLFormElement);
 		this.input =
 			elements.input ?? (requireElement("command-input") as HTMLInputElement);
+		this.clickablePanel =
+			elements.clickablePanel ??
+			ensurePanel("clickable-panel", this.actionsRow, "before");
+		this.mapPanel =
+			elements.mapPanel ?? ensurePanel("map-panel", this.terminal, "after");
+		this.mapCollapsed = initialMapCollapsed();
 
 		this.form.addEventListener("submit", (event) => {
 			event.preventDefault();
 			const value = this.input.value;
 			this.input.value = "";
-			this.submitLine(value);
+			this.submitLine(value, "typed");
 		});
 		// Tapping/clicking the output finishes the line being typed,
 		// the terminal equivalent of mashing Enter to hurry text along.
@@ -148,6 +210,8 @@ export class TerminalIO implements GameIO {
 			this.skipCurrentLine = true;
 		});
 		this.renderActions();
+		this.renderClickableItems();
+		this.renderMap();
 	}
 
 	interactive(): boolean {
@@ -171,34 +235,95 @@ export class TerminalIO implements GameIO {
 	}
 
 	readLine(): Promise<string | null> {
-		const queued = this.queuedLines.shift();
-		if (queued !== undefined) {
-			this.finishRead(queued);
-			return Promise.resolve(queued);
+		this.tapLock = false;
+		const isPause = isPressEnterPrompt(this.lastPrinted);
+		// Queued blank lines never answer anything: a stray Enter
+		// while text was printing must not skip the next pause.
+		while (
+			this.queuedLines.length > 0 &&
+			this.queuedLines[0].trim() === ""
+		) {
+			this.queuedLines.shift();
 		}
+		if (!isPause) {
+			const queued = this.queuedLines.shift();
+			if (queued !== undefined) {
+				this.beginRead(isPause);
+				this.finishRead(queued);
+				return Promise.resolve(queued);
+			}
+		}
+		// A pause waits for a real Continue/Enter even if a typed
+		// command is queued; the command answers the next prompt
+		// instead of being silently eaten by the pause.
 		return new Promise<string | null>((resolve) => {
 			this.pendingRead = resolve;
+			this.beginRead(isPause);
 			this.renderActions();
+			this.renderClickableItems();
 			this.focusInput();
 			this.scrollToBottom();
 		});
 	}
 
+	/** Snapshot which button sets this read is being presented with. */
+	private beginRead(isPause: boolean): void {
+		this.pendingIsPause = isPause;
+		this.presentedActionsGeneration = this.actionsGeneration;
+		this.presentedClickableGeneration = this.clickableGeneration;
+	}
+
 	/**
 	 * Optional GameIO extension: the engine's current action hints.
 	 * Each becomes a tap button that submits that exact command string.
-	 * Buttons clear when the pending readLine() resolves.
+	 * May be called before readLine(); buttons enable once a read is
+	 * pending and clear when that prompt is answered.
 	 */
 	setActions(actions: string[]): void {
 		this.actions = actions.filter((action) => action.trim() !== "");
+		this.actionsGeneration++;
 		this.renderActions();
+	}
+
+	/**
+	 * Tappable store/storage/spell/heal list: each item is a row
+	 * button submitting its exact command once. `title` distinguishes
+	 * e.g. "Rose's Shop -- buy" from "Inn storage -- retrieve".
+	 * Pass null to clear/hide; an empty array shows the title with a
+	 * "Nothing here." row. Disabled items render greyed with their
+	 * disabledReason (sold out, can't afford, already known, ...).
+	 */
+	setClickableItems(title: string, items: ClickableItem[] | null): void {
+		this.clickableTitle = title;
+		this.clickableItems =
+			items === null ? null : items.filter((item) => item.label.trim() !== "");
+		this.clickableGeneration++;
+		this.renderClickableItems();
+	}
+
+	/**
+	 * Visual map panel (town or dungeon floor). Pass null to hide.
+	 * The map survives clearScreen(); the engine owns when it goes
+	 * away, exactly like it owns when it appears.
+	 */
+	setMap(state: MapState | null): void {
+		this.mapState = state;
+		this.renderMap();
 	}
 
 	clearScreen(): void {
 		this.terminal.textContent = "";
 		this.lastPrinted = "";
+		// A cleared scene's prompt buttons are stale; the map is not
+		// (see setMap) and queued typed lines are the player's words,
+		// kept for the next prompt.
 		this.actions = [];
+		this.actionsGeneration++;
+		this.clickableItems = null;
+		this.clickableTitle = "";
+		this.clickableGeneration++;
 		this.renderActions();
+		this.renderClickableItems();
 		this.terminal.scrollTop = 0;
 	}
 
@@ -263,16 +388,33 @@ export class TerminalIO implements GameIO {
 		}
 	}
 
-	/** A line arrived from the input box, Send, or a tap button. */
-	private submitLine(value: string): void {
+	/**
+	 * A line arrived from the input box ("typed") or a tap button /
+	 * clickable row ("tap"). Taps are only accepted while a read is
+	 * pending and only once per prompt; typed lines may type ahead.
+	 */
+	private submitLine(value: string, source: "typed" | "tap"): void {
 		if (this.pendingRead === null) {
-			// Type-ahead: hold it for the next readLine(). A tap on the
-			// terminal also hurries the typewriter, handled separately.
+			if (source === "tap") {
+				// Buttons are disabled in this state; this guard is
+				// for the tap that was already in flight. Never queue
+				// a tap: a queued "talk"/"buy ..." could be consumed
+				// by an intervening pause and vanish.
+				return;
+			}
+			// Type-ahead: hold it for the next readLine() (held
+			// across pauses; see readLine). Hurry the typewriter too.
 			this.skipCurrentLine = true;
-			this.queuedLines.push(value);
-			this.actions = [];
-			this.renderActions();
+			if (value.trim() !== "") {
+				this.queuedLines.push(value);
+			}
 			return;
+		}
+		if (source === "tap") {
+			if (this.tapLock) {
+				return;
+			}
+			this.tapLock = true;
 		}
 		const resolve = this.pendingRead;
 		this.pendingRead = null;
@@ -280,7 +422,7 @@ export class TerminalIO implements GameIO {
 		resolve(value);
 	}
 
-	/** Echo the submitted line and clear the button row. */
+	/** Echo the submitted line and retire that prompt's buttons. */
 	private finishRead(value: string): void {
 		if (value.trim() !== "") {
 			const echo = document.createElement("div");
@@ -290,22 +432,45 @@ export class TerminalIO implements GameIO {
 			this.scrollToBottom();
 		}
 		this.lastPrinted = "";
-		this.actions = [];
+		if (!this.pendingIsPause) {
+			// Clear only the sets presented to this prompt. A set the
+			// engine replaced while we waited belongs to the next
+			// prompt; clearing it is how buttons used to go missing
+			// after submenus. A pause clears nothing at all: buttons
+			// set before it are for the prompt after it.
+			if (this.actionsGeneration === this.presentedActionsGeneration) {
+				this.actions = [];
+				this.actionsGeneration++;
+			}
+			if (this.clickableGeneration === this.presentedClickableGeneration) {
+				this.clickableItems = null;
+				this.clickableTitle = "";
+				this.clickableGeneration++;
+			}
+		}
+		this.pendingIsPause = false;
 		this.renderActions();
+		this.renderClickableItems();
 	}
 
 	private renderActions(): void {
 		this.actionsRow.textContent = "";
 		const waiting = this.pendingRead !== null;
 		if (waiting && isPressEnterPrompt(this.lastPrinted)) {
+			// Continue stands alone: stale action buttons beside it
+			// would answer the pause with a command the engine
+			// discards ("talk only refreshes the scene").
 			this.actionsRow.appendChild(
 				this.actionButton("Continue", "", "action-button continue-button"),
 			);
-		}
-		for (const action of this.actions) {
-			this.actionsRow.appendChild(
-				this.actionButton(action, action, "action-button"),
-			);
+		} else {
+			for (const action of this.actions) {
+				const button = this.actionButton(action, action, "action-button");
+				// Visible as a hint before the read starts, tappable
+				// only once it has (see lifecycle note).
+				button.disabled = !waiting;
+				this.actionsRow.appendChild(button);
+			}
 		}
 		this.actionsRow.hidden = this.actionsRow.childElementCount === 0;
 	}
@@ -320,9 +485,167 @@ export class TerminalIO implements GameIO {
 		button.className = className;
 		button.textContent = label;
 		button.setAttribute("aria-label", `Send command: ${label}`);
-		button.addEventListener("click", () => this.submitLine(submits));
+		button.addEventListener("click", () => this.submitLine(submits, "tap"));
 		return button;
 	}
+
+	// -- Clickable lists ------------------------------------------------
+
+	private renderClickableItems(): void {
+		const panel = this.clickablePanel;
+		panel.textContent = "";
+		const items = this.clickableItems;
+		const waiting = this.pendingRead !== null;
+		const pauseShowing = waiting && isPressEnterPrompt(this.lastPrinted);
+		if (items === null || pauseShowing) {
+			panel.hidden = true;
+			return;
+		}
+		panel.hidden = false;
+		panel.setAttribute(
+			"aria-label",
+			this.clickableTitle !== "" ? this.clickableTitle : "Choose an item",
+		);
+
+		const heading = document.createElement("div");
+		heading.className = "clickable-heading";
+		const title = document.createElement("span");
+		title.className = "clickable-title";
+		title.textContent = this.clickableTitle;
+		heading.appendChild(title);
+		if (items.length > 0) {
+			const count = document.createElement("span");
+			count.className = "clickable-count";
+			count.textContent = `${items.length} ${items.length === 1 ? "item" : "items"}`;
+			heading.appendChild(count);
+		}
+		panel.appendChild(heading);
+
+		if (items.length === 0) {
+			const empty = document.createElement("div");
+			empty.className = "clickable-empty";
+			empty.textContent = "Nothing here.";
+			panel.appendChild(empty);
+			return;
+		}
+
+		const list = document.createElement("div");
+		list.className = "clickable-list";
+		for (const item of items) {
+			list.appendChild(this.clickableRow(item, waiting));
+		}
+		panel.appendChild(list);
+	}
+
+	private clickableRow(item: ClickableItem, waiting: boolean): HTMLButtonElement {
+		const row = document.createElement("button");
+		row.type = "button";
+		row.className = "clickable-row";
+		const unavailable = item.disabled === true;
+		// Disabled rows stay focusable-readable via aria-disabled
+		// styling but use the real disabled attribute so keyboard /
+		// touch cannot submit them; the reason is visible text.
+		row.disabled = unavailable || !waiting;
+		if (unavailable) {
+			row.classList.add("clickable-row-disabled");
+		}
+
+		const label = document.createElement("span");
+		label.className = "clickable-label";
+		label.textContent = item.label;
+		row.appendChild(label);
+
+		if (item.detail !== undefined && item.detail.trim() !== "") {
+			const detail = document.createElement("span");
+			detail.className = "clickable-detail";
+			detail.textContent = item.detail;
+			row.appendChild(detail);
+		}
+		if (unavailable && item.disabledReason !== undefined && item.disabledReason.trim() !== "") {
+			const reason = document.createElement("span");
+			reason.className = "clickable-reason";
+			reason.textContent = item.disabledReason;
+			row.appendChild(reason);
+		}
+
+		const spoken = [
+			item.label,
+			item.detail?.trim() ? item.detail.trim() : "",
+			unavailable
+				? `unavailable${item.disabledReason?.trim() ? `: ${item.disabledReason.trim()}` : ""}`
+				: "",
+		]
+			.filter((part) => part !== "")
+			.join(", ");
+		row.setAttribute("aria-label", unavailable ? spoken : `Send command: ${spoken}`);
+
+		row.addEventListener("click", () => {
+			if (unavailable || this.pendingRead === null || this.tapLock) {
+				return;
+			}
+			// Freeze the whole list at once so a second tap lands on
+			// a disabled row even before the re-render below.
+			for (const other of this.clickablePanel.querySelectorAll("button")) {
+				other.disabled = true;
+			}
+			row.classList.add("clickable-row-submitted");
+			row.setAttribute("aria-busy", "true");
+			this.submitLine(item.command, "tap");
+		});
+		return row;
+	}
+
+	// -- Visual map -------------------------------------------------------
+
+	private renderMap(): void {
+		const panel = this.mapPanel;
+		panel.textContent = "";
+		const state = this.mapState;
+		if (state === null) {
+			panel.hidden = true;
+			return;
+		}
+		panel.hidden = false;
+		panel.dataset.kind = state.kind;
+		panel.classList.toggle("map-collapsed", this.mapCollapsed);
+		panel.setAttribute("aria-label", `Map: ${state.title}`);
+
+		const header = document.createElement("div");
+		header.className = "map-header";
+		const title = document.createElement("span");
+		title.className = "map-title";
+		title.textContent = state.title;
+		const toggle = document.createElement("button");
+		toggle.type = "button";
+		toggle.className = "map-toggle";
+		toggle.textContent = this.mapCollapsed ? "Show map" : "Hide map";
+		toggle.setAttribute("aria-expanded", String(!this.mapCollapsed));
+		toggle.setAttribute(
+			"aria-label",
+			`${this.mapCollapsed ? "Show" : "Hide"} map: ${state.title}`,
+		);
+		toggle.addEventListener("click", () => {
+			this.mapCollapsed = !this.mapCollapsed;
+			saveMapCollapsed(this.mapCollapsed);
+			this.renderMap();
+		});
+		header.append(title, toggle);
+		panel.appendChild(header);
+		if (this.mapCollapsed) {
+			return;
+		}
+
+		panel.appendChild(buildMapGrid(state));
+
+		const current = state.cells.find((cell) => cell.current === true);
+		if (current?.label !== undefined && current.label.trim() !== "") {
+			const here = document.createElement("div");
+			here.className = "map-here";
+			here.textContent = `You are here: ${current.label}`;
+			panel.appendChild(here);
+		}
+	}
+
 
 	private focusInput(): void {
 		// On touch devices, focusing pops the keyboard over the buttons;
@@ -343,6 +666,248 @@ export class TerminalIO implements GameIO {
 	private scrollToBottom(): void {
 		this.terminal.scrollTop = this.terminal.scrollHeight;
 	}
+}
+
+/** Find a panel by id, creating it beside its anchor if absent. */
+function ensurePanel(
+	id: string,
+	anchor: HTMLElement,
+	position: "before" | "after",
+): HTMLElement {
+	const existing = document.getElementById(id);
+	if (existing !== null) {
+		return existing;
+	}
+	const panel = document.createElement(id === "map-panel" ? "aside" : "section");
+	panel.id = id;
+	panel.hidden = true;
+	if (position === "before") {
+		anchor.before(panel);
+	} else if (anchor.parentElement !== null && anchor.parentElement.id === "stage") {
+		anchor.after(panel);
+	} else {
+		// No #stage wrapper (older index.html): put the map after the
+		// terminal; CSS still lays it out as a strip/panel by id.
+		anchor.after(panel);
+	}
+	return panel;
+}
+
+function initialMapCollapsed(): boolean {
+	try {
+		const saved = window.localStorage.getItem(MAP_COLLAPSED_PREF_KEY);
+		if (saved === "1") {
+			return true;
+		}
+		if (saved === "0") {
+			return false;
+		}
+	} catch {
+		// Private mode etc.: fall through to the width default.
+	}
+	// No saved choice: open beside the terminal on desktop, a
+	// collapsed strip on phones so it never crowds the text.
+	return window.matchMedia("(max-width: 48rem)").matches;
+}
+
+function saveMapCollapsed(collapsed: boolean): void {
+	try {
+		window.localStorage.setItem(MAP_COLLAPSED_PREF_KEY, collapsed ? "1" : "0");
+	} catch {
+		// Preference just won't persist; the toggle still works.
+	}
+}
+
+/** Normalize an exit name ("N", "north", "NORTH") to a direction. */
+export function normalizeExit(exit: string): "north" | "south" | "east" | "west" | null {
+	switch (exit.trim().toLowerCase()) {
+		case "north":
+		case "n":
+			return "north";
+		case "south":
+		case "s":
+			return "south";
+		case "east":
+		case "e":
+			return "east";
+		case "west":
+		case "w":
+			return "west";
+		default:
+			return null;
+	}
+}
+
+/** Spoken description of one map cell, for aria-labels. */
+export function describeMapCell(cell: MapCell): string {
+	const parts: string[] = [];
+	if (cell.current === true) {
+		parts.push("You are here");
+	}
+	parts.push(
+		cell.label?.trim() ? cell.label.trim() : cell.kind?.trim() ? cell.kind.trim() : "Discovered area",
+	);
+	const exits = (cell.exits ?? [])
+		.map(normalizeExit)
+		.filter((exit): exit is NonNullable<typeof exit> => exit !== null);
+	if (exits.length > 0) {
+		parts.push(`exits ${[...new Set(exits)].join(", ")}`);
+	}
+	return parts.join(": ");
+}
+
+/**
+ * Render discovered cells on their x/y grid (y southward, so rows
+ * run north-to-south). Undiscovered space is blank spacers that keep
+ * the geometry honest without inventing rooms. Connections: a cell
+ * with `exits` gets edge ticks toward each exit; without exit data,
+ * edges shared with a discovered neighbour are shaded as connected.
+ */
+function buildMapGrid(state: MapState): HTMLElement {
+	const grid = document.createElement("div");
+	grid.className = "map-grid";
+	grid.setAttribute("role", "img");
+	const current = state.cells.find((cell) => cell.current === true);
+	grid.setAttribute(
+		"aria-label",
+		`${state.title} map, ${state.cells.length} discovered ` +
+			`${state.cells.length === 1 ? "place" : "places"}` +
+			(current?.label ? `, you are at ${current.label}` : ""),
+	);
+	if (state.cells.length === 0) {
+		const empty = document.createElement("div");
+		empty.className = "map-empty";
+		empty.textContent = "Nothing discovered yet.";
+		grid.appendChild(empty);
+		return grid;
+	}
+
+	const byCoord = new Map<string, MapCell>();
+	for (const cell of state.cells) {
+		byCoord.set(`${cell.x},${cell.y}`, cell);
+	}
+	const xs = state.cells.map((cell) => cell.x);
+	const ys = state.cells.map((cell) => cell.y);
+	const minX = Math.min(...xs);
+	const maxX = Math.max(...xs);
+	const minY = Math.min(...ys);
+	const maxY = Math.max(...ys);
+	grid.style.setProperty("--map-cols", String(maxX - minX + 1));
+
+	for (let y = minY; y <= maxY; y++) {
+		for (let x = minX; x <= maxX; x++) {
+			const cell = byCoord.get(`${x},${y}`);
+			if (cell === undefined) {
+				const spacer = document.createElement("div");
+				spacer.className = "map-cell map-cell-empty";
+				spacer.setAttribute("aria-hidden", "true");
+				grid.appendChild(spacer);
+				continue;
+			}
+			grid.appendChild(buildMapCell(cell, byCoord));
+		}
+	}
+	return grid;
+}
+
+function buildMapCell(
+	cell: MapCell,
+	byCoord: ReadonlyMap<string, MapCell>,
+): HTMLElement {
+	const element = document.createElement("div");
+	element.className = "map-cell";
+	if (cell.kind !== undefined && cell.kind.trim() !== "") {
+		element.classList.add(`map-kind-${slugifyKind(cell.kind)}`);
+	}
+	if (cell.current === true) {
+		element.classList.add("map-cell-current");
+	}
+	element.title = describeMapCell(cell);
+	element.setAttribute("aria-label", describeMapCell(cell));
+
+	// Connection edges: explicit exits win; else shade shared edges.
+	const exits = new Set(
+		(cell.exits ?? [])
+			.map(normalizeExit)
+			.filter((exit): exit is NonNullable<typeof exit> => exit !== null),
+	);
+	const neighbours: Array<["north" | "south" | "east" | "west", number, number]> = [
+		["north", cell.x, cell.y - 1],
+		["south", cell.x, cell.y + 1],
+		["east", cell.x + 1, cell.y],
+		["west", cell.x - 1, cell.y],
+	];
+	for (const [direction, nx, ny] of neighbours) {
+		const connected =
+			exits.size > 0 ? exits.has(direction) : byCoord.has(`${nx},${ny}`);
+		if (connected) {
+			element.classList.add(`map-exit-${direction}`);
+		}
+	}
+
+	const icon = document.createElement("span");
+	icon.className = "map-cell-icon";
+	icon.setAttribute("aria-hidden", "true");
+	icon.textContent =
+		cell.current === true
+			? "@"
+			: cell.icon?.trim()
+				? cell.icon.trim()
+				: defaultMapIcon(cell);
+	element.appendChild(icon);
+
+	if (cell.label !== undefined && cell.label.trim() !== "") {
+		const label = document.createElement("span");
+		label.className = "map-cell-label";
+		label.textContent = cell.label;
+		element.appendChild(label);
+	}
+	return element;
+}
+
+function defaultMapIcon(cell: MapCell): string {
+	switch (slugifyKind(cell.kind ?? "")) {
+		case "shop":
+		case "merchant":
+			return "$";
+		case "inn":
+			return "⌂";
+		case "bank":
+			return "§";
+		case "church":
+		case "healer":
+			return "+";
+		case "dungeon":
+		case "entrance":
+		case "stairs":
+		case "stairs-down":
+			return "▼";
+		case "stairs-up":
+			return "▲";
+		case "boss":
+			return "☠";
+		case "treasure":
+		case "loot":
+			return "◆";
+		case "npc":
+			return "☺";
+		case "well":
+			return "○";
+		case "graveyard":
+			return "†";
+		case "gate":
+			return "⌖";
+		default:
+			return "·";
+	}
+}
+
+function slugifyKind(kind: string): string {
+	return kind
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "");
 }
 
 function requireElement(id: string): HTMLElement {

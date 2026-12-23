@@ -30,6 +30,7 @@ import com.rohzek.rpg.util.DynamicText;
 import com.rohzek.rpg.util.GameIO;
 import com.rohzek.rpg.util.Style;
 import com.rohzek.rpg.util.Rng;
+import com.rohzek.rpg.util.Settings;
 import com.rohzek.rpg.util.Typewriter;
 import com.rohzek.rpg.util.savegame.Load;
 import com.rohzek.rpg.util.savegame.RunSave;
@@ -77,6 +78,12 @@ public class Game
 	/**
 	 * Scene flow: result stays readable until Enter, then clear.
 	 * Skipped entirely for piped/scripted input. False on EOF.
+	 *
+	 * Queued input is discarded first: an Enter pressed while the
+	 * result (say, NPC dialogue) was still typing must not satisfy
+	 * this pause and clear the scene before it is read -- that was
+	 * the "talk only refreshes the scene" bug. The pause always
+	 * waits for a fresh Enter after the prompt.
 	 */
 	private boolean pauseAndClear()
 	{
@@ -84,6 +91,7 @@ public class Game
 		{
 			return true;
 		}
+		io.discardQueuedInput();
 		Typewriter.Type("\nPress Enter to continue...", Style.COMMAND);
 		if (readLine() == null)
 		{
@@ -702,6 +710,11 @@ public class Game
 	private void describeTileBody(TownMap.Tile tile,
 			com.rohzek.rpg.game.dungeon.Direction enteredFrom, boolean full)
 	{
+		if (tile == TownMap.INN_ROOM)
+		{
+			describeInnRoom(full);
+			return;
+		}
 		io.setTitle("RPG " + RPGGame.VERSION + " -- " + town.name + ": " + tile.name + " -- "
 				+ this.character.name + " HP: " + this.character.health.current + "/"
 				+ this.character.health.max);
@@ -779,13 +792,29 @@ public class Game
 		if (tile.npc == TownNpc.ELIOR && town().alive(TownNpc.ELIOR))
 		{
 			actions.add("bank");
+			if (!town().bankAccountOpen)
+			{
+				actions.add("open account");
+			} else
+			{
+				actions.add("deposit all");
+				actions.add("withdraw all");
+			}
+			actions.add("convert all");
 			actions.add("talk");
 		}
 		if (tile.npc == TownNpc.ERIKA && town().alive(TownNpc.ERIKA))
 		{
 			actions.add("inn");
+			actions.add("enter room");
 			actions.add("rest");
 			actions.add("talk");
+		}
+		if (tile == TownMap.INN && !town().alive(TownNpc.ERIKA))
+		{
+			// The room door is still here: paid access enters even
+			// with Erika gone; without access it explains the lock.
+			actions.add("enter room");
 		}
 		if (tile.npc == TownNpc.ALI && town().alive(TownNpc.ALI))
 		{
@@ -826,6 +855,58 @@ public class Game
 		actions.add("character");
 		actions.add("save and quit");
 		Typewriter.Type("[" + String.join(" / ", actions) + "]", Style.COMMAND);
+		printTownMapIfShown();
+	}
+
+	/** ASCII discovered-places map under the scene, while show_map is on. */
+	private void printTownMapIfShown()
+	{
+		if (Settings.showMap)
+		{
+			Typewriter.TypeInstant(MapView.ascii(MapView.town(town().name,
+					this.character.visitedTiles, this.character.townTile)),
+					Style.EXIT);
+		}
+	}
+
+	/**
+	 * The rented room upstairs, its own tile. No inn services, no
+	 * Erika, no Lamp: stored items and pack side by side, and the
+	 * way back downstairs.
+	 */
+	private void describeInnRoom(boolean full)
+	{
+		TownMap.Tile tile = TownMap.INN_ROOM;
+		io.setTitle("RPG " + RPGGame.VERSION + " -- " + town().name + ": " + tile.name
+				+ " -- " + this.character.name + " HP: " + this.character.health.current
+				+ "/" + this.character.health.max);
+		Typewriter.Type("\n=== " + tile.name + " -- " + town().name + " ===", Style.TITLE);
+		Typewriter.Type(tile.describe(town()));
+		if (full || this.character.lookedTiles.contains(tile.id))
+		{
+			Typewriter.Type(tile.describeLook(town()));
+		}
+		Typewriter.TypeInstant("Stored in the chest: "
+				+ (town().innStorage.isEmpty() ? "nothing yet"
+						: String.join(", ", town().innStorage)) + ".", Style.ITEM);
+		List<String> pack = new ArrayList<>();
+		for (Item item : this.character.inventory.items)
+		{
+			pack.add(item.name);
+		}
+		Typewriter.TypeInstant("In your pack: "
+				+ (pack.isEmpty() ? "nothing" : String.join(", ", pack)) + ".",
+				Style.ITEM);
+		Typewriter.Type("Exits: south to Erika's Inn (downstairs, the way back).",
+				Style.EXIT);
+		Typewriter.Type(this.character.name + " -- HP " + this.character.health.current
+				+ "/" + this.character.health.max + ", AC "
+				+ this.character.recalculateAC() + ", purse "
+				+ Money.describe(this.character.inventory));
+		Typewriter.Type("[store <item> / retrieve <item> / inventory / equip / rest / "
+				+ "look around / examine <thing> / back / save and quit]",
+				Style.COMMAND);
+		printTownMapIfShown();
 	}
 
 
@@ -896,6 +977,25 @@ public class Game
 		boolean npcDead = tile.npc != null && !npcAlive;
 		switch (tile.id)
 		{
+		case "inn-room" -> {
+			targets.add(new Examine.Target("bed", List.of("cot"),
+					"A narrow, honest bed. 'rest' here restores spell slots, Lay on "
+					+ "Hands, and features -- wounds are still Mousey's department."));
+			targets.add(new Examine.Target("chest",
+					List.of("storage", "stored items", "trunk"),
+					"The storage chest. Stored there: "
+					+ (town().innStorage.isEmpty() ? "nothing yet"
+							: String.join(", ", town().innStorage))
+					+ ". 'store <item>' and 'retrieve <item>' move things "
+					+ "between chest and pack. What stays here outlives you."));
+			targets.add(new Examine.Target("door", List.of("stairs", "downstairs"),
+					"The door down to the common room. 'back' or 'leave' "
+					+ "returns to the inn tile; Erika and the inn services "
+					+ "are downstairs, never up here."));
+			targets.add(new Examine.Target("window", List.of("windows"),
+					"A small window over North Street: flower boxes, crooked "
+					+ "chimneys, and the dog asleep in the road."));
+		}
 		case "shop" -> {
 			targets.add(new Examine.Target("Rose's shop",
 					List.of("shop", "store", "general store", "building"),
@@ -970,6 +1070,16 @@ public class Game
 					npcDead ? "The hearth is cold ash and older ash."
 							: "A generous hearth, stew-scented and woodsmoke-warm. "
 							+ "Resting here restores spells and pools; wounds are Mousey's department."));
+			targets.add(new Examine.Target("room door",
+					List.of("door", "upstairs", "room", "stairs"),
+					npcDead ? (this.character.innRoomAccess
+							? "The door to your room upstairs. You paid for it; "
+									+ "it still opens for you. 'enter room'."
+							: "The door to the room upstairs, locked. No one is "
+									+ "left to rent it to you, and whatever was "
+									+ "stored there was left here in the common room.")
+							: "The door to the room upstairs: two gold a lifetime, "
+									+ "storage that outlives guests. 'enter room'."));
 			targets.add(new Examine.Target("guest book", List.of("book"),
 					"A guest book full of names in many handwritings. Some names appear "
 					+ "more than once, in different hands. Erika doesn't comment."));
@@ -1002,7 +1112,7 @@ public class Game
 					+ town().name + ", in letters repainted often enough to have strata."));
 			targets.add(new Examine.Target("dungeon entrance",
 					List.of("entrance", "stairs", "stair", "dungeon"),
-					"A stair going down into the dark, sealed by old stone and older "
+					"A staircase going down into the dark, sealed by old stone and older "
 					+ "warnings. 'enter dungeon' when you're ready. Leaving needs a dead boss."));
 			targets.add(new Examine.Target("notice board", List.of("board", "notices"),
 					"Bounties, lost cats, and names crossed out in a careful hand. "
@@ -1166,7 +1276,17 @@ public class Game
 		{
 			this.character.townTile = TownMap.GATE.id;
 		}
-		com.rohzek.rpg.game.dungeon.Direction enteredFrom = null;
+		// Saved inside the inn room: resume there while access is
+		// paid (even if Erika has since died -- the room is yours).
+		// Without access the save cannot be honored; wake downstairs.
+		// Old saves have no "inn-room" town_tile and never land here.
+		if (currentTile() == TownMap.INN_ROOM && !this.character.innRoomAccess)
+		{
+			this.character.townTile = TownMap.INN.id;
+		}
+		com.rohzek.rpg.game.dungeon.Direction enteredFrom =
+				currentTile() == TownMap.INN_ROOM
+						? com.rohzek.rpg.game.dungeon.Direction.SOUTH : null;
 		while (true)
 		{
 			TownMap.Tile tile = currentTile();
@@ -1189,6 +1309,29 @@ public class Game
 					town().save();
 					return;
 				}
+				if (!pauseAndClear())
+				{
+					saveCharacter();
+					return;
+				}
+				continue;
+			}
+
+			// Inside the inn room: its own command set. No inn
+			// services, no Erika, no Lamp, no steal/attack.
+			if (tile == TownMap.INN_ROOM)
+			{
+				int roomResult = handleInnRoomCommand(choice, enteredFrom);
+				if (roomResult == 2)
+				{
+					return;
+				}
+				if (roomResult == 1)
+				{
+					enteredFrom = null;
+				}
+				saveCharacter();
+				town().save();
 				if (!pauseAndClear())
 				{
 					saveCharacter();
@@ -1335,8 +1478,31 @@ public class Game
 				continue;
 			}
 
-			if (choice.equals("talk lamp") || choice.equals("lamp")
-					|| choice.equals("talk to lamp"))
+			if (choice.equals("map"))
+			{
+				// Explicit request prints even while show_map is off.
+				Typewriter.TypeInstant(MapView.ascii(MapView.town(town().name,
+						this.character.visitedTiles, this.character.townTile)),
+						Style.EXIT);
+				if (!pauseAndClear())
+				{
+					saveCharacter();
+					return;
+				}
+				continue;
+			}
+			if (isTalkCommand(choice) && !choice.equals("talk"))
+			{
+				talkByName(tile, talkTarget(choice));
+				saveCharacter();
+				town().save();
+				if (!pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+			if (choice.equals("lamp"))
 			{
 				if (town().lampHere(tile.id))
 				{
@@ -1350,6 +1516,54 @@ public class Game
 				town().save();
 				if (!pauseAndClear())
 				{
+					return;
+				}
+				continue;
+			}
+			// Bank service shortcuts work right on Elior's tile, the
+			// same commands as inside the bank menu (tap buttons).
+			if (choice.equals("open account") || choice.equals("account")
+					|| choice.startsWith("deposit") || choice.startsWith("withdraw")
+					|| choice.startsWith("convert") || choice.startsWith("break "))
+			{
+				if (tile.npc == TownNpc.ELIOR && town().alive(TownNpc.ELIOR))
+				{
+					if (choice.startsWith("deposit"))
+					{
+						bankDeposit(choice.substring("deposit".length()).trim());
+					} else if (choice.startsWith("withdraw"))
+					{
+						bankWithdraw(choice.substring("withdraw".length()).trim());
+					} else if (choice.startsWith("convert")
+							|| choice.startsWith("break "))
+					{
+						bankConvert(choice);
+					} else
+					{
+						openBankAccount();
+					}
+				} else
+				{
+					Typewriter.Type("Elior's bank is east of the town gate. "
+							+ "Walk there first.", Style.WARNING);
+				}
+				saveCharacter();
+				town().save();
+				if (!pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+			if (choice.startsWith("store ") || choice.startsWith("retrieve "))
+			{
+				Typewriter.Type(tile == TownMap.INN
+						? "Storage is upstairs in your room -- 'enter room' first."
+						: "Storage is in your room at Erika's inn, northeast. "
+								+ "Walk there and 'enter room'.", Style.WARNING);
+				if (!pauseAndClear())
+				{
+					saveCharacter();
 					return;
 				}
 				continue;
@@ -1398,14 +1612,30 @@ public class Game
 			case "inn":
 			case "innkeeper":
 			case "erika":
-			case "room":
-				if (tile.npc == TownNpc.ERIKA)
+				if (tile == TownMap.INN)
 				{
 					innScreen();
 				} else
 				{
 					Typewriter.Type("Erika's inn is on North Street, east end. "
 							+ "Walk there first.", Style.WARNING);
+				}
+				break;
+			case "room":
+			case "enter room":
+			case "enter inn room":
+			case "upstairs":
+			case "go upstairs":
+				if (tile == TownMap.INN)
+				{
+					if (enterInnRoom())
+					{
+						enteredFrom = com.rohzek.rpg.game.dungeon.Direction.SOUTH;
+					}
+				} else
+				{
+					Typewriter.Type("Your room is upstairs at Erika's inn, "
+							+ "northeast. Walk there first.", Style.WARNING);
 				}
 				break;
 			case "spells":
@@ -1436,7 +1666,7 @@ public class Game
 				break;
 			case "rest":
 			case "long rest":
-				if (tile.npc == TownNpc.ERIKA)
+				if (tile == TownMap.INN)
 				{
 					restAtInn();
 				} else
@@ -1556,7 +1786,9 @@ public class Game
 						+ "Rose southwest, Elior by the gate, Erika northeast, Ali west of "
 						+ "the alley, Mousey's church east of the market. Dungeon: the gate. "
 						+ "HP does not refill by leaving -- Mousey heals for a sum; inn rest "
-						+ "restores slots/pool, not HP.",
+						+ "restores slots/pool, not HP. 'enter room' at the inn goes "
+						+ "upstairs to your storage; 'map' shows discovered places "
+						+ "('map off' hides it).",
 						Style.COMMAND);
 				Typewriter.Type(com.rohzek.rpg.game.character.classes.Proficiencies
 						.describe(this.character.className())
@@ -1747,6 +1979,86 @@ public class Game
 	// ------------------------------------------------------------------
 	// Town NPCs: talk, steal, attack, defuse, kill
 	// ------------------------------------------------------------------
+
+	/** "talk", "talk to Rose", "speak with Lamp", "chat Elior", ... */
+	private static boolean isTalkCommand(String choice)
+	{
+		return choice.equals("talk") || choice.startsWith("talk ")
+				|| choice.equals("speak") || choice.startsWith("speak ")
+				|| choice.equals("chat") || choice.startsWith("chat ");
+	}
+
+	/** Who a talk command names ("" for bare talk). */
+	private static String talkTarget(String choice)
+	{
+		String rest = choice.replaceFirst("^(talk|speak|chat)\\s+", "").trim();
+		rest = rest.replaceFirst("^(to|with)\\s+", "").trim();
+		return rest.equals(choice) ? "" : rest;
+	}
+
+	/**
+	 * Talk to a named person on this tile: the tile's NPC, or Lamp
+	 * if he's here. Naming someone elsewhere says where they are
+	 * instead of silently refreshing the scene.
+	 */
+	private void talkByName(TownMap.Tile tile, String target)
+	{
+		TownNpc named = null;
+		for (TownNpc npc : TownNpc.values())
+		{
+			if (npc.name.equalsIgnoreCase(target))
+			{
+				named = npc;
+			}
+		}
+		if (named == null)
+		{
+			Typewriter.Type("No one called \"" + target + "\" here. "
+					+ (tile.npc != null && town().alive(tile.npc)
+							? tile.npc.name + " is here -- just 'talk'."
+							: town().lampHere(tile.id)
+									? "Lamp is here -- just 'talk'."
+									: "No one here to talk to."),
+					Style.WARNING);
+			return;
+		}
+		if (named == TownNpc.LAMP)
+		{
+			if (town().lampHere(tile.id))
+			{
+				talkToNpc(TownNpc.LAMP);
+			} else
+			{
+				Typewriter.Type("Lamp isn't here. He wanders -- try the inn, "
+						+ "the square, the alley, the well.", Style.WARNING);
+			}
+			return;
+		}
+		if (tile.npc == named)
+		{
+			if (town().alive(named))
+			{
+				talkToNpc(named);
+			} else
+			{
+				Typewriter.Type(TownDialogue.line(named,
+						TownDialogue.Situation.DEAD_PLACE, town(),
+						this.character.name), Style.NPC);
+			}
+			return;
+		}
+		String where = switch (named)
+		{
+		case ROSE -> "Rose's shop is on South Street, west end.";
+		case ELIOR -> "Elior's bank is east of the town gate.";
+		case ERIKA -> "Erika's inn is on North Street, east end.";
+		case ALI -> "Ali's spell shop is west of the alley.";
+		case MOUSEY -> "Mousey's church is east of the market stalls.";
+		default -> "";
+		};
+		Typewriter.Type(named.name + " isn't here. " + where + " Walk there first.",
+				Style.WARNING);
+	}
 
 	private void talkToNpc(TownNpc npc)
 	{
@@ -2258,7 +2570,7 @@ public class Game
 			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ROSE)))
 			{
 				// Steal/attack resolved (or combat happened).
-			} else if (text.equals("talk") || text.equals("examine") || text.equals("sheet"))
+			} else if (isTalkCommand(text) || text.equals("examine") || text.equals("sheet"))
 			{
 				talkToNpc(TownNpc.ROSE);
 			} else if (text.startsWith("buy "))
@@ -2394,8 +2706,11 @@ public class Game
 								Town.BANK_ACCOUNT_FEE_COPPER))
 						+ ", once, ever -- it outlives characters.", Style.PRICE);
 			}
-			Typewriter.Type("[open account / deposit <coins|all> / withdraw <coins|all> / "
-					+ "convert all / convert <coins> to <unit> / talk / leave]", Style.COMMAND);
+			Typewriter.Type(town().bankAccountOpen
+					? "[deposit <coins|all> / withdraw <coins|all> / convert all / "
+							+ "convert <coins> to <unit> / talk / leave]"
+					: "[open account / convert all / convert <coins> to <unit> / "
+							+ "talk / leave]", Style.COMMAND);
 			String input = readLine();
 			if (input == null)
 			{
@@ -2414,7 +2729,7 @@ public class Game
 			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ELIOR)))
 			{
 				// Resolved.
-			} else if (text.equals("talk") || text.equals("examine") || text.equals("sheet"))
+			} else if (isTalkCommand(text) || text.equals("examine") || text.equals("sheet"))
 			{
 				talkToNpc(TownNpc.ELIOR);
 			} else if (text.equals("open account") || text.equals("account")
@@ -2677,7 +2992,9 @@ public class Game
 			}
 			Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
-			Typewriter.Type("[rent room / rest / store <item> / retrieve <item> / talk / leave]",
+			Typewriter.Type(this.character.innRoomAccess
+					? "[enter room / rest / talk / leave]"
+					: "[enter room / rent room / rest / talk / leave]",
 					Style.COMMAND);
 			String input = readLine();
 			if (input == null)
@@ -2697,26 +3014,35 @@ public class Game
 			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ERIKA)))
 			{
 				// Resolved.
-			} else if (text.equals("talk") || text.equals("examine") || text.equals("sheet"))
+			} else if (isTalkCommand(text) || text.equals("examine") || text.equals("sheet"))
 			{
 				talkToNpc(TownNpc.ERIKA);
 			} else if (text.equals("rest") || text.equals("long rest") || text.equals("sleep"))
 			{
 				restAtInn();
-			} else if (text.equals("rent room") || text.equals("rent") || text.equals("pay")
-					|| text.equals("room"))
+			} else if (text.equals("rent room") || text.equals("rent")
+					|| text.equals("pay"))
 			{
 				rentInnRoom();
-			} else if (text.startsWith("store "))
+			} else if (text.equals("room") || text.equals("enter room")
+					|| text.equals("enter inn room") || text.equals("upstairs")
+					|| text.equals("go upstairs"))
 			{
-				storeAtInn(text.substring(6).replaceFirst("^the ", "").trim());
-			} else if (text.startsWith("retrieve ") || text.startsWith("take "))
+				if (enterInnRoom())
+				{
+					saveCharacter();
+					town().save();
+					return;
+				}
+			} else if (text.startsWith("store ") || text.startsWith("retrieve ")
+					|| text.startsWith("take "))
 			{
-				retrieveFromInn(text.replaceFirst("^(retrieve|take)\\s+", "")
-						.replaceFirst("^the ", "").trim());
+				Typewriter.Type("\"Storage is upstairs in your room, "
+						+ this.character.name + ". 'enter room' and sort it there.\"",
+						Style.WARNING);
 			} else
 			{
-				Typewriter.Type("Try: rent room, store longsword, retrieve longsword, talk, leave.",
+				Typewriter.Type("Try: enter room, rent room, rest, talk, leave.",
 						Style.WARNING);
 			}
 			saveCharacter();
@@ -2726,6 +3052,204 @@ public class Game
 				return;
 			}
 		}
+	}
+
+	/**
+	 * Go upstairs to the inn room tile from the inn tile. Access is
+	 * the existing 2 gp per character lifetime: paid access enters
+	 * even if Erika is dead (the room is yours; storage works).
+	 * No access and Erika alive: prompt and pay at the door. No
+	 * access and Erika dead: locked forever for this character --
+	 * there is no one to pay, and whatever a previous guest stored
+	 * was left in the common room loot pool when she died, so
+	 * nothing is trapped behind the door. True if now inside.
+	 */
+	private boolean enterInnRoom()
+	{
+		if (!this.character.innRoomAccess)
+		{
+			if (!town().alive(TownNpc.ERIKA))
+			{
+				Typewriter.Type("The door to the room upstairs is locked. Erika "
+						+ "is gone, and no one is left to rent it to you -- "
+						+ "whatever was stored there was left here in the "
+						+ "common room.", Style.WARNING);
+				return false;
+			}
+			int fee = town().feeCopper(TownNpc.ERIKA, Town.INN_ROOM_FEE_COPPER);
+			Typewriter.Type("\"The room upstairs, " + this.character.name + "? "
+					+ Money.describeCopper(fee) + " for your lifetime -- stored "
+					+ "things outlive guests; access doesn't. Rent it? [yes / no]\"",
+					Style.NPC);
+			String answer = readLine();
+			if (answer == null || !answer.trim().toLowerCase(Locale.ROOT)
+					.startsWith("y"))
+			{
+				Typewriter.Type("\"Suit yourself, " + this.character.name
+						+ ". The door will keep.\"", Style.NPC);
+				return false;
+			}
+			rentInnRoom();
+			if (!this.character.innRoomAccess)
+			{
+				return false;
+			}
+		}
+		this.character.townTile = TownMap.INN_ROOM.id;
+		if (!this.character.visitedTiles.contains(TownMap.INN_ROOM.id))
+		{
+			this.character.visitedTiles.add(TownMap.INN_ROOM.id);
+		}
+		saveCharacter();
+		Typewriter.Type("You go upstairs and unlock your room. The common room "
+				+ "murmur fades below; up here it is just you, the bed, and "
+				+ "the chest.", Style.ITEM);
+		return true;
+	}
+
+	/**
+	 * One command inside the inn room. 0 = stay, 1 = went back
+	 * downstairs to the inn tile, 2 = leave the town loop
+	 * (save and quit). Inn services, talk, steal, and attack do
+	 * not exist up here; Erika and Lamp never wander in.
+	 */
+	private int handleInnRoomCommand(String choice,
+			com.rohzek.rpg.game.dungeon.Direction enteredFrom)
+	{
+		TownMap.Tile tile = TownMap.INN_ROOM;
+		if (choice.equals("back") || choice.equals("leave") || choice.equals("exit")
+				|| choice.equals("downstairs") || choice.equals("go downstairs")
+				|| choice.equals("south") || choice.equals("walk south")
+				|| choice.equals("go south") || choice.equals("return"))
+		{
+			this.character.townTile = TownMap.INN.id;
+			Typewriter.Type("You lock up and head back downstairs to the inn.");
+			return 1;
+		}
+		if (choice.equals("look") || choice.equals("look around")
+				|| choice.equals("l"))
+		{
+			if (!this.character.lookedTiles.contains(tile.id))
+			{
+				this.character.lookedTiles.add(tile.id);
+				saveCharacter();
+			}
+			io.clearScreen();
+			describeTile(tile, enteredFrom, true);
+			return 0;
+		}
+		String examineTarget = examineArgument(choice);
+		if (examineTarget != null)
+		{
+			examineTown(tile, examineTarget);
+			return 0;
+		}
+		if (choice.equals("map"))
+		{
+			Typewriter.TypeInstant(MapView.ascii(MapView.town(town().name,
+					this.character.visitedTiles, this.character.townTile)),
+					Style.EXIT);
+			return 0;
+		}
+		if (choice.startsWith("store "))
+		{
+			storeAtInn(choice.substring(6).replaceFirst("^the ", "").trim());
+			return 0;
+		}
+		if (choice.equals("store") || choice.equals("retrieve"))
+		{
+			Typewriter.Type("Store or retrieve what? 'store <item>' moves pack "
+					+ "to chest; 'retrieve <item>' moves chest to pack.",
+					Style.WARNING);
+			return 0;
+		}
+		if (choice.startsWith("retrieve ") || choice.startsWith("take "))
+		{
+			retrieveFromInn(choice.replaceFirst("^(retrieve|take)\\s+", "")
+					.replaceFirst("^the ", "").trim());
+			return 0;
+		}
+		if (choice.equals("inventory") || choice.equals("inv")
+				|| choice.equals("i"))
+		{
+			Exploration.printInventory(this.character);
+			return 0;
+		}
+		if (choice.equals("character") || choice.equals("stats"))
+		{
+			Exploration.printCharacter(this.character);
+			return 0;
+		}
+		if (choice.equals("equip") || choice.equals("gear"))
+		{
+			equipScreen();
+			return 0;
+		}
+		if (choice.startsWith("equip ") || choice.startsWith("unequip "))
+		{
+			equipDirect(choice);
+			return 0;
+		}
+		if (choice.equals("rest") || choice.equals("long rest")
+				|| choice.equals("sleep"))
+		{
+			restAtInn();
+			return 0;
+		}
+		if (choice.equals("save") || choice.equals("save and quit")
+				|| choice.equals("quit"))
+		{
+			saveCharacter();
+			town().save();
+			Typewriter.Type("Saved. See you next time, " + this.character.name + ".");
+			pauseAndClear();
+			return 2;
+		}
+		if (isTalkCommand(choice) || choice.equals("give coin")
+				|| choice.equals("coin"))
+		{
+			Typewriter.Type("No one up here but you. Erika -- and Lamp, when "
+					+ "he drifts by -- are downstairs.", Style.WARNING);
+			return 0;
+		}
+		if (choice.equals("steal") || choice.startsWith("steal ")
+				|| choice.equals("attack") || choice.startsWith("attack ")
+				|| choice.equals("fight") || choice.equals("pickpocket"))
+		{
+			Typewriter.Type("There's no one up here to "
+					+ (choice.startsWith("attack") || choice.equals("fight")
+							? "attack" : "steal from")
+					+ ". The room, and everything in it, is yours.",
+					Style.WARNING);
+			return 0;
+		}
+		if (choice.equals("inn") || choice.equals("shop") || choice.equals("bank")
+				|| choice.equals("spells") || choice.equals("church")
+				|| choice.equals("heal") || choice.equals("rent room"))
+		{
+			Typewriter.Type("That's downstairs (or across town). 'back' "
+					+ "returns to the inn tile.", Style.WARNING);
+			return 0;
+		}
+		if (choice.equals("help"))
+		{
+			Typewriter.Type("Your room: store/retrieve move items between pack "
+					+ "and chest, inventory/equip sort your gear, rest restores "
+					+ "slots/pool (not HP), back goes downstairs. 'map' shows "
+					+ "discovered places.", Style.COMMAND);
+			return 0;
+		}
+		com.rohzek.rpg.game.dungeon.Direction move = parseDirection(choice);
+		if (move != null)
+		{
+			Typewriter.Type("The only way out is south, downstairs. 'back' "
+					+ "works too.", Style.WARNING);
+			return 0;
+		}
+		Typewriter.Type("Try: store <item>, retrieve <item>, inventory, equip, "
+				+ "rest, look around, examine chest, back, save and quit.",
+				Style.WARNING);
+		return 0;
 	}
 
 	private void rentInnRoom()
@@ -2756,8 +3280,11 @@ public class Game
 	{
 		if (!this.character.innRoomAccess)
 		{
-			Typewriter.Type("\"Rent the room first, " + this.character.name
-					+ ". Two gold, your lifetime.\"", Style.WARNING);
+			Typewriter.Type(town().alive(TownNpc.ERIKA)
+					? "\"Rent the room first, " + this.character.name
+							+ ". Two gold, your lifetime.\""
+					: "The room is locked, and no one is left to rent it to you.",
+					Style.WARNING);
 			return;
 		}
 		Items.Match match = Items.matchIn(this.character.inventory.items, wanted);
@@ -2781,8 +3308,12 @@ public class Game
 	{
 		if (!this.character.innRoomAccess)
 		{
-			Typewriter.Type("\"Rent the room first, " + this.character.name
-					+ ". Two gold, your lifetime. What's stored stays stored until then.\"",
+			Typewriter.Type(town().alive(TownNpc.ERIKA)
+					? "\"Rent the room first, " + this.character.name
+							+ ". Two gold, your lifetime. What's stored stays "
+							+ "stored until then.\""
+					: "The room is locked, and no one is left to rent it to you. "
+							+ "What was stored was left in the common room.",
 					Style.WARNING);
 			return;
 		}
@@ -2809,15 +3340,14 @@ public class Game
 	/** Long rest in the inn room: slots/pool/features back, HP unchanged. */
 	private void restAtInn()
 	{
-		if (!town().alive(TownNpc.ERIKA))
-		{
-			Typewriter.Type("The inn is quiet. No rest to be had here.", Style.WARNING);
-			return;
-		}
 		if (!this.character.innRoomAccess)
 		{
-			Typewriter.Type("\"Rent the room first, " + this.character.name
-					+ ". Two gold, your lifetime -- then rest whenever.\"", Style.NPC);
+			Typewriter.Type(town().alive(TownNpc.ERIKA)
+					? "\"Rent the room first, " + this.character.name
+							+ ". Two gold, your lifetime -- then rest whenever.\""
+					: "The room upstairs is locked, and no one is left to rent "
+							+ "it to you. No rest to be had here.",
+					Style.WARNING);
 			return;
 		}
 		this.character.longRest();
@@ -2896,7 +3426,7 @@ public class Game
 			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ALI)))
 			{
 				// Resolved.
-			} else if (text.equals("talk") || text.equals("examine") || text.equals("sheet"))
+			} else if (isTalkCommand(text) || text.equals("examine") || text.equals("sheet"))
 			{
 				talkToNpc(TownNpc.ALI);
 			} else if (text.startsWith("learn ") || text.startsWith("buy "))
@@ -3014,7 +3544,7 @@ public class Game
 			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.MOUSEY)))
 			{
 				// Resolved.
-			} else if (text.equals("talk") || text.equals("examine") || text.equals("sheet"))
+			} else if (isTalkCommand(text) || text.equals("examine") || text.equals("sheet"))
 			{
 				talkToNpc(TownNpc.MOUSEY);
 			} else if (text.equals("heal") || text.startsWith("heal "))
@@ -3178,6 +3708,12 @@ public class Game
 		}
 	}
 
+	/** "random" typed (or tapped) means leave it blank, as prompts say. */
+	private static String randomAsBlank(String input)
+	{
+		return input != null && input.trim().equalsIgnoreCase("random") ? "" : input;
+	}
+
 	// Character creation (original prompts preserved)
 	public boolean GenerateCharacter()
 	{
@@ -3192,7 +3728,7 @@ public class Game
 			{
 				return false;
 			}
-			this.character.ChooseGender(gender);
+			this.character.ChooseGender(randomAsBlank(gender));
 
 			Typewriter.Type("\nWhat is your character's name? (Leave blank for random name)");
 			String name = readLine();
@@ -3200,7 +3736,7 @@ public class Game
 			{
 				return false;
 			}
-			this.character.ChooseName(name);
+			this.character.ChooseName(randomAsBlank(name));
 
 			Typewriter.Type("\nWhat is your character's race? (Leave blank for random race)");
 			Typewriter.Type(Races.RACES.toString());
@@ -3227,7 +3763,7 @@ public class Game
 				{
 					return false;
 				}
-				this.character.AddLanguage(language);
+				this.character.AddLanguage(randomAsBlank(language));
 			}
 
 			if (raceName.equals("half-elf") || raceName.equals("half elf"))
@@ -3241,7 +3777,7 @@ public class Game
 				{
 					return false;
 				}
-				halfElfBonus = bonusStats;
+				halfElfBonus = randomAsBlank(bonusStats);
 			}
 
 			Typewriter.Type("\nWhat is your character's class? (Leave blank for random class)");

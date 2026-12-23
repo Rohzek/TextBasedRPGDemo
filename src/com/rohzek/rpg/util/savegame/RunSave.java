@@ -365,9 +365,16 @@ public final class RunSave
 		room.hiddenCoins = TownCoinsJson.read(json, "hidden_coins", "hidden_copper");
 		room.npcName = getNullableString(json, "npc_name");
 		room.npcKind = getNullableString(json, "npc_kind");
-		room.visited = json.get("visited").getAsBoolean();
 		room.lookedAround = json.has("looked_around") && json.get("looked_around").getAsBoolean();
 		room.examined = json.has("examined") && json.get("examined").getAsBoolean();
+		// Map discovery persists per room in "visited". Old run
+		// saves without it migrate: a room already described /
+		// looked at / examined was plainly visited; the current
+		// room is re-marked visited on resume either way.
+		room.visited = json.has("visited") ? json.get("visited").getAsBoolean()
+				: room.lookedAround || room.examined
+						|| (json.has("descriptions_shown")
+								&& json.get("descriptions_shown").getAsInt() > 0);
 		// Old run saves: a visited room was already described, so
 		// resuming it is a repeat visit, not a first.
 		room.descriptionsShown = json.has("descriptions_shown")

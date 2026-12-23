@@ -135,10 +135,24 @@ export class Combat
 			return true;
 		}
 		await Typewriter.Type(prompt);
+		this.io.setClickableItems?.("", null);
+		this.io.discardQueuedInput?.();
 		this.io.setActions?.([""]);
-		if (await this.io.readLine() === null)
+		while (true)
 		{
-			return false;
+			const started = Date.now();
+			const line = await this.io.readLine();
+			if (line === null)
+			{
+				return false;
+			}
+			if (this.io.discardQueuedInput == null
+				&& Date.now() - started < 200)
+			{
+				this.io.setActions?.([""]);
+				continue;
+			}
+			break;
 		}
 		this.io.clearScreen();
 		return true;
@@ -252,6 +266,7 @@ export class Combat
 			actions.push("run");
 			await Typewriter.Type(options);
 			this.io.setActions?.(actions);
+			this.io.setClickableItems?.("", null);
 			const rawInput = await this.io.readLine();
 			if (rawInput === null)
 			{
@@ -435,9 +450,11 @@ export class Combat
 		{
 			await Typewriter.Type("\nKnown spells: " + this.character.knownSpells.join(", ")
 				+ "\nCast which? (cast <spell>)", Style.COMMAND);
-			this.io.setActions?.([...this.character.knownSpells]);
+			this.io.setActions?.([...this.character.knownSpells.map(s => s.toLowerCase()), "cancel"]);
+			this.io.setClickableItems?.("", null);
 			const input = await this.io.readLine();
-			if (input === null || input.trim() === "")
+			if (input === null || input.trim() === ""
+				|| input.trim().toLowerCase() === "cancel")
 			{
 				return false;
 			}
@@ -677,9 +694,10 @@ export class Combat
 		}
 		const most = Math.min(this.character.layOnHandsRemaining(), missing);
 		await Typewriter.Type("\nHeal how much? (1-" + most + ", blank for " + most + ")");
-		this.io.setActions?.([String(most)]);
+		this.io.setActions?.([String(most), "cancel"]);
+		this.io.setClickableItems?.("", null);
 		const input = await this.io.readLine();
-		if (input === null)
+		if (input === null || input.trim().toLowerCase() === "cancel")
 		{
 			return false;
 		}

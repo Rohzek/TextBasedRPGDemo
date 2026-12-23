@@ -35,7 +35,7 @@ body {
 	font-family: ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas,
 		"Liberation Mono", monospace;
 	display: grid;
-	grid-template-rows: auto minmax(0, 1fr) auto auto;
+	grid-template-rows: auto minmax(0, 1fr) auto auto auto;
 	height: 100dvh;
 	max-width: 62rem;
 	margin-inline: auto;
@@ -100,6 +100,139 @@ body {
 
 #toolbar-status:empty {
 	display: none;
+}
+
+@media (min-width: 48.01rem) {
+	body:has(#map-panel:not([hidden])) {
+		max-width: 82rem;
+	}
+}
+
+/* -- Account sync hooks (ui/SyncUI.ts) -------------------------------- */
+
+#sync-area {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+#sync-status {
+	color: var(--muted);
+	font-size: 0.875rem;
+	overflow-wrap: anywhere;
+}
+
+#sync-status[hidden] {
+	display: none;
+}
+
+#sync-status[data-tone="syncing"] { color: var(--cyan); }
+#sync-status[data-tone="ok"] { color: var(--green); }
+#sync-status[data-tone="error"] { color: var(--red); }
+#sync-status[data-tone="conflict"] { color: var(--gold); font-weight: 700; }
+
+#sync-actions {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.sync-conflict-dialog {
+	max-width: min(34rem, calc(100vw - 2rem));
+	background: var(--panel);
+	color: var(--text);
+	border: 1px solid rgba(255, 191, 63, 0.65);
+	border-radius: var(--radius);
+	box-shadow: 0 0 24px rgba(255, 191, 63, 0.25);
+	font: inherit;
+	line-height: 1.5;
+	padding: 1.1rem;
+}
+
+.sync-conflict-dialog::backdrop {
+	background: rgba(2, 3, 8, 0.78);
+}
+
+.sync-conflict-dialog h2 {
+	margin: 0 0 0.5rem;
+	color: var(--gold);
+	font-size: 1.15rem;
+}
+
+.sync-conflict-cards {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 0.6rem;
+	margin: 0.8rem 0;
+}
+
+.sync-conflict-card {
+	border: 1px solid var(--panel-edge);
+	border-radius: var(--radius);
+	padding: 0.6rem 0.75rem;
+	overflow-wrap: anywhere;
+}
+
+.sync-conflict-card-label {
+	color: var(--cyan);
+	font-weight: 700;
+}
+
+.sync-conflict-card-detail {
+	color: var(--muted);
+	font-size: 0.9rem;
+	margin-top: 0.25rem;
+}
+
+.sync-conflict-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.6rem;
+}
+
+.sync-conflict-button {
+	appearance: none;
+	flex: 1 1 10rem;
+	min-height: 3rem;
+	padding: 0.6rem 1rem;
+	border-radius: var(--radius);
+	font: inherit;
+	font-weight: 700;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.sync-conflict-keep {
+	background: rgba(0, 229, 255, 0.10);
+	border: 1px solid rgba(0, 229, 255, 0.65);
+	color: var(--cyan);
+}
+
+.sync-conflict-use {
+	background: rgba(255, 46, 166, 0.10);
+	border: 1px solid rgba(255, 46, 166, 0.65);
+	color: #ff7ac4;
+}
+
+@media (max-width: 36rem) {
+	.sync-conflict-cards {
+		grid-template-columns: 1fr;
+	}
+}
+
+/* -- Stage: terminal + map side by side ------------------------------- */
+
+#stage {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 0.5rem;
+	min-height: 0;
+}
+
+#stage > #terminal {
+	min-width: 0;
+	min-height: 0;
 }
 
 /* -- Terminal output -------------------------------------------------- */
@@ -172,6 +305,13 @@ body {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 0.5rem;
+	/* Many buttons (town/combat) scroll in their own strip instead
+	   of pushing the input off a phone screen. */
+	max-height: 32dvh;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 0.1rem;
+	scrollbar-color: var(--panel-edge) transparent;
 }
 
 #actions[hidden] {
@@ -180,8 +320,10 @@ body {
 
 .action-button {
 	appearance: none;
-	flex: 1 1 auto;
+	flex: 1 1 8.5rem;
+	min-width: 0;
 	min-height: 3rem;
+	overflow-wrap: anywhere;
 	padding: 0.6rem 1rem;
 	background: rgba(0, 229, 255, 0.06);
 	border: 1px solid rgba(0, 229, 255, 0.55);
@@ -203,7 +345,16 @@ body {
 	background: rgba(0, 229, 255, 0.28);
 }
 
+.action-button:disabled {
+	opacity: 0.45;
+	cursor: default;
+	box-shadow: none;
+}
+
 .continue-button {
+	flex-basis: 100%;
+	min-height: 3.5rem;
+	font-size: 1.1rem;
 	border-color: rgba(255, 46, 166, 0.7);
 	background: rgba(255, 46, 166, 0.08);
 	color: #ff7ac4;
@@ -297,8 +448,348 @@ body {
 		font-size: 0.95rem;
 	}
 
+}
+
+
+/* -- Clickable store/storage lists ------------------------------------ */
+
+#clickable-panel {
+	background: var(--panel);
+	border: 1px solid rgba(255, 191, 63, 0.45);
+	border-radius: var(--radius);
+	box-shadow: 0 0 18px rgba(255, 191, 63, 0.10);
+	padding: 0.6rem 0.7rem;
+	max-height: 42dvh;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-color: var(--panel-edge) transparent;
+}
+
+#clickable-panel[hidden] {
+	display: none;
+}
+
+.clickable-heading {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.5rem;
+	margin-bottom: 0.5rem;
+}
+
+.clickable-title {
+	color: var(--gold);
+	font-weight: 700;
+	text-shadow: 0 0 8px rgba(255, 191, 63, 0.45);
+	overflow-wrap: anywhere;
+}
+
+.clickable-count {
+	color: var(--muted);
+	font-size: 0.85rem;
+	margin-left: auto;
+}
+
+.clickable-empty {
+	color: var(--muted);
+	padding: 0.4rem 0.2rem;
+}
+
+.clickable-list {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+	gap: 0.45rem;
+}
+
+.clickable-row {
+	appearance: none;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.25rem 0.7rem;
+	min-height: 3.25rem;
+	padding: 0.55rem 0.8rem;
+	text-align: left;
+	background: rgba(255, 231, 76, 0.05);
+	border: 1px solid rgba(255, 231, 76, 0.4);
+	border-radius: var(--radius);
+	color: var(--text);
+	font: inherit;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.clickable-row:hover:not(:disabled),
+.clickable-row:focus-visible {
+	background: rgba(255, 231, 76, 0.14);
+	box-shadow: 0 0 12px rgba(255, 191, 63, 0.3);
+}
+
+.clickable-row:active:not(:disabled) {
+	background: rgba(255, 231, 76, 0.24);
+}
+
+.clickable-label {
+	color: #ffe74c;
+	font-weight: 700;
+	overflow-wrap: anywhere;
+}
+
+.clickable-detail {
+	color: var(--gold);
+	font-size: 0.9rem;
+	margin-left: auto;
+	text-align: right;
+	overflow-wrap: anywhere;
+}
+
+.clickable-reason {
+	flex-basis: 100%;
+	color: var(--muted);
+	font-size: 0.85rem;
+	font-style: italic;
+}
+
+.clickable-row-disabled,
+.clickable-row:disabled {
+	cursor: default;
+}
+
+.clickable-row-disabled {
+	opacity: 0.5;
+	border-color: var(--panel-edge);
+	background: transparent;
+}
+
+.clickable-row-disabled .clickable-label {
+	color: var(--muted);
+	text-decoration: line-through;
+}
+
+.clickable-row-submitted {
+	border-color: var(--cyan);
+	box-shadow: 0 0 12px rgba(0, 229, 255, 0.45);
+	opacity: 1;
+}
+
+/* -- Visual map panel --------------------------------------------------- */
+
+#map-panel {
+	width: 19rem;
+	max-width: 38vw;
+	background:
+		repeating-linear-gradient(
+			to bottom,
+			rgba(255, 255, 255, 0.016) 0,
+			rgba(255, 255, 255, 0.016) 1px,
+			transparent 1px,
+			transparent 3px
+		),
+		var(--panel);
+	border: 1px solid var(--panel-edge);
+	border-radius: var(--radius);
+	box-shadow:
+		0 0 0 1px rgba(255, 46, 166, 0.08),
+		0 0 24px rgba(255, 46, 166, 0.10);
+	padding: 0.6rem 0.7rem;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-color: var(--panel-edge) transparent;
+}
+
+#map-panel[hidden] {
+	display: none;
+}
+
+#map-panel.map-collapsed {
+	width: auto;
+}
+
+.map-header {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	margin-bottom: 0.55rem;
+}
+
+.map-collapsed .map-header {
+	margin-bottom: 0;
+	writing-mode: vertical-rl;
+}
+
+.map-title {
+	color: var(--magenta);
+	font-weight: 700;
+	text-shadow: 0 0 8px rgba(255, 46, 166, 0.5);
+	overflow-wrap: anywhere;
+	margin-right: auto;
+}
+
+.map-toggle {
+	appearance: none;
+	flex: 0 0 auto;
+	min-height: 2.75rem;
+	padding: 0.35rem 0.7rem;
+	background: transparent;
+	border: 1px solid var(--panel-edge);
+	border-radius: var(--radius);
+	color: var(--muted);
+	font: inherit;
+	font-size: 0.85rem;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.map-toggle:hover,
+.map-toggle:focus-visible {
+	border-color: var(--magenta);
+	color: #ff7ac4;
+}
+
+.map-grid {
+	display: grid;
+	grid-template-columns: repeat(var(--map-cols, 1), minmax(0, 1fr));
+	gap: 3px;
+}
+
+.map-empty {
+	color: var(--muted);
+}
+
+.map-cell {
+	position: relative;
+	min-height: 3.1rem;
+	padding: 0.25rem 0.2rem;
+	border: 1px solid rgba(29, 43, 77, 0.9);
+	border-radius: 6px;
+	background: rgba(0, 229, 255, 0.045);
+	text-align: center;
+	overflow: hidden;
+}
+
+.map-cell-empty {
+	border-color: transparent;
+	background: transparent;
+}
+
+.map-cell-icon {
+	display: block;
+	color: var(--cyan);
+	font-size: 1.05rem;
+	line-height: 1.25;
+}
+
+.map-cell-label {
+	display: block;
+	color: var(--muted);
+	font-size: 0.62rem;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+}
+
+/* Connection ticks toward exits / discovered neighbours. */
+.map-exit-north { box-shadow: inset 0 3px 0 rgba(57, 255, 136, 0.75); }
+.map-exit-south { box-shadow: inset 0 -3px 0 rgba(57, 255, 136, 0.75); }
+.map-exit-east { border-right: 3px solid rgba(57, 255, 136, 0.75); }
+.map-exit-west { border-left: 3px solid rgba(57, 255, 136, 0.75); }
+.map-exit-north.map-exit-south {
+	box-shadow:
+		inset 0 3px 0 rgba(57, 255, 136, 0.75),
+		inset 0 -3px 0 rgba(57, 255, 136, 0.75);
+}
+
+.map-cell-current {
+	border-color: var(--magenta);
+	background: rgba(255, 46, 166, 0.16);
+	box-shadow: 0 0 14px rgba(255, 46, 166, 0.55);
+}
+
+.map-cell-current .map-cell-icon {
+	font-size: 1.3rem;
+	color: #fff;
+	font-weight: 700;
+	text-shadow: 0 0 8px rgba(255, 46, 166, 0.9);
+}
+
+.map-cell-current .map-cell-label {
+	color: #ffb3dd;
+}
+
+.map-kind-shop .map-cell-icon,
+.map-kind-merchant .map-cell-icon { color: var(--gold); }
+.map-kind-boss .map-cell-icon { color: var(--red); }
+.map-kind-church .map-cell-icon,
+.map-kind-healer .map-cell-icon { color: var(--green); }
+.map-kind-dungeon .map-cell-icon,
+.map-kind-entrance .map-cell-icon,
+.map-kind-stairs .map-cell-icon,
+.map-kind-stairs-down .map-cell-icon { color: #ff7bff; }
+.map-kind-npc .map-cell-icon { color: #ff5fd2; }
+
+.map-here {
+	margin-top: 0.55rem;
+	color: #ffb3dd;
+	font-size: 0.9rem;
+	overflow-wrap: anywhere;
+}
+
+/* Map as a collapsible strip above the actions on phones: it takes
+   stage height only while open and never overlays the terminal. */
+@media (max-width: 48rem) {
+	#stage {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(0, 1fr) auto;
+	}
+
+	#map-panel {
+		width: auto;
+		max-width: none;
+		max-height: 30dvh;
+	}
+
+	.map-cell {
+		min-height: 2.45rem;
+		padding: 0.15rem 0.1rem;
+	}
+
+	.map-cell-label {
+		font-size: 0.58rem;
+	}
+
+	#map-panel.map-collapsed {
+		max-height: none;
+	}
+
+	.map-collapsed .map-header {
+		writing-mode: horizontal-tb;
+	}
+
+	/* The @ cell already names the place on a small screen. */
+	.map-here {
+		display: none;
+	}
+
+	#clickable-panel {
+		max-height: 30dvh;
+	}
+
+	.clickable-row {
+		min-height: 2.9rem;
+	}
+
+	#actions {
+		max-height: 24dvh;
+	}
+
 	.action-button {
-		flex-basis: calc(50% - 0.25rem);
+		flex-basis: calc(33.333% - 0.34rem);
+		min-height: 2.75rem;
+		padding: 0.45rem 0.4rem;
+	}
+
+	.continue-button {
+		flex-basis: 100%;
+		min-height: 3.25rem;
 	}
 }
 

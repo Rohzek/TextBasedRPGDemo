@@ -68,7 +68,13 @@ longsword, ever, unless someone sells her more -- and better stock
 arrives as one-time shipments when bosses fall. Elior converts coin and,
 for a one-time 5 gp, keeps an account that outlives your characters.
 Erika rents the inn room for 2 gp per character; what's stored there
-outlives you too. The town persists across characters and deaths: stock
+outlives you too. The room is its own place upstairs -- `enter room`
+(or `room`) at the inn goes up (paying at the door if you haven't
+rented yet), `back`/`leave` comes back down. Inside you can `store` /
+`retrieve` items, check `inventory`, `equip`, and `rest`; the inn
+services stay downstairs. Paid access keeps working even if Erika
+dies; without access her death locks the room for that character
+(anything stored there is left in the common room). The town persists across characters and deaths: stock
 depletes, opinions sour, and the NPCs remember. They always remember.
 
 > **Death is permanent.** If your character dies in the dungeon, the
@@ -88,7 +94,9 @@ In town you walk tile to tile (`walk north`, `n`, `look around`; `back`/
 `go back`/`return`/`leave` returns to the last tile); each
 tile lists its actions. Services live on their tiles: `shop` at Rose's,
 `bank` at Elior's, `inn` at Erika's, `enter dungeon` at the gate.
-`talk` shows an NPC's character sheet. There may be other things you can
+`talk` (or `talk to Rose`, `speak with Lamp`, ...) shows an NPC's
+character sheet. `map` shows a discovered-places-only map of the town
+or dungeon floor -- it never reveals anywhere you haven't been. There may be other things you can
 try typing near an NPC. The game won't list them.
 
 Rules are D&D 5e-flavored. All twelve classes are playable --
@@ -219,7 +227,8 @@ them somewhere else.
   "measurements": "imperial",
   "type_speed": 20,
   "color": true,
-  "dynamic_text": true
+  "dynamic_text": true,
+  "show_map": true
 }
 ```
 
@@ -242,7 +251,10 @@ immediately and persist -- important for web players, who can't reach
 the file. Merchant/stock lists always print instantly; piped input too.
 The same screen (or `units metric` / `units imperial` typed anywhere)
 switches height/weight display between imperial and metric -- display
-only, internal values unchanged.
+only, internal values unchanged. `show_map` (default on) keeps the
+discovered-only map visible in town and the dungeon; `map off` /
+`map on` / `map toggle` typed anywhere (or the settings screen)
+changes it, and bare `map` always shows it once.
 Older settings files without a key keep the default. Deleting
 `town.json` resets the town completely -- stock, bank, inn storage,
 opinions, and any NPC who died. That is the only way they come back. An example save and settings file are in
