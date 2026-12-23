@@ -2995,6 +2995,10 @@ public class Game
 		}
 		if (!input.trim().equalsIgnoreCase("choose"))
 		{
+			// Keeping the defaults must actually grant them now, so the
+			// confirmation screen (which prints before the starting
+			// loadout) shows them instead of "none".
+			this.character.knownSpells = new java.util.ArrayList<>(defaults);
 			return true;
 		}
 		java.util.List<String> picked = new java.util.ArrayList<>();

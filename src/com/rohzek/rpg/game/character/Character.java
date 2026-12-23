@@ -401,8 +401,14 @@ public class Character
 		this.inventory.gold = goldRoll * 5;
 		this.inventory.silver = Rng.roll("1d10");
 		this.inventory.copper = Rng.roll("1d20");
-		this.knownSpells = new java.util.ArrayList<>(
-				com.rohzek.rpg.game.magic.Spells.startingKnown(className()));
+		// Creation already set knownSpells (defaults kept or spells the
+		// player picked); only fill the starting set when nothing was
+		// chosen, so a custom pick is never overwritten here.
+		if (this.knownSpells.isEmpty())
+		{
+			this.knownSpells = new java.util.ArrayList<>(
+					com.rohzek.rpg.game.magic.Spells.startingKnown(className()));
+		}
 		this.recalculateAC();
 		return "You start with a dagger and a purse of " + Money.describe(this.inventory)
 				+ " (rolled " + goldRoll + " on 2d6+2, times 5 gold).";
