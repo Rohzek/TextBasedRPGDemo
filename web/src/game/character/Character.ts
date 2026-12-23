@@ -835,6 +835,14 @@ export class Character
 			this.AddBonusStats("charisma", 1);
 		}
 
+		if (raceName === "half-elf" || raceName === "half elf")
+		{
+			// 5e Half-Elf: +2 Charisma here; the two chosen +1s
+			// (never Charisma, never the same score twice) are
+			// picked in creation and applied via AddBonusStats.
+			this.AddBonusStats("charisma", 2);
+		}
+
 		if (raceName === "tiefling")
 		{
 			this.AddBonusStats("charisma", 2);
@@ -866,7 +874,9 @@ export class Character
 
 	public AddBonusStats(names: string, amount = 1): void
 	{
-		for (const stat of names.toLowerCase().split(/\s+/))
+		// Distinct scores only: "dexterity dexterity" is one
+		// +1, never a stacked +2 from a repeated choice.
+		for (const stat of new Set(names.toLowerCase().split(/\s+/)))
 		{
 			switch (stat)
 			{

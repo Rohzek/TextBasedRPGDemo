@@ -42,15 +42,17 @@
  *       accountDetail: "Account: Meadowhelm, level 2, saved 11:40",
  *   });
  *   // choice: "mine" (Keep mine) | "account" (Use account)
- *   // Esc / dismissing the dialog resolves "mine": keeping the local
- *   // copy is the non-destructive default, never silently overwrite.
+ *   //         | "dismissed" (Esc/backdrop: chooses NOTHING -
+ *   //         sync stays paused with the conflict pending,
+ *   //         because either copy overwriting the other is
+ *   //         destructive and must be an explicit click)
  *
  *   syncActionsSlot()?.appendChild(mySyncButton);      // optional
  */
 
 export type SyncStatusTone = "idle" | "syncing" | "ok" | "error" | "conflict" | "guest";
 
-export type SyncConflictChoice = "mine" | "account";
+export type SyncConflictChoice = "mine" | "account" | "dismissed";
 
 export interface SyncConflictOptions {
 	/** Dialog heading. Default: "Save conflict". */
@@ -65,6 +67,12 @@ export interface SyncConflictOptions {
 	mineLabel?: string;
 	/** Button label for taking the account copy. Default "Use account". */
 	accountLabel?: string;
+	/**
+	 * Focus "Use account" first instead of "Keep mine" - set
+	 * when the account save is plainly the substantial one, so
+	 * an Enter keypress cannot erase it with a fresh save.
+	 */
+	focusAccount?: boolean;
 }
 
 const DEFAULT_MESSAGE =
@@ -228,8 +236,9 @@ function ensureSyncArea(): void {
 }
 
 /**
- * Ask which save copy wins. Resolves "mine" or "account" exactly
- * once; Esc/backdrop dismissal resolves "mine" (see module doc).
+ * Ask which save copy wins. Resolves "mine", "account", or
+ * "dismissed" exactly once; Esc/backdrop dismissal resolves
+ * "dismissed" and chooses nothing (see module doc).
  * Only one conflict dialog at a time: a second call while one is open
  * returns the same pending promise rather than stacking dialogs.
  */
@@ -307,15 +316,17 @@ function openConflictDialog(
 
 		keepMine.addEventListener("click", () => finish("mine"));
 		useAccount.addEventListener("click", () => finish("account"));
-		// Esc: non-destructive default, documented above.
+		// Esc/backdrop: choose nothing. The conflict stays
+		// pending (sync paused, both copies intact) and can be
+		// re-opened from the title screen; an accidental
+		// dismissal must never overwrite either save.
 		dialog.addEventListener("cancel", (event) => {
 			event.preventDefault();
-			finish("mine");
+			finish("dismissed");
 		});
-		// Backdrop click (target is the dialog itself): same default.
 		dialog.addEventListener("click", (event) => {
 			if (event.target === dialog) {
-				finish("mine");
+				finish("dismissed");
 			}
 		});
 
@@ -324,8 +335,10 @@ function openConflictDialog(
 		} else {
 			dialog.setAttribute("open", "");
 		}
-		// Focus the non-destructive choice first.
-		keepMine.focus({ preventScroll: true });
+		// Focus the safer-looking choice first (account when
+		// the caller flags it as the substantial save).
+		(options.focusAccount === true ? useAccount : keepMine)
+			.focus({ preventScroll: true });
 	});
 }
 

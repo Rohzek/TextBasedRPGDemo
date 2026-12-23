@@ -26,6 +26,7 @@ import {
 	type ScreenMode,
 } from "./ActionLayout.js";
 import { refreshSyncVisibility } from "./SyncUI.js";
+import { normalizeSeedInput } from "../util/SeedHash.js";
 
 export type { ActionContext, ActionContextGameIO } from "./ActionLayout.js";
 
@@ -1801,7 +1802,13 @@ function sleep(ms: number): Promise<void> {
 export const SAVE_KEY_PREFIX = "rpg:";
 
 export interface LaunchParams {
-	/** Raw ?seed= value (word or numeric), or null when absent/empty. */
+	/**
+	 * Normalized ?seed= value (word or numeric), or null when
+	 * absent/empty. Trailing slashes and leftover percent-
+	 * encoding are stripped (`?seed=Velior/` is "Velior"), so
+	 * the hash, town name, seed display, and share link all
+	 * agree on the same seed.
+	 */
 	seed: string | null;
 	/** ?combat-test present (and not explicitly false/0). */
 	combatTest: boolean;
@@ -1811,17 +1818,31 @@ export interface LaunchParams {
 export function parseLaunchParams(search: string): LaunchParams {
 	const params = new URLSearchParams(search);
 	const rawSeed = params.get("seed");
-	const seed = rawSeed !== null && rawSeed.trim() !== "" ? rawSeed.trim() : null;
+	const normalized = rawSeed === null ? "" : normalizeSeedInput(rawSeed);
+	const seed = normalized !== "" ? normalized : null;
 	const rawCombat = params.get("combat-test");
 	const combatTest =
 		rawCombat !== null && rawCombat !== "false" && rawCombat !== "0";
 	return { seed, combatTest };
 }
 
-/** Shareable URL for a seeded run, based on the current page URL. */
+/**
+ * Shareable URL for a seeded run, based on the current page
+ * URL: canonical /rpg/ path (trailing slash), normalized seed
+ * (`Velior/` shares as `?seed=Velior`), percent-encoded by
+ * URLSearchParams, combat-test dropped.
+ */
 export function shareLinkForSeed(baseUrl: string, seed: string): string {
 	const url = new URL(baseUrl);
-	url.searchParams.set("seed", seed);
+	if (!url.pathname.endsWith("/")) {
+		url.pathname += "/";
+	}
+	const normalized = normalizeSeedInput(seed);
+	if (normalized === "") {
+		url.searchParams.delete("seed");
+	} else {
+		url.searchParams.set("seed", normalized);
+	}
 	url.searchParams.delete("combat-test");
 	return url.toString();
 }

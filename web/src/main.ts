@@ -10,10 +10,15 @@ import {
 	parseSaveBundle,
 	shareLinkForSeed,
 } from "./ui/TerminalIO.js";
-import { setSyncStatus, showSyncConflict } from "./ui/SyncUI.js";
+import { setSyncStatus, showSyncConflict, syncActionsSlot } from "./ui/SyncUI.js";
 import { initPwaChrome } from "./ui/PwaUI.js";
 import type { SyncStatusTone } from "./ui/SyncUI.js";
-import { AccountSync, wrapSaveStorage } from "./sync/index.js";
+import {
+	AccountSync,
+	conflictScaleWarning,
+	isMeaningfulSave,
+	wrapSaveStorage,
+} from "./sync/index.js";
 import type { SaveSummary, SyncConflict, SyncState } from "./sync/index.js";
 
 /**
@@ -31,12 +36,21 @@ async function start(): Promise<void> {
 	const { seed, combatTest } = parseLaunchParams(window.location.search);
 
 	let gameStarted = false;
+	let refreshSyncActions: (() => void) | null = null;
 	const sync = new AccountSync({
 		backing: window.localStorage,
-		onStatus: (status) => setSyncStatus(status.message, toneFor(status.state)),
+		onStatus: (status) => {
+			setSyncStatus(status.message, toneFor(status.state));
+			refreshSyncActions?.();
+		},
 		onConflict: async (conflict) => {
 			const choice = await showSyncConflict(conflictOptions(conflict));
-			return choice === "mine" ? "local" : "account";
+			// Dismissed (Esc/backdrop) chooses nothing: the
+			// conflict stays pending, both saves intact, and
+			// the title screen offers to re-open the choice.
+			return choice === "dismissed"
+				? undefined
+				: choice === "mine" ? "local" : "account";
 		},
 		onAccountSaveApplied: () => {
 			if (gameStarted) window.location.reload();
@@ -47,7 +61,23 @@ async function start(): Promise<void> {
 	RPGGame.setIO(io);
 
 	initPwaChrome();
-	wireToolbar(seed, sync);
+	refreshSyncActions = wireToolbar(seed, sync);
+	// Unload flush: a save-&-quit (or any change) inside the
+	// autosync debounce must not die with the page. Keepalive
+	// PUT + local backup snapshot; the wipe guard still
+	// applies, and guest play needs none of this (localStorage
+	// already persists).
+	window.addEventListener("pagehide", () => {
+		void sync.flushOnUnload();
+	});
+	window.addEventListener("beforeunload", () => {
+		void sync.flushOnUnload();
+	});
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") {
+			void sync.flushOnUnload();
+		}
+	});
 	window.addEventListener("storage", (event) => {
 		if (event.key === "rohzek.apiKey" || event.key === "rohzek.username") {
 			void sync.refreshAuth();
@@ -65,6 +95,11 @@ async function start(): Promise<void> {
 		// Quitting at the main menu leaves the game: back to the
 		// site home page (this page lives at /rpg/). The farewell
 		// pause already let "Thanks for playing!" be read.
+		// Flush first and await it: save-&-quit dungeon changes
+		// inside the autosync debounce must reach the account
+		// (or at least the local backup snapshot) before the
+		// in-memory account save is navigated away from.
+		await sync.flushOnUnload();
 		window.location.assign("../");
 	}
 }
@@ -82,35 +117,58 @@ function toneFor(state: SyncState): SyncStatusTone {
 
 function summaryDetail(label: string, s: SaveSummary | null): string {
 	if (s === null) return `${label}: no save yet`;
-	const bits = [s.townName, s.characterName === null ? null
-		: `${s.characterName}${s.characterLevel === null ? "" : ` (level ${s.characterLevel})`}`,
+	if (!s.meaningful) {
+		return `${label}: no town or character `
+			+ `(settings/preferences only, ${s.entryCount} `
+			+ `${s.entryCount === 1 ? "entry" : "entries"})`;
+	}
+	const characters = s.characters.map((c) =>
+		`${c.name}${c.level === null ? "" : ` (level ${c.level})`}`);
+	const bits = [s.townName,
+		characters.length > 0 ? characters.join(", ") : null,
+		s.runCount > 0
+			? `${s.runCount} dungeon ${s.runCount === 1 ? "run" : "runs"}`
+			: null,
 		s.updatedAt === null ? null : `updated ${s.updatedAt}`]
 		.filter((b): b is string => b !== null && b !== "");
 	return `${label}: ${bits.length > 0 ? bits.join(", ") : "save present"}`;
 }
 
 function conflictOptions(conflict: SyncConflict) {
+	const warning = conflictScaleWarning(conflict.local, conflict.account);
+	const warn = warning === null ? "" : ` ${warning}`;
+	// Focus the substantial side so Enter cannot erase it.
+	const accountBigger = conflict.account !== null
+		&& conflict.account.meaningful
+		&& ((conflict.account.characterLevel ?? 0)
+				> (conflict.local.characterLevel ?? 0)
+			|| conflict.account.characters.length
+				> conflict.local.characters.length
+			|| !conflict.local.meaningful);
 	if (conflict.kind === "account-switch") {
 		return {
 			message: `This browser's save belongs to a different account. `
-				+ `Upload it to ${conflict.username}'s account, or start fresh here?`,
+				+ `Upload it to ${conflict.username}'s account, or start fresh here?${warn}`,
 			mineDetail: summaryDetail("This browser", conflict.local),
 			accountDetail: summaryDetail("Your account", conflict.account),
 			mineLabel: `Upload to ${conflict.username}`,
 			accountLabel: conflict.account === null
 				? "Start fresh (clear this browser's save)" : "Use my account save",
+			focusAccount: accountBigger,
 		};
 	}
 	return {
-		message: "This browser's save and your account save are different. Which do you want to keep?",
+		message: "This browser's save and your account save are different. "
+			+ `Which do you want to keep? Keeping one replaces the other.${warn}`,
 		mineDetail: summaryDetail("This browser", conflict.local),
 		accountDetail: summaryDetail("Your account", conflict.account),
 		mineLabel: "Keep this browser's save",
 		accountLabel: "Use my account save",
+		focusAccount: accountBigger,
 	};
 }
 
-function wireToolbar(seed: string | null, sync: AccountSync): void {
+function wireToolbar(seed: string | null, sync: AccountSync): () => void {
 	const status = element("toolbar-status");
 	const say = (message: string): void => {
 		status.textContent = message;
@@ -137,6 +195,69 @@ function wireToolbar(seed: string | null, sync: AccountSync): void {
 		void exportSaves(sync, say);
 	});
 
+	// Title-screen recovery/conflict affordances, shown only
+	// when relevant so the toolbar stays uncluttered: export
+	// the local backup snapshot of the last meaningful synced
+	// save, and re-open a dismissed save-conflict choice.
+	const actionsSlot = syncActionsSlot();
+	const backupButton = document.createElement("button");
+	backupButton.type = "button";
+	backupButton.className = "toolbar-button";
+	backupButton.textContent = "Export backup";
+	backupButton.hidden = true;
+	const conflictButton = document.createElement("button");
+	conflictButton.type = "button";
+	conflictButton.className = "toolbar-button";
+	conflictButton.textContent = "Resolve save conflict";
+	conflictButton.hidden = true;
+	if (actionsSlot !== null) {
+		actionsSlot.append(backupButton, conflictButton);
+	}
+	const refreshSyncActions = (): void => {
+		const backup = sync.getBackupSnapshot();
+		backupButton.hidden = backup === null;
+		if (backup !== null) {
+			const what = [backup.summary.townName,
+				backup.summary.characterName]
+				.filter((b): b is string => b !== null).join(", ");
+			backupButton.title = "Download the local backup of your "
+				+ `last synced save${what === "" ? "" : ` (${what})`}`
+				+ `${backup.savedAt === null ? "" : `, kept ${backup.savedAt}`}`
+				+ ". Import it to recover that save.";
+		}
+		conflictButton.hidden = sync.pendingConflictInfo === null;
+	};
+	backupButton.addEventListener("click", () => {
+		const backup = sync.getBackupSnapshot();
+		if (backup === null) {
+			refreshSyncActions();
+			say("No local backup snapshot is kept on this browser yet.");
+			return;
+		}
+		downloadBundle(backup.entries, "text-based-rpg-backup.json");
+		say("Local backup exported. Import that file to recover "
+			+ "the last synced save kept on this browser.");
+	});
+	conflictButton.addEventListener("click", () => {
+		const pending = sync.pendingConflictInfo;
+		if (pending === null) {
+			refreshSyncActions();
+			return;
+		}
+		void showSyncConflict(conflictOptions(pending))
+			.then(async (choice) => {
+				if (choice === "dismissed") {
+					say("Save conflict left undecided; both saves "
+						+ "are intact and sync stays paused.");
+					return;
+				}
+				await sync.resolveConflict(
+					choice === "mine" ? "local" : "account");
+				refreshSyncActions();
+			});
+	});
+	refreshSyncActions();
+
 	async function exportSaves(
 		sync: AccountSync,
 		say: (message: string) => void,
@@ -148,15 +269,7 @@ function wireToolbar(seed: string | null, sync: AccountSync): void {
 			say("No saves yet; play a little first, then export.");
 			return;
 		}
-		const blob = new Blob([buildSaveBundle(entries)], {
-			type: "application/json",
-		});
-		const url = URL.createObjectURL(blob);
-		const anchor = document.createElement("a");
-		anchor.href = url;
-		anchor.download = "text-based-rpg-saves.json";
-		anchor.click();
-		URL.revokeObjectURL(url);
+		downloadBundle(entries, "text-based-rpg-saves.json");
 		say(source === "server"
 			? "Account save exported from the server. Import that file anywhere to pick up where you left off."
 			: source === "memory"
@@ -177,10 +290,18 @@ function wireToolbar(seed: string | null, sync: AccountSync): void {
 			.then(async (json) => {
 				const entries = parseSaveBundle(json);
 				const count = Object.keys(entries).length;
+				const meaningful = isMeaningfulSave(entries);
 				const confirmed = window.confirm(
 					`Import ${count} save ${count === 1 ? "entry" : "entries"}? ` +
-						"This replaces every save currently in this browser, " +
-						"and the game will reload.",
+						"This replaces every save currently in this browser" +
+						(sync.isAccountMode()
+							? " and your account save" : "") +
+						", and the game will reload." +
+						(meaningful ? ""
+							: "\n\nWARNING: this file has no town or "
+								+ "character (settings/preferences only). "
+								+ "Importing it will erase the current "
+								+ "town and characters."),
 				);
 				if (!confirmed) {
 					say("Import cancelled; your current saves are untouched.");
@@ -192,9 +313,12 @@ function wireToolbar(seed: string | null, sync: AccountSync): void {
 				// dialog), local storage stays cleared, and
 				// only reload once the server has it (memory
 				// would die on reload). Guest: local, reload.
-				sync.replaceEntries(entries);
+				// The confirm above is the explicit choice
+				// that may overwrite a meaningful account
+				// save even with a non-meaningful file.
+				sync.replaceEntries(entries, { explicitOverwrite: true });
 				if (sync.isAccountMode()) {
-					await sync.flush();
+					await sync.flush({ explicitOverwrite: true });
 					if (sync.getStatus().state !== "synced") {
 						say("Import is waiting to sync to your account; "
 							+ "it will upload when the connection/conflict "
@@ -212,6 +336,22 @@ function wireToolbar(seed: string | null, sync: AccountSync): void {
 				);
 			});
 	});
+	return refreshSyncActions;
+}
+
+function downloadBundle(
+	entries: Record<string, string>,
+	filename: string,
+): void {
+	const blob = new Blob([buildSaveBundle(entries)], {
+		type: "application/json",
+	});
+	const url = URL.createObjectURL(blob);
+	const anchor = document.createElement("a");
+	anchor.href = url;
+	anchor.download = filename;
+	anchor.click();
+	URL.revokeObjectURL(url);
 }
 
 async function copyText(text: string): Promise<boolean> {

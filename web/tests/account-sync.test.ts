@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
 	AccountSync,
+	SYNC_BACKUP_KEY,
 	SYNC_META_KEY,
 	wrapSaveStorage,
 	type SyncConflict,
@@ -10,7 +11,9 @@ import {
 } from "../src/sync/accountSync.js";
 import {
 	collectEntries,
+	conflictScaleWarning,
 	entriesToBundle,
+	isMeaningfulSave,
 	hashEntries,
 	summarizeEntries,
 	type SaveEntries,
@@ -73,6 +76,7 @@ class FakeServer
 	public offline = false;
 	public unavailable = false;
 	public requests: string[] = [];
+	public inits: { method: string; keepalive: boolean }[] = [];
 
 	seed(userId: number, entries: SaveEntries, revision = 1): void
 	{
@@ -95,10 +99,19 @@ class FakeServer
 
 	fetch = async (
 		url: string,
-		init?: { method?: string; headers?: Record<string, string>; body?: string },
+		init?: {
+			method?: string;
+			headers?: Record<string, string>;
+			body?: string;
+			keepalive?: boolean;
+		},
 	): Promise<Response> =>
 	{
 		this.requests.push(`${init?.method ?? "GET"} ${url}`);
+		this.inits.push({
+			method: init?.method ?? "GET",
+			keepalive: init?.keepalive === true,
+		});
 		if (this.offline)
 		{
 			throw new Error("network down");
@@ -762,5 +775,283 @@ describe("account mode clears local storage", () =>
 		h.sync.replaceEntries(saveEntries("ImportedTown"));
 		assert.deepEqual(collectEntries(h.backing), saveEntries("ImportedTown"));
 		assert.equal(h.server.requests.length, 0);
+	});
+});
+
+describe("save-loss safeguards", () =>
+{
+	test("meaningful = town or character; settings/npc/ui alone are fresh", () =>
+	{
+		assert.equal(isMeaningfulSave({ "rpg:town": "{}" }), true);
+		assert.equal(isMeaningfulSave({ "rpg:char:Erika": "{}" }), true);
+		assert.equal(isMeaningfulSave({
+			"rpg:settings": "{}",
+			"rpg:npc:town-rose": "{}",
+			"rpg:ui:install-dismissed": "1",
+			"rpg:run:Erika": "{}",
+			"rpg:backup:town:": "{}",
+		}), false);
+		assert.equal(isMeaningfulSave({}), false);
+	});
+
+	test("phone fresh settings-only + full account save downloads silently", async () =>
+	{
+		// Even a player who would pick "local" is never asked:
+		// there is no conflict to resolve the wrong way.
+		const h = harness({ choice: "local" });
+		login(h.backing);
+		seedLocal(h.backing, {
+			"rpg:settings": JSON.stringify({ fresh: true }),
+			"rpg:npc:town-rose": "{}",
+			"rpg:ui:install-dismissed": "1",
+		});
+		h.server.seed(1, saveEntries("Meadowhelm", "Erika", 7), 4);
+		assert.equal(await h.sync.start(), "downloaded");
+		assert.equal(h.conflicts.length, 0);
+		assert.equal(
+			h.server.requests.filter((r) => r.startsWith("PUT")).length, 0);
+		assert.equal(h.server.saves.get(1)?.revision, 4);
+		assert.deepEqual(h.server.entries(1),
+			saveEntries("Meadowhelm", "Erika", 7));
+		assert.equal(h.sync.currentEntries()["rpg:town"],
+			JSON.stringify({ name: "Meadowhelm" }));
+		assert.equal(h.sync.currentEntries()["rpg:char:Erika"],
+			JSON.stringify({ name: "Erika", level: 7 }));
+		// UI preference survives; save keys cleared from storage.
+		assert.equal(h.backing.getItem("rpg:ui:install-dismissed"), "1");
+		assert.equal(h.backing.getItem("rpg:settings"), null);
+		// Backup snapshot kept under a non-rpg: key.
+		assert.notEqual(h.backing.getItem(SYNC_BACKUP_KEY), null);
+		const backup = h.sync.getBackupSnapshot();
+		assert.equal(backup?.summary.townName, "Meadowhelm");
+		assert.equal(backup?.summary.characterLevel, 7);
+		assert.equal(backup?.revision, 4);
+		const meta = JSON.parse(h.backing.getItem(SYNC_META_KEY) ?? "{}");
+		assert.equal(meta.lastSyncedMeaningful, true);
+	});
+
+	test("account-switch with only settings local still downloads", async () =>
+	{
+		const h = harness();
+		seedLocal(h.backing, { "rpg:settings": "{}" });
+		h.backing.setItem(SYNC_META_KEY, JSON.stringify({
+			userId: 1, username: "erika", revision: 2, hash: "x",
+			lastSyncedAt: null, localUpdatedAt: null,
+			lastSyncedMeaningful: true,
+		}));
+		login(h.backing, "amy", "key-amy", "Admin");
+		h.server.seed(2, saveEntries("AmyTown", "Amy", 2), 3);
+		assert.equal(await h.sync.start(), "downloaded");
+		assert.equal(h.conflicts.length, 0);
+		assert.equal(h.sync.currentEntries()["rpg:town"],
+			JSON.stringify({ name: "AmyTown" }));
+	});
+
+	test("local meaningful + account wiped to settings recovers by upload", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm", "Erika", 6));
+		h.server.seed(1, { "rpg:settings": "{}" }, 5);
+		h.backing.setItem(SYNC_META_KEY, JSON.stringify({
+			userId: 1, username: "erika", revision: 4, hash: "old",
+			lastSyncedAt: null, localUpdatedAt: null,
+			lastSyncedMeaningful: true,
+		}));
+		assert.equal(await h.sync.start(), "uploaded");
+		assert.equal(h.conflicts.length, 0);
+		assert.deepEqual(h.server.entries(1),
+			saveEntries("Meadowhelm", "Erika", 6));
+		assert.equal(h.server.saves.get(1)?.revision, 6);
+	});
+
+	test("settings-only local + no account save creates no junk upload", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, { "rpg:settings": JSON.stringify({ a: 1 }) });
+		assert.equal(await h.sync.start(), "synced");
+		assert.equal(h.server.saves.size, 0);
+		assert.equal(
+			h.server.requests.filter((r) => r.startsWith("PUT")).length, 0);
+		assert.equal(h.sync.currentEntries()["rpg:settings"],
+			JSON.stringify({ a: 1 }));
+		// Settings changes alone still upload nothing.
+		const storage = wrapSaveStorage(
+			new LocalStorageSaveStorage(h.backing), h.sync);
+		storage.writeSettings(JSON.stringify({ a: 2 }));
+		h.timers.fire();
+		await settle();
+		await h.sync.flush();
+		assert.equal(h.server.saves.size, 0);
+		// Once a town/character exists, settings ride along.
+		storage.writeTown(JSON.stringify({ name: "Meadowhelm" }));
+		storage.writeCharacter("Erika",
+			JSON.stringify({ name: "Erika", level: 1 }));
+		await h.sync.flush();
+		assert.equal(h.server.saves.get(1)?.revision, 1);
+		assert.equal(h.server.entries(1)?.["rpg:settings"],
+			JSON.stringify({ a: 2 }));
+	});
+
+	test("settings against settings never conflicts", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, { "rpg:settings": JSON.stringify({ fresh: 1 }) });
+		h.server.seed(1, { "rpg:settings": JSON.stringify({ kept: 1 }) }, 2);
+		assert.equal(await h.sync.start(), "downloaded");
+		assert.equal(h.conflicts.length, 0);
+		assert.equal(h.sync.currentEntries()["rpg:settings"],
+			JSON.stringify({ kept: 1 }));
+	});
+
+	test("fresh new character vs full account save still conflicts explicitly", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, {
+			"rpg:char:Newbie": JSON.stringify({ name: "Newbie", level: 1 }),
+			"rpg:settings": "{}",
+		});
+		h.server.seed(1, saveEntries("Meadowhelm", "Erika", 9), 6);
+		assert.equal(await h.sync.start(), "conflict");
+		assert.equal(h.conflicts.length, 1);
+		assert.equal(h.conflicts[0]?.local.meaningful, true);
+		assert.equal(h.conflicts[0]?.account?.meaningful, true);
+		// Nothing moved until the player explicitly chooses.
+		assert.equal(
+			h.server.requests.filter((r) => r.startsWith("PUT")).length, 0);
+		assert.deepEqual(h.server.entries(1),
+			saveEntries("Meadowhelm", "Erika", 9));
+		assert.notEqual(conflictScaleWarning(
+			h.conflicts[0]!.local, h.conflicts[0]!.account), null,
+			"hugely different saves get a warning line");
+		assert.equal(await h.sync.resolveConflict("account"), true);
+		assert.equal(h.sync.currentEntries()["rpg:char:Erika"],
+			JSON.stringify({ name: "Erika", level: 9 }));
+	});
+
+	test("autosync total wipe is blocked; account save and backup survive", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm", "Erika", 5));
+		assert.equal(await h.sync.start(), "uploaded");
+		const storage = wrapSaveStorage(
+			new LocalStorageSaveStorage(h.backing), h.sync);
+		// Manage saves: delete every character AND reset town.
+		storage.deleteCharacter("Erika");
+		storage.resetTown();
+		assert.equal(h.sync.getStatus().state, "error");
+		assert.match(h.sync.getStatus().message, /not overwritten/);
+		h.timers.fire();
+		await settle();
+		await h.sync.flush();
+		await h.sync.flushOnUnload();
+		// Server still holds the meaningful save; local/memory
+		// kept as-is (settings only), nothing silently synced.
+		assert.deepEqual(h.server.entries(1),
+			saveEntries("Meadowhelm", "Erika", 5));
+		assert.equal(h.server.saves.get(1)?.revision, 1);
+		assert.deepEqual(h.sync.currentEntries(), { "rpg:settings": "{}" });
+		assert.equal(
+			h.server.inits.filter((i) => i.method === "PUT").length, 1);
+		// Recovery snapshot still has the real save.
+		assert.equal(h.sync.getBackupSnapshot()?.summary.townName,
+			"Meadowhelm");
+		// Town alone is meaningful again and syncs normally.
+		storage.writeTown(JSON.stringify({ name: "NewTown" }));
+		await h.sync.flush();
+		assert.equal(h.server.saves.get(1)?.revision, 2);
+		assert.equal(h.server.entries(1)?.["rpg:town"],
+			JSON.stringify({ name: "NewTown" }));
+		assert.equal(h.server.entries(1)?.["rpg:char:Erika"], undefined);
+	});
+
+	test("non-explicit replace blocked; confirmed import explicit allowed", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm", "Erika", 5));
+		assert.equal(await h.sync.start(), "uploaded");
+		// Same settings-only bundle without the explicit flag:
+		// blocked, account save intact.
+		h.sync.replaceEntries({ "rpg:settings": "{}" });
+		await h.sync.flush();
+		assert.equal(h.sync.getStatus().state, "error");
+		assert.deepEqual(h.server.entries(1),
+			saveEntries("Meadowhelm", "Erika", 5));
+		// Confirmed import arms the explicit overwrite.
+		h.sync.replaceEntries({ "rpg:settings": "{}" },
+			{ explicitOverwrite: true });
+		await h.sync.flush({ explicitOverwrite: true });
+		assert.deepEqual(h.server.entries(1), { "rpg:settings": "{}" });
+		assert.equal(h.server.saves.get(1)?.revision, 2);
+		// Backup still holds the pre-import meaningful save.
+		assert.equal(h.sync.getBackupSnapshot()?.summary.townName,
+			"Meadowhelm");
+		// Later settings autosync is not re-blocked by the
+		// retained backup: server is known non-meaningful now.
+		const storage = wrapSaveStorage(
+			new LocalStorageSaveStorage(h.backing), h.sync);
+		storage.writeSettings(JSON.stringify({ b: 1 }));
+		h.timers.fire();
+		await settle();
+		assert.equal(h.server.saves.get(1)?.revision, 3);
+		assert.equal(h.server.entries(1)?.["rpg:settings"],
+			JSON.stringify({ b: 1 }));
+	});
+
+	test("unload flush bypasses debounce with keepalive", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		assert.equal(await h.sync.start(), "synced");
+		const storage = wrapSaveStorage(
+			new LocalStorageSaveStorage(h.backing), h.sync);
+		// Save-&-quit dungeon writes inside the debounce window.
+		storage.writeTown(JSON.stringify({ name: "Meadowhelm" }));
+		storage.writeCharacter("Erika",
+			JSON.stringify({ name: "Erika", level: 3 }));
+		storage.writeRun("Erika", JSON.stringify({ floor: 2 }));
+		assert.equal(h.timers.pending(), 1);
+		assert.equal(h.server.saves.size, 0);
+		await h.sync.flushOnUnload();
+		assert.equal(h.timers.pending(), 0);
+		assert.equal(h.server.saves.get(1)?.revision, 1);
+		assert.equal(h.server.entries(1)?.["rpg:run:Erika"],
+			JSON.stringify({ floor: 2 }));
+		const puts = h.server.inits.filter((i) => i.method === "PUT");
+		assert.equal(puts.length, 1);
+		assert.equal(puts[0]?.keepalive, true);
+		// A later change flushes on unload the same way.
+		storage.writeCharacter("Erika",
+			JSON.stringify({ name: "Erika", level: 4 }));
+		await h.sync.flush({ keepalive: true });
+		assert.equal(h.server.saves.get(1)?.revision, 2);
+		assert.equal(
+			h.server.inits.filter((i) => i.method === "PUT")
+				.every((i) => i.keepalive), true);
+	});
+
+	test("backup snapshot is null until a meaningful save syncs", async () =>
+	{
+		const h = harness();
+		assert.equal(h.sync.getBackupSnapshot(), null);
+		seedLocal(h.backing, saveEntries("GuestTown"));
+		assert.equal(await h.sync.start(), "guest");
+		assert.equal(h.sync.getBackupSnapshot(), null);
+	});
+
+	test("conflict scale warning: comparable saves stay quiet", () =>
+	{
+		const a = summarizeEntries(saveEntries("Meadowhelm", "Erika", 5));
+		const b = summarizeEntries(saveEntries("Meadowhelm", "Erika", 6));
+		assert.equal(conflictScaleWarning(a, b), null);
+		const fresh = summarizeEntries({ "rpg:settings": "{}" });
+		assert.match(conflictScaleWarning(fresh, a) ?? "",
+			/no town or character/);
+		assert.equal(conflictScaleWarning(a, null), null);
 	});
 });

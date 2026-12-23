@@ -10,6 +10,11 @@ import {
 	shareLinkForSeed,
 	styleClassName,
 } from "../src/ui/TerminalIO.js";
+import {
+	normalizeSeedInput,
+	parseSeed,
+	townNameFromSeed,
+} from "../src/util/SeedHash.js";
 
 // Pure-logic tests for the web shell: no DOM involved. Style values are
 // passed as member names and ANSI strings so the tests hold however
@@ -93,9 +98,32 @@ describe("parseLaunchParams", () => {
 		assert.equal(parseLaunchParams("?seed=two%20words").seed, "two words");
 	});
 
+	test("trailing slash / encoding normalize: ?seed=Velior/ is Velior", () => {
+		for (const search of [
+			"?seed=Velior/",
+			"?seed=Velior///",
+			"?seed=Velior%2F",
+			"?seed=Velior%252F",
+			"?seed=%56elior",
+			"?seed=Velior%2f%20",
+		]) {
+			assert.equal(parseLaunchParams(search).seed, "Velior", search);
+		}
+		// Same hash and same town name as the clean seed.
+		const fromSlash = parseLaunchParams("?seed=Velior/").seed;
+		assert.equal(parseSeed(fromSlash ?? ""), parseSeed("Velior"));
+		assert.equal(parseSeed("Velior/"), parseSeed("Velior"));
+		assert.equal(townNameFromSeed(fromSlash), "Velior");
+		assert.equal(townNameFromSeed("Velior/"), "Velior");
+		assert.equal(normalizeSeedInput("42/"), "42");
+		assert.equal(parseSeed("42/"), 42n);
+	});
+
 	test("empty seed is no seed", () => {
 		assert.equal(parseLaunchParams("?seed=").seed, null);
 		assert.equal(parseLaunchParams("?seed=%20%20").seed, null);
+		assert.equal(parseLaunchParams("?seed=/").seed, null);
+		assert.equal(parseLaunchParams("?seed=%2F").seed, null);
 	});
 
 	test("combat-test flag", () => {
@@ -116,6 +144,22 @@ describe("shareLinkForSeed", () => {
 			shareLinkForSeed("https://rohzek.com/rpg/?seed=old", "new seed"),
 			"https://rohzek.com/rpg/?seed=new+seed",
 		);
+	});
+
+	test("share link normalizes seed and path", () => {
+		assert.equal(
+			shareLinkForSeed("https://rohzek.com/rpg/?seed=Velior/", "Velior/"),
+			"https://rohzek.com/rpg/?seed=Velior",
+		);
+		assert.equal(
+			shareLinkForSeed("https://rohzek.com/rpg", "Velior%2F"),
+			"https://rohzek.com/rpg/?seed=Velior",
+		);
+		// Round trip: the shared link parses back to the same seed.
+		const link = shareLinkForSeed(
+			"https://rohzek.com/rpg/", "Ember Fall/");
+		assert.equal(
+			parseLaunchParams(new URL(link).search).seed, "Ember Fall");
 	});
 });
 
