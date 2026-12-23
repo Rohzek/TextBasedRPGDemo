@@ -308,7 +308,9 @@ describe("account sync start()", () =>
 		login(h.backing);
 		h.server.seed(1, saveEntries("Meadowhelm", "Erika", 5), 4);
 		assert.equal(await h.sync.start(), "downloaded");
-		assert.deepEqual(collectEntries(h.backing),
+		// Confirmed account save: localStorage cleared, live in memory.
+		assert.deepEqual(collectEntries(h.backing), {});
+		assert.deepEqual(h.sync.currentEntries(),
 			saveEntries("Meadowhelm", "Erika", 5));
 		assert.deepEqual(h.applied, ["start"]);
 		assert.equal(h.sync.getStatus().revision, 4);
@@ -345,8 +347,9 @@ describe("account sync start()", () =>
 		}));
 		h.server.seed(1, saveEntries("Meadowhelm", "Erika", 6), 3);
 		assert.equal(await h.sync.start(), "downloaded");
-		assert.equal(collectEntries(h.backing)["rpg:char:Erika"],
+		assert.equal(h.sync.currentEntries()["rpg:char:Erika"],
 			JSON.stringify({ name: "Erika", level: 6 }));
+		assert.deepEqual(collectEntries(h.backing), {});
 	});
 
 	test("only local changed since last sync: upload", async () =>
@@ -392,8 +395,10 @@ describe("account sync start()", () =>
 		assert.equal(h.timers.pending(), 0);
 		// Player keeps the account save.
 		assert.equal(await h.sync.resolveConflict("account"), true);
-		assert.equal(collectEntries(h.backing)["rpg:town"],
+		assert.equal(h.sync.currentEntries()["rpg:town"],
 			JSON.stringify({ name: "AccountTown" }));
+		assert.deepEqual(collectEntries(h.backing), {},
+			"local cleared once account save confirmed");
 		assert.deepEqual(h.applied, ["conflict"]);
 		assert.equal(h.sync.getStatus().state, "synced");
 	});
@@ -538,6 +543,28 @@ describe("autosync", () =>
 		assert.equal(h.server.saves.get(1)?.revision, 2);
 	});
 
+	test("clearing npc registry uploads a bundle without npc sheets", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, {
+			...saveEntries("Meadowhelm"),
+			"rpg:npc:town-rose": "{}",
+			"rpg:npc:npc-1234": "{}",
+		});
+		assert.equal(await h.sync.start(), "uploaded");
+		assert.equal(h.server.entries(1)?.["rpg:npc:town-rose"], "{}");
+		const storage = wrapSaveStorage(
+			new LocalStorageSaveStorage(h.backing), h.sync);
+		assert.equal(storage.clearNpcRegistry(), 2);
+		assert.equal(storage.npcRegistryCount(), 0);
+		h.timers.fire();
+		await settle();
+		const entries = h.server.entries(1) ?? {};
+		assert.equal(Object.keys(entries).some((k) => k.startsWith("rpg:npc:")), false,
+			"account bundle no longer carries cleared registry sheets");
+	});
+
 	test("409 during autosync becomes a conflict", async () =>
 	{
 		const h = harness();
@@ -546,16 +573,20 @@ describe("autosync", () =>
 		assert.equal(await h.sync.start(), "uploaded");
 		// Another device saves first.
 		h.server.seed(1, saveEntries("OtherTown", "Erika", 8), 2);
-		seedLocal(h.backing, saveEntries("Meadowhelm", "Erika", 4));
-		h.sync.notifyLocalChange();
+		const storage409 = wrapSaveStorage(
+			new LocalStorageSaveStorage(h.backing), h.sync);
+		storage409.writeCharacter("Erika",
+			JSON.stringify({ name: "Erika", level: 4 }));
 		h.timers.fire();
 		await settle();
 		assert.equal(h.sync.getStatus().state, "conflict");
 		assert.equal(h.conflicts[0]?.kind, "concurrent");
 		assert.equal(h.conflicts[0]?.account?.townName, "OtherTown");
-		// Local save was not overwritten by the 409.
-		assert.equal(collectEntries(h.backing)["rpg:town"],
+		// In-memory save was not overwritten by the 409, and
+		// localStorage stays cleared (account mode).
+		assert.equal(h.sync.currentEntries()["rpg:town"],
 			JSON.stringify({ name: "Meadowhelm" }));
+		assert.deepEqual(collectEntries(h.backing), {});
 		assert.equal(await h.sync.resolveConflict("local"), true);
 		assert.equal(h.server.saves.get(1)?.revision, 3);
 	});
@@ -567,8 +598,10 @@ describe("autosync", () =>
 		seedLocal(h.backing, saveEntries("Meadowhelm"));
 		assert.equal(await h.sync.start(), "uploaded");
 		h.server.offline = true;
-		seedLocal(h.backing, saveEntries("Meadowhelm", "Erika", 4));
-		h.sync.notifyLocalChange();
+		const storageOff = wrapSaveStorage(
+			new LocalStorageSaveStorage(h.backing), h.sync);
+		storageOff.writeCharacter("Erika",
+			JSON.stringify({ name: "Erika", level: 4 }));
 		h.timers.fire();
 		await settle();
 		assert.equal(h.sync.getStatus().state, "offline");
@@ -622,5 +655,112 @@ describe("summaries", () =>
 		assert.equal(summary.characters.length, 2);
 		assert.equal(summary.runCount, 1);
 		assert.equal(summary.updatedAt, "2026-12-22T23:00:00.000Z");
+	});
+});
+
+describe("account mode clears local storage", () =>
+{
+	test("logged-in upload clears rpg: keys, writes go to memory + DB", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		h.backing.setItem("rpg:ui:map-collapsed", "1");
+		assert.equal(await h.sync.start(), "uploaded");
+		assert.equal(h.sync.isAccountMode(), true);
+		assert.deepEqual(collectEntries(h.backing),
+			{ "rpg:ui:map-collapsed": "1" },
+			"save keys cleared, UI preference kept");
+		assert.deepEqual(h.sync.currentEntries(),
+			{ ...saveEntries("Meadowhelm"), "rpg:ui:map-collapsed": "1" });
+		// Game writes land in memory, never localStorage, and sync.
+		const storage = wrapSaveStorage(
+			new LocalStorageSaveStorage(h.backing), h.sync);
+		storage.writeCharacter("Erika",
+			JSON.stringify({ name: "Erika", level: 9 }));
+		assert.deepEqual(collectEntries(h.backing),
+			{ "rpg:ui:map-collapsed": "1" });
+		h.timers.fire();
+		await settle();
+		assert.equal(h.server.entries(1)?.["rpg:char:Erika"],
+			JSON.stringify({ name: "Erika", level: 9 }));
+		assert.equal(h.server.saves.get(1)?.revision, 2);
+	});
+
+	test("offline/conflict before confirmation retains local save", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("LocalTown"));
+		h.server.seed(1, saveEntries("AccountTown"), 3);
+		assert.equal(await h.sync.start(), "conflict");
+		assert.equal(h.sync.isAccountMode(), false);
+		assert.deepEqual(collectEntries(h.backing), saveEntries("LocalTown"));
+	});
+
+	test("logout drops memory, guest writes local, no resurrection", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		assert.equal(await h.sync.start(), "uploaded");
+		assert.deepEqual(collectEntries(h.backing), {});
+		// Logout in another tab.
+		h.backing.removeItem("rohzek.apiKey");
+		h.backing.removeItem("rohzek.username");
+		assert.equal(await h.sync.refreshAuth(), "guest");
+		assert.equal(h.sync.isAccountMode(), false);
+		assert.deepEqual(h.sync.currentEntries(), {},
+			"cleared account save does not resurrect locally");
+		const storage = wrapSaveStorage(
+			new LocalStorageSaveStorage(h.backing), h.sync);
+		storage.writeTown(JSON.stringify({ name: "GuestTown" }));
+		assert.equal(collectEntries(h.backing)["rpg:town"],
+			JSON.stringify({ name: "GuestTown" }),
+			"guest play writes localStorage again");
+		// Server copy untouched by guest play.
+		assert.deepEqual(h.server.entries(1), saveEntries("Meadowhelm"));
+	});
+
+	test("export pulls current server bundle; import uploads new revision", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm", "Erika", 3));
+		assert.equal(await h.sync.start(), "uploaded");
+		// Another device moved the server save on.
+		h.server.seed(1, saveEntries("ServerTown", "Erika", 8), 5);
+		const exported = await h.sync.exportEntries();
+		assert.equal(exported.source, "server");
+		assert.deepEqual(exported.entries, saveEntries("ServerTown", "Erika", 8));
+		// Import replaces the synced save at the known revision;
+		// server is at 5 while we know 1, so this conflicts safely
+		// instead of clobbering, and local storage stays cleared.
+		h.sync.replaceEntries(saveEntries("ImportedTown", "Erika", 2));
+		await h.sync.flush();
+		assert.equal(h.sync.getStatus().state, "conflict");
+		assert.deepEqual(collectEntries(h.backing), {});
+		assert.equal(h.server.saves.get(1)?.revision, 5,
+			"conflicting import did not overwrite the server");
+		// Player keeps the import: uploads as the next revision.
+		assert.equal(await h.sync.resolveConflict("local"), true);
+		assert.deepEqual(h.server.entries(1),
+			saveEntries("ImportedTown", "Erika", 2));
+		assert.equal(h.server.saves.get(1)?.revision, 6);
+		assert.deepEqual(collectEntries(h.backing), {},
+			"local storage stays cleared after import");
+	});
+
+	test("guest export/import stay local", async () =>
+	{
+		const h = harness();
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		assert.equal(await h.sync.start(), "guest");
+		const exported = await h.sync.exportEntries();
+		assert.equal(exported.source, "local");
+		assert.deepEqual(exported.entries, saveEntries("Meadowhelm"));
+		h.sync.replaceEntries(saveEntries("ImportedTown"));
+		assert.deepEqual(collectEntries(h.backing), saveEntries("ImportedTown"));
+		assert.equal(h.server.requests.length, 0);
 	});
 });

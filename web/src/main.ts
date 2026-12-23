@@ -4,7 +4,6 @@ import {
 	Storage,
 } from "./util/savegame/SaveStorage.js";
 import {
-	SAVE_KEY_PREFIX,
 	TerminalIO,
 	buildSaveBundle,
 	parseLaunchParams,
@@ -46,7 +45,7 @@ async function start(): Promise<void> {
 	const io = new TerminalIO();
 	RPGGame.setIO(io);
 
-	wireToolbar(seed);
+	wireToolbar(seed, sync);
 	window.addEventListener("storage", (event) => {
 		if (event.key === "rohzek.apiKey" || event.key === "rohzek.username") {
 			void sync.refreshAuth();
@@ -109,7 +108,7 @@ function conflictOptions(conflict: SyncConflict) {
 	};
 }
 
-function wireToolbar(seed: string | null): void {
+function wireToolbar(seed: string | null, sync: AccountSync): void {
 	const status = element("toolbar-status");
 	const say = (message: string): void => {
 		status.textContent = message;
@@ -133,15 +132,18 @@ function wireToolbar(seed: string | null): void {
 	}
 
 	element("export-saves").addEventListener("click", () => {
-		const entries: Record<string, string> = {};
-		for (let i = 0; i < window.localStorage.length; i++) {
-			const key = window.localStorage.key(i);
-			if (key !== null && key.startsWith(SAVE_KEY_PREFIX)) {
-				entries[key] = window.localStorage.getItem(key) ?? "";
-			}
-		}
+		void exportSaves(sync, say);
+	});
+
+	async function exportSaves(
+		sync: AccountSync,
+		say: (message: string) => void,
+	): Promise<void> {
+		// Logged in: export pulls the current server bundle.
+		// Guest: the local save, unchanged.
+		const { entries, source } = await sync.exportEntries();
 		if (Object.keys(entries).length === 0) {
-			say("No saves in this browser yet; play a little first, then export.");
+			say("No saves yet; play a little first, then export.");
 			return;
 		}
 		const blob = new Blob([buildSaveBundle(entries)], {
@@ -153,8 +155,12 @@ function wireToolbar(seed: string | null): void {
 		anchor.download = "text-based-rpg-saves.json";
 		anchor.click();
 		URL.revokeObjectURL(url);
-		say("Saves exported. Import that file in another browser to pick up where you left off.");
-	});
+		say(source === "server"
+			? "Account save exported from the server. Import that file anywhere to pick up where you left off."
+			: source === "memory"
+				? "Exported the save in memory (server unreachable just now)."
+				: "Saves exported. Import that file in another browser to pick up where you left off.");
+	}
 
 	const fileInput = element("import-file") as HTMLInputElement;
 	element("import-saves").addEventListener("click", () => fileInput.click());
@@ -166,7 +172,7 @@ function wireToolbar(seed: string | null): void {
 		}
 		void file
 			.text()
-			.then((json) => {
+			.then(async (json) => {
 				const entries = parseSaveBundle(json);
 				const count = Object.keys(entries).length;
 				const confirmed = window.confirm(
@@ -178,18 +184,21 @@ function wireToolbar(seed: string | null): void {
 					say("Import cancelled; your current saves are untouched.");
 					return;
 				}
-				const existing: string[] = [];
-				for (let i = 0; i < window.localStorage.length; i++) {
-					const key = window.localStorage.key(i);
-					if (key !== null && key.startsWith(SAVE_KEY_PREFIX)) {
-						existing.push(key);
+				// Confirmation above already happened. Logged
+				// in: import replaces the synced save - upload
+				// a new revision (conflict-safe via the sync
+				// dialog), local storage stays cleared, and
+				// only reload once the server has it (memory
+				// would die on reload). Guest: local, reload.
+				sync.replaceEntries(entries);
+				if (sync.isAccountMode()) {
+					await sync.flush();
+					if (sync.getStatus().state !== "synced") {
+						say("Import is waiting to sync to your account; "
+							+ "it will upload when the connection/conflict "
+							+ "clears. Local storage stays cleared.");
+						return;
 					}
-				}
-				for (const key of existing) {
-					window.localStorage.removeItem(key);
-				}
-				for (const [key, value] of Object.entries(entries)) {
-					window.localStorage.setItem(key, value);
 				}
 				window.location.reload();
 			})

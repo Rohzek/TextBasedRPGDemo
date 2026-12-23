@@ -523,12 +523,14 @@ export class Game {
 			if (choice.startsWith("delete"))
 			{
 				keepGoing = await this.deleteCharacterMenu(storage, names);
+			} else if (choice.includes("npc") || choice.includes("registry"))
+			{
+				// Before the generic "clear" branch: "clear npc registry"
+				// also starts with "clear" and must not route to dungeon runs.
+				keepGoing = await this.clearNpcRegistryMenu(storage);
 			} else if (choice.startsWith("clear"))
 			{
 				keepGoing = await this.clearDungeonMenu(storage, runs);
-			} else if (choice.includes("npc") || choice.includes("registry"))
-			{
-				keepGoing = await this.clearNpcRegistryMenu(storage);
 			} else if (choice.startsWith("reset"))
 			{
 				keepGoing = await this.resetTownMenu(storage);
@@ -708,7 +710,8 @@ export class Game {
 		}
 		await Typewriter.Type("\nWARNING: this deletes every NPC sheet in npcs/ (" + count
 				+ " NPC(s)). Dungeon NPCs will be forgotten and never return; their opinions "
-				+ "and history are gone. Rose, Elior, and Erika's sheets are recreated from "
+				+ "and history are gone. Town NPC sheets (Rose, Elior, Erika, Ali, "
+				+ "Mousey, Lamp, Skye) are recreated from "
 				+ "town.json on next town load/save -- clearing the registry does NOT reset "
 				+ "the town, its stock, bank, or inn storage. Characters and runs are NOT "
 				+ "affected. This cannot be undone.", Style.WARNING);

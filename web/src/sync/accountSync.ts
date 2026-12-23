@@ -1,6 +1,7 @@
-import type {
-	KeyValueBacking,
-	SaveStorage,
+import {
+	MemorySaveStorage,
+	type KeyValueBacking,
+	type SaveStorage,
 } from "../util/savegame/SaveStorage.js";
 import {
 	applyEntries,
@@ -18,9 +19,19 @@ import {
 /**
  * Account save sync for the web RPG (rohzek.com).
  *
- * The game stays local-first: `rpg:` localStorage entries are
- * always the live save, guests play exactly as before, and
- * export/import are untouched. When the player is logged into
+ * Guests play local-first exactly as before: `rpg:`
+ * localStorage entries are the live save. Once a logged-in
+ * save is confirmed synced with the account database
+ * (server revision acknowledged, no conflict/offline queue),
+ * the live entries move to memory and every `rpg:` save key
+ * is cleared from localStorage - only the map-collapsed UI
+ * preference (`rpg:ui:map-collapsed`, not a save), the SPA
+ * login keys, and sync metadata stay. Writes then go to
+ * memory and autosync to the database; export reads memory.
+ * Offline/conflict/auth failure before that confirmation
+ * keeps the local save untouched. Logout/401 drops the
+ * in-memory account save and reverts to guest local play
+ * without resurrecting the cleared entries. When the player is logged into
  * rohzek.com on this browser (the SPA stores `rohzek.apiKey` /
  * `rohzek.username` / `rohzek.userRole` in same-origin
  * localStorage; /rpg/ is same-origin, so the game can read
@@ -231,6 +242,12 @@ export class AccountSync
 	private flushInFlight: Promise<void> | null = null;
 	private changeDuringFlush = false;
 	private stopped = false;
+	/** True once the account DB holds the save: live entries
+	 * are in memoryStorage and localStorage save keys cleared. */
+	private accountMode = false;
+	/** In-memory live save while accountMode (wrapSaveStorage
+	 * delegates here instead of the localStorage backing). */
+	readonly memoryStorage = new MemorySaveStorage();
 
 	constructor(deps: AccountSyncDeps)
 	{
@@ -293,6 +310,134 @@ export class AccountSync
 		return this.pendingConflict?.conflict ?? null;
 	}
 
+	/** True when the confirmed account save lives in memory
+	 * and localStorage save keys have been cleared. */
+	isAccountMode(): boolean
+	{
+		return this.accountMode;
+	}
+
+	/** Live save entries wherever they currently live
+	 * (memory in account mode, localStorage otherwise).
+	 * Export reads through here. */
+	currentEntries(): SaveEntries
+	{
+		if (!this.accountMode)
+		{
+			return collectEntries(this.backing);
+		}
+		const entries: SaveEntries = {};
+		for (const [key, value] of this.memoryStorage.backing)
+		{
+			entries[key] = value;
+		}
+		return entries;
+	}
+
+	/**
+	 * Replace the live save (import). In account mode the
+	 * entries land in memory and autosync uploads them;
+	 * the caller should flush() before reloading. Guest /
+	 * unsynced: written to localStorage as before.
+	 */
+	/**
+	 * Entries for export. Guest/unsynced: the local save.
+	 * Account mode: pull the CURRENT server bundle (the
+	 * database is the save); if the server cannot be reached
+	 * or has moved on, fall back to the in-memory entries
+	 * and say so via `source`.
+	 */
+	async exportEntries(): Promise<{
+		entries: SaveEntries;
+		source: "server" | "memory" | "local";
+	}>
+	{
+		if (!this.accountMode || this.identity === null)
+		{
+			return { entries: this.currentEntries(), source: "local" };
+		}
+		const auth = this.readAuth();
+		if (auth === null || auth.apiKey !== this.activeApiKey)
+		{
+			return { entries: this.currentEntries(), source: "memory" };
+		}
+		try
+		{
+			const result = await this.request("GET", auth.apiKey);
+			if (result.kind === "ok" && result.body.hasSave
+				&& result.body.saveJson !== null)
+			{
+				return {
+					entries: bundleToEntries(result.body.saveJson),
+					source: "server",
+				};
+			}
+		}
+		catch
+		{
+			// fall through to memory
+		}
+		return { entries: this.currentEntries(), source: "memory" };
+	}
+
+	replaceEntries(entries: SaveEntries): void
+	{
+		if (this.accountMode)
+		{
+			this.setMemoryEntries(entries);
+		}
+		else
+		{
+			applyEntries(this.backing, entries);
+		}
+		this.notifyLocalChange();
+	}
+
+	private setMemoryEntries(entries: SaveEntries): void
+	{
+		this.memoryStorage.backing.clear();
+		for (const [key, value] of Object.entries(entries))
+		{
+			this.memoryStorage.backing.set(key, value);
+		}
+	}
+
+	/**
+	 * Server has acknowledged this save (download, upload,
+	 * or identical): keep it in memory and clear every
+	 * `rpg:` save key from localStorage. The map-collapsed
+	 * UI preference is not a save and stays; SPA login keys
+	 * and sync metadata are not `rpg:` and stay.
+	 */
+	private enterAccountMode(entries: SaveEntries): void
+	{
+		this.setMemoryEntries(entries);
+		this.accountMode = true;
+		const existing: string[] = [];
+		for (let i = 0; i < this.backing.length; i++)
+		{
+			const key = this.backing.key(i);
+			if (key !== null && key.startsWith("rpg:")
+				&& key !== "rpg:ui:map-collapsed")
+			{
+				existing.push(key);
+			}
+		}
+		for (const key of existing)
+		{
+			this.backing.removeItem(key);
+		}
+	}
+
+	/** Logout/401: drop the in-memory account save; guest
+	 * play writes fresh local entries, cleared save stays
+	 * only in the account database. */
+	private exitAccountMode(): void
+	{
+		this.accountMode = false;
+		this.memoryStorage.backing.clear();
+	}
+
 	/**
 	 * Reconcile local vs account save. Await this BEFORE the
 	 * game reads its saves; a download then needs no reload.
@@ -305,6 +450,7 @@ export class AccountSync
 		const auth = this.readAuth();
 		if (auth === null)
 		{
+			this.exitAccountMode();
 			this.identity = null;
 			this.activeApiKey = null;
 			this.setStatus("guest",
@@ -349,7 +495,7 @@ export class AccountSync
 		this.identity = { userId: account.userId, username: account.username };
 		this.knownRevision = account.revision;
 		const meta = this.readMeta();
-		const local = collectEntries(this.backing);
+		const local = this.currentEntries();
 		const localHash = hashEntries(local);
 		const hasLocal = Object.keys(local).length > 0;
 
@@ -386,6 +532,7 @@ export class AccountSync
 				lastSyncedAt: this.now().toISOString(),
 				localUpdatedAt: meta.localUpdatedAt,
 			});
+			this.enterAccountMode(local);
 			this.setSynced(account.username, account.revision);
 			return "synced";
 		}
@@ -411,6 +558,7 @@ export class AccountSync
 					lastSyncedAt: null,
 					localUpdatedAt: meta.localUpdatedAt,
 				});
+				this.enterAccountMode({});
 				this.setSynced(account.username, 0);
 				return "synced";
 			}
@@ -494,7 +642,7 @@ export class AccountSync
 		this.cancelScheduledFlush();
 		const run = (async () =>
 		{
-			const local = collectEntries(this.backing);
+			const local = this.currentEntries();
 			if (Object.keys(local).length === 0)
 			{
 				// Nothing to upload; an empty bundle is not a
@@ -559,7 +707,7 @@ export class AccountSync
 			this.applyAccount(account, pending.accountEntries, "conflict");
 			return true;
 		}
-		const local = collectEntries(this.backing);
+		const local = this.currentEntries();
 		if (Object.keys(local).length === 0)
 		{
 			return false;
@@ -603,6 +751,7 @@ export class AccountSync
 	/** Stop syncing (logout). The local save stays playable. */
 	stop(): void
 	{
+		this.exitAccountMode();
 		this.stopped = true;
 		this.cancelScheduledFlush();
 		this.identity = null;
@@ -697,6 +846,7 @@ export class AccountSync
 	{
 		// Stale/revoked key. Do not clear the SPA's keys -
 		// session restore owns that - just stop syncing.
+		this.exitAccountMode();
 		this.identity = null;
 		this.activeApiKey = null;
 		this.setStatus("error",
@@ -720,7 +870,7 @@ export class AccountSync
 		context: "start" | "conflict",
 	): void
 	{
-		applyEntries(this.backing, entries ?? {});
+		this.enterAccountMode(entries ?? {});
 		const meta = this.readMeta();
 		this.writeMeta({
 			userId: account.userId,
@@ -842,9 +992,10 @@ export class AccountSync
 				lastSyncedAt: this.now().toISOString(),
 				localUpdatedAt: meta.localUpdatedAt,
 			});
+			this.enterAccountMode(this.currentEntries());
 			this.setSynced(body.username, body.revision);
 			// Changed again while the PUT was in flight?
-			if (hashEntries(collectEntries(this.backing)) !== sentHash)
+			if (hashEntries(this.currentEntries()) !== sentHash)
 			{
 				this.setStatus("pending",
 					"Save changes waiting to sync…",
@@ -881,12 +1032,13 @@ export class AccountSync
 					lastSyncedAt: this.now().toISOString(),
 					localUpdatedAt: meta.localUpdatedAt,
 				});
+				this.enterAccountMode(local);
 				this.setSynced(account.username, account.revision);
 				return true;
 			}
 			await this.raiseConflict(
 				"concurrent", account, accountEntries,
-				collectEntries(this.backing), this.readMeta());
+				this.currentEntries(), this.readMeta());
 			return false;
 		}
 		if (result.kind === "auth")
@@ -1024,33 +1176,39 @@ export function wrapSaveStorage(
 		sync.notifyLocalChange();
 		return value;
 	};
+	// Confirmed account save: live entries are in memory and
+	// localStorage save keys are cleared, so every read/write
+	// delegates to the in-memory storage. Guest/unsynced:
+	// the localStorage backing, exactly as before.
+	const target = (): SaveStorage =>
+		sync.isAccountMode() ? sync.memoryStorage : inner;
 	return {
-		characterNames: () => inner.characterNames(),
-		charactersWithRuns: () => inner.charactersWithRuns(),
-		characterExists: (name) => inner.characterExists(name),
-		runExists: (name) => inner.runExists(name),
-		deleteCharacter: (name) => changed(inner.deleteCharacter(name)),
-		clearRun: (name) => changed(inner.clearRun(name)),
-		clearAllRuns: () => changed(inner.clearAllRuns()),
-		townExists: () => inner.townExists(),
-		resetTown: () => changed(inner.resetTown()),
-		npcRegistryCount: () => inner.npcRegistryCount(),
-		clearNpcRegistry: () => changed(inner.clearNpcRegistry()),
-		readSettings: () => inner.readSettings(),
-		writeSettings: (json) => changed(inner.writeSettings(json)),
-		readCharacter: (name) => inner.readCharacter(name),
+		characterNames: () => target().characterNames(),
+		charactersWithRuns: () => target().charactersWithRuns(),
+		characterExists: (name) => target().characterExists(name),
+		runExists: (name) => target().runExists(name),
+		deleteCharacter: (name) => changed(target().deleteCharacter(name)),
+		clearRun: (name) => changed(target().clearRun(name)),
+		clearAllRuns: () => changed(target().clearAllRuns()),
+		townExists: () => target().townExists(),
+		resetTown: () => changed(target().resetTown()),
+		npcRegistryCount: () => target().npcRegistryCount(),
+		clearNpcRegistry: () => changed(target().clearNpcRegistry()),
+		readSettings: () => target().readSettings(),
+		writeSettings: (json) => changed(target().writeSettings(json)),
+		readCharacter: (name) => target().readCharacter(name),
 		writeCharacter: (name, json) =>
-			changed(inner.writeCharacter(name, json)),
-		readRun: (name) => inner.readRun(name),
-		writeRun: (name, json) => changed(inner.writeRun(name, json)),
-		deleteRun: (name) => changed(inner.deleteRun(name)),
-		readTown: () => inner.readTown(),
-		writeTown: (json) => changed(inner.writeTown(json)),
-		readNpc: (id) => inner.readNpc(id),
-		writeNpc: (id, json) => changed(inner.writeNpc(id, json)),
-		npcIds: () => inner.npcIds(),
-		deleteNpc: (id) => changed(inner.deleteNpc(id)),
+			changed(target().writeCharacter(name, json)),
+		readRun: (name) => target().readRun(name),
+		writeRun: (name, json) => changed(target().writeRun(name, json)),
+		deleteRun: (name) => changed(target().deleteRun(name)),
+		readTown: () => target().readTown(),
+		writeTown: (json) => changed(target().writeTown(json)),
+		readNpc: (id) => target().readNpc(id),
+		writeNpc: (id, json) => changed(target().writeNpc(id, json)),
+		npcIds: () => target().npcIds(),
+		deleteNpc: (id) => changed(target().deleteNpc(id)),
 		backupCorrupt: (kind, name, json) =>
-			changed(inner.backupCorrupt(kind, name, json)),
+			changed(target().backupCorrupt(kind, name, json)),
 	};
 }
