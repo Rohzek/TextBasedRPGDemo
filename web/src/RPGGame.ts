@@ -1,4 +1,5 @@
 import { Game } from "./game/Game.js";
+import { Town } from "./game/town/Town.js";
 import type { GameIO } from "./util/GameIO.js";
 import { Rng } from "./util/Rng.js";
 import { SeedHash } from "./util/SeedHash.js";
@@ -38,6 +39,10 @@ export class RPGGame {
 				return;
 			}
 			Rng.seed(seed);
+			// A word seed also names a brand-new town
+			// (?seed=Meadowhelm); an existing town is never
+			// renamed. Numeric seeds clear it.
+			Town.setSeedTownName(SeedHash.townNameFromSeed(opts.seed));
 		}
 
 		const io = RPGGame.io();

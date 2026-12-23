@@ -11,7 +11,7 @@ import { Spells } from "../src/game/magic/Spells.js";
 import { DynamicText, Tier } from "../src/util/DynamicText.js";
 import { JavaRandom } from "../src/util/JavaRandom.js";
 import { Rng } from "../src/util/Rng.js";
-import { SeedHash, parseSeed, seedFromString } from "../src/util/SeedHash.js";
+import { SeedHash, parseSeed, seedFromString, townNameFromSeed } from "../src/util/SeedHash.js";
 import { Settings } from "../src/util/Settings.js";
 import { Units } from "../src/util/Units.js";
 import { MemorySaveStorage, Storage } from "../src/util/savegame/SaveStorage.js";
@@ -159,6 +159,51 @@ describe("SeedHash (FNV-1a 64 word seeds)", () =>
 	{
 		assert.equal(parseSeed(""), null);
 		assert.equal(parseSeed("   "), null);
+	});
+
+	// Word seed -> town name vectors, identical to the Java
+	// SeedHashTest table; change one side, change both.
+	test("townNameFromSeed names the town", () =>
+	{
+		assert.equal(townNameFromSeed("Meadowhelm"), "Meadowhelm");
+		assert.equal(townNameFromSeed("meadowhelm"), "Meadowhelm");
+		assert.equal(townNameFromSeed("MEADOWHELM"), "Meadowhelm");
+		assert.equal(townNameFromSeed("  meadowhelm  "), "Meadowhelm");
+		assert.equal(townNameFromSeed("Ember Fall"), "Ember Fall");
+		assert.equal(townNameFromSeed("ember   fall"), "Ember Fall");
+		assert.equal(townNameFromSeed("ember-fall"), "Ember-Fall");
+		// Mixed case is typed with intent and preserved.
+		assert.equal(townNameFromSeed("McDonald"), "McDonald");
+		assert.equal(townNameFromSeed("MeadowHelm"), "MeadowHelm");
+		assert.equal(townNameFromSeed("o'brien"), "O'Brien");
+		assert.equal(townNameFromSeed("don't"), "Don't");
+		assert.equal(townNameFromSeed("café"), "Café");
+		assert.equal(townNameFromSeed("abcdefghijklmnopqrstuvwx"),
+			"Abcdefghijklmnopqrstuvwx");
+		assert.equal(SeedHash.townNameFromSeed("meadowhelm"), "Meadowhelm");
+	});
+
+	test("townNameFromSeed rejects unsuitable seeds", () =>
+	{
+		// Numeric seeds keep the generated name, huge ones included.
+		assert.equal(townNameFromSeed("42"), null);
+		assert.equal(townNameFromSeed("-42"), null);
+		assert.equal(townNameFromSeed("99999999999999999999999"), null);
+		assert.equal(townNameFromSeed(null), null);
+		assert.equal(townNameFromSeed(""), null);
+		assert.equal(townNameFromSeed("   "), null);
+		assert.equal(townNameFromSeed("a"), null);
+		// Symbols, digits, and stray punctuation seed the run but
+		// do not get on the town sign.
+		assert.equal(townNameFromSeed("Meadowhelm!"), null);
+		assert.equal(townNameFromSeed("42abc"), null);
+		assert.equal(townNameFromSeed("meadow_helm"), null);
+		assert.equal(townNameFromSeed("-Meadowhelm"), null);
+		assert.equal(townNameFromSeed("Meadowhelm-"), null);
+		assert.equal(townNameFromSeed("ember--fall"), null);
+		assert.equal(townNameFromSeed("ember - fall"), null);
+		// One past the 24-character cap.
+		assert.equal(townNameFromSeed("abcdefghijklmnopqrstuvwxy"), null);
 	});
 });
 

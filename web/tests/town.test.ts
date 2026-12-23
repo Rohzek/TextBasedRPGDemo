@@ -15,6 +15,7 @@ import { TownName } from "../src/game/town/TownName.js";
 import { TownNpc } from "../src/game/town/TownNpc.js";
 import type { GameIO } from "../src/util/GameIO.js";
 import { Rng } from "../src/util/Rng.js";
+import { townNameFromSeed } from "../src/util/SeedHash.js";
 import { Settings } from "../src/util/Settings.js";
 import { MemorySaveStorage, Storage } from "../src/util/savegame/SaveStorage.js";
 
@@ -358,4 +359,38 @@ test("settings unlisted commands", async () => {
   Settings.setSpeed("normal");
   Settings.setDynamic("on");
   Settings.setUnits("imperial");
+});
+
+// A word seed names a brand-new town (?seed=Meadowhelm founds
+// Meadowhelm) but never renames an existing one. Numeric seeds
+// leave the generated name standing. Mirrors Java SeedTownNameTest.
+test("word seed names a fresh town, never renames an existing one", () => {
+  const storage = new MemorySaveStorage();
+  Storage.current = storage;
+  try {
+    Town.setSeedTownName(townNameFromSeed("meadowhelm"));
+    const fresh = Town.load();
+    assert.equal(fresh.name, "Meadowhelm");
+    // Gravestones seed off the town name, so they follow it.
+    assert.deepEqual(fresh.gravestones, Town.randomGravestones("Meadowhelm"));
+    fresh.save();
+
+    // Existing stored town: a different seed does not rename it.
+    Town.setSeedTownName(townNameFromSeed("Ember Fall"));
+    assert.equal(Town.load().name, "Meadowhelm");
+
+    // Town reset deletes the stored town; the next load founds
+    // anew under the seed's name.
+    assert.equal(storage.resetTown(), true);
+    assert.equal(Town.load().name, "Ember Fall");
+
+    // Numeric seed: generated name, not "42".
+    storage.resetTown();
+    Town.setSeedTownName(townNameFromSeed("42"));
+    const numeric = Town.load();
+    assert.notEqual(numeric.name, "42");
+    assert.equal(numeric.gravestones.length, 6);
+  } finally {
+    Town.setSeedTownName(null);
+  }
 });

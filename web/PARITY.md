@@ -4,7 +4,7 @@ Feature freeze: the web port matches the downloadable game, plus word
 seeds in both. Java is the reference implementation.
 
 ## Evidence
-- 93/93 web tests (`cd web && npm test`): JavaRandom seeded vectors
+- 96/96 web tests (`cd web && npm test`): JavaRandom seeded vectors
   generated from OpenJDK 17, SeedHash FNV-1a vectors, dungeon
   generation properties over 1000 seeds, currency exactness/change,
   save/load + run/town/registry roundtrips with exact JSON shapes,
@@ -48,7 +48,10 @@ seeds in both. Java is the reference implementation.
   pauses (Continue button), screen clears, tap buttons for
   menus/directions/services/combat, mobile layout, aria-live.
 - Seeds: numeric and word seeds, `?seed=` shareable link + copy
-  button; identical hash + Random sequence as Java.
+  button; identical hash + Random sequence as Java. A word seed
+  also names a brand-new town (fresh/reset only, never renames an
+  existing town, numeric keeps generated), identical
+  sanitize/capitalize vectors in both test suites.
 - Saves: same JSON shapes as .char/.run/town.json/npcs/settings in
   localStorage (`rpg:` keys); export/import bundle in toolbar.
 

@@ -29,7 +29,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
   value, matching `--seed` in the downloadable app. When a seed is in
   the URL, the toolbar shows it with a **Copy seed link** button for
   sharing that exact run. No seed parameter means an unseeded run,
-  same as launching the jar without `--seed`.
+  same as launching the jar without `--seed`. A word seed also names
+  a brand-new town: `?seed=Meadowhelm` founds Meadowhelm (existing
+  stored town keeps its name; resetting the town lets the seed name
+  the new one; numeric seeds keep the generated name).
 - `?combat-test` — the original spawn-any-enemy combat test loop,
   same as `--combat-test`.
 

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import com.rohzek.rpg.game.Game;
+import com.rohzek.rpg.game.town.Town;
 import com.rohzek.rpg.util.AppPaths;
 import com.rohzek.rpg.util.ConsoleIO;
 import com.rohzek.rpg.util.GameIO;
@@ -64,7 +65,13 @@ public class RPGGame
 				}
 				try
 				{
-					Rng.seed(SeedHash.parseSeed(args[++i]));
+					String seedText = args[++i];
+					Rng.seed(SeedHash.parseSeed(seedText));
+					// A word seed also names a brand-new town
+					// (--seed Meadowhelm); an existing town is
+					// never renamed. Numeric seeds clear it.
+					Town.setSeedTownName(
+							SeedHash.townNameFromSeed(seedText));
 				} catch (IllegalArgumentException e)
 				{
 					System.out.println(e.getMessage() + " (try --help)");
@@ -85,6 +92,8 @@ public class RPGGame
 				System.out.println("Usage: java -jar TextBasedRPGDemo.jar [--seed <seed>] [--home <path>] [--combat-test]");
 				System.out.println("--seed takes a number (--seed 42) or a word (--seed Meadowhelm);");
 				System.out.println("the same seed makes the same run, here and in the web version.");
+				System.out.println("A word seed also names a brand-new town: --seed Meadowhelm");
+				System.out.println("founds Meadowhelm (an existing town keeps its name).");
 				System.out.println("Saves and settings live next to the jar unless --home says otherwise.");
 				return;
 			default:
