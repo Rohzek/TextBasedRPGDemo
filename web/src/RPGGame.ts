@@ -31,12 +31,14 @@ export class RPGGame {
 		RPGGame.currentIO = newIO;
 	}
 
-	public static async main(opts?: { seed?: string; combatTest?: boolean }): Promise<void> {
+	/** True when the game ran and the player quit (web: go home);
+	 *  false when it never started (empty seed). */
+	public static async main(opts?: { seed?: string; combatTest?: boolean }): Promise<boolean> {
 		if (opts?.seed !== undefined) {
 			const seed = SeedHash.parseSeed(opts.seed);
 			if (seed === null) {
 				await Typewriter.Type("That seed is empty -- pick a word or a number, or leave it off.");
-				return;
+				return false;
 			}
 			Rng.seed(seed);
 			// A word seed also names a brand-new town
@@ -54,6 +56,7 @@ export class RPGGame {
 		io.clearScreen();
 		await new Game(io, saves, opts?.combatTest ?? false).StartGame();
 		await RPGGame.farewell(io);
+		return true;
 	}
 
 	/**

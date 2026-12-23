@@ -55,10 +55,17 @@ async function start(): Promise<void> {
 	await sync.start();
 	gameStarted = true;
 
-	await RPGGame.main({
+	const played = await RPGGame.main({
 		seed: seed ?? undefined,
 		combatTest,
 	});
+	if (played)
+	{
+		// Quitting at the main menu leaves the game: back to the
+		// site home page (this page lives at /rpg/). The farewell
+		// pause already let "Thanks for playing!" be read.
+		window.location.assign("../");
+	}
 }
 
 function toneFor(state: SyncState): SyncStatusTone {
