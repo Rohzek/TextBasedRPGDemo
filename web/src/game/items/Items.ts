@@ -234,7 +234,68 @@ export class Items
 					new Weapon("Greataxe", 30.0, 7.0, "1d12", Weapon.DamageType.SLASHING,
 							Weapon.Enchantment.NONE, 2, false),
 					new Weapon("Light Crossbow", 25.0, 5.0, "1d8", Weapon.DamageType.PIERCING,
-							Weapon.Enchantment.NONE, 2, false)];
+							Weapon.Enchantment.NONE, 2, false),
+					// Woods + cooking (0.5.0 part B; behavior in items/Gear.ts,
+					// recipes in game/cooking/Cooking.ts, foraging/hunting in
+					// game/woods/). Catalog rows must live here or saves drop
+					// them (Load rebuilds the pack by exact name). Values are
+					// in gp like everything else: produce is copper-cheap,
+					// pelts are the woods' real income, dishes stay under a
+					// Lesser Potion of Healing (3 gp) so cooking supplements
+					// potions instead of replacing them.
+					// Ingredients (foraged in the woods; Erika's inn and Rose
+					// stock some -- see Gear.INN_FOOD / Gear.vendorGear).
+					new Item("Bell Pepper", 0.05, 0.3),
+					new Item("Onion", 0.03, 0.3),
+					new Item("Tomato", 0.04, 0.3),
+					new Item("Wild Berries", 0.05, 0.2),
+					new Item("Crisp Apple", 0.04, 0.3),
+					new Item("Wild Herbs", 0.08, 0.1),
+					new Item("Wild Mushrooms", 0.06, 0.3),
+					new Item("Honeycomb", 0.15, 0.5),
+					new Item("Duck Egg", 0.05, 0.2),
+					new Item("Sack of Flour", 0.1, 2.0),
+					// Spice Kit: charge-based like the Healer's Kit (10 uses);
+					// one charge seasons one dish that calls for spice.
+					new Item("Spice Kit", 1.5, 1.0, 10),
+					// A found/bought card teaches one unknown recipe when used
+					// (Cooking.useRecipeCard); specific recipes are also taught
+					// by conversation or bought by name -- see INTEGRATION-B.md.
+					new Item("Weathered Recipe Card", 0.5, 0.1),
+					// Raw meat (hunted; cook it or sell it -- Rose buys it).
+					new Item("Rabbit Meat", 0.3, 1.0),
+					new Item("Venison", 0.8, 3.0),
+					new Item("Boar Meat", 0.7, 3.0),
+					new Item("Fox Meat", 0.2, 1.0),
+					new Item("Bear Meat", 1.2, 4.0),
+					new Item("Wolf Meat", 0.4, 2.0),
+					new Item("Duck Meat", 0.4, 1.0),
+					new Item("Pheasant Meat", 0.5, 1.0),
+					new Item("Squirrel Meat", 0.15, 0.5),
+					new Item("Raccoon Meat", 0.25, 1.0),
+					// Pelts/hides/feathers (hunted; Rose buys them -- the
+					// woods' steady income, deliberately below dungeon loot).
+					new Item("Rabbit Pelt", 0.5, 0.5),
+					new Item("Deer Hide", 2.0, 3.0),
+					new Item("Boar Hide", 1.5, 3.0),
+					new Item("Fox Pelt", 3.0, 1.0),
+					new Item("Bear Pelt", 8.0, 6.0),
+					new Item("Wolf Pelt", 4.0, 2.0),
+					new Item("Duck Feathers", 0.4, 0.3),
+					new Item("Pheasant Feathers", 0.8, 0.3),
+					new Item("Squirrel Pelt", 0.4, 0.3),
+					new Item("Raccoon Pelt", 1.2, 1.0),
+					// Cooked dishes (game/cooking/Cooking.ts RECIPES): eat to
+					// heal plus a small timed buff. Not vendor/loot stock.
+					new Item("Special Sauce", 1.2, 1.0),
+					new Item("Campfire Roast", 0.6, 1.0),
+					new Item("Hunter's Stew", 0.9, 1.5),
+					new Item("Roast Venison", 1.4, 2.0),
+					new Item("Pepper Skillet", 0.7, 1.0),
+					new Item("Berry Honey Cake", 0.8, 1.0),
+					new Item("Mushroom Omelette", 0.7, 0.8),
+					new Item("Herb-Glazed Duck", 1.0, 1.2),
+					new Item("Tomato Herb Soup", 0.5, 1.0)];
 
 	private constructor()
 	{

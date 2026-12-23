@@ -2,6 +2,7 @@ import type { Character } from "./character/Character.js";
 import { characterSnapshot } from "./CharacterSnapshot.js";
 import type { Enemy } from "./enemies/Enemy.js";
 import { Gear } from "./items/Gear.js";
+import { Cooking } from "./cooking/Cooking.js";
 import type { Item } from "./items/Item.js";
 import { ItemPotion } from "./items/ItemPotion.js";
 import { Items } from "./items/Items.js";
@@ -684,7 +685,7 @@ export class Combat
 		}
 
 		await Typewriter.Type("\nRolling for attack.");
-		let roll = this.character.stats.core.GetAttackRoll();
+		let roll = this.character.stats.core.GetAttackRoll() + Cooking.attackBonus({version:1 as const,knownRecipes:this.character.knownRecipes,buff:this.character.dishBuff});
 		if (this.inspirationPending)
 		{
 			this.inspirationPending = false;
@@ -1358,6 +1359,19 @@ export class Combat
 				return;
 			}
 		}
+		// Troll regeneration (0.5.0): heals at the start of its
+		// turn, never above the HP it started the fight with.
+		// Burn above can still outpace it; so can focused damage.
+		if (this.enemy.regenPerTurn > 0 && this.enemy.hp > 0
+			&& this.enemy.hp < this.enemyStartHp)
+		{
+			const regen = Math.min(this.enemy.regenPerTurn,
+				this.enemyStartHp - this.enemy.hp);
+			this.enemy.hp += regen;
+			await Typewriter.Type("\n" + this.enemy.name
+				+ "'s wounds knit closed. It regenerates " + regen
+				+ " HP. (" + this.enemy.hp + " HP left.)", Style.ENEMY);
+		}
 		// Poison ticks while you fight (antitoxin/rest/Mousey cure).
 		if (this.character.poisoned && this.character.health.current > 0)
 		{
@@ -1435,10 +1449,10 @@ export class Combat
 			await Typewriter.Type("\n" + this.enemy.name + " casts " + this.enemy.cantripName + ".",
 				Style.ENEMY);
 			const attack = Rng.roll("d20") + this.enemy.spellAttackBonus;
-			if (attack >= this.character.ac + this.shieldBonus)
+			if (attack >= this.character.ac + this.shieldBonus + Cooking.acBonus({version:1 as const,knownRecipes:this.character.knownRecipes,buff:this.character.dishBuff}))
 			{
 				const damage = Math.max(1, Rng.roll(this.enemy.cantripDice) + 2);
-				this.character.health.Remove(damage);
+				{ const cs={version:1 as const,knownRecipes:this.character.knownRecipes,buff:this.character.dishBuff}; const ab=Cooking.absorbDamage(cs,damage); this.character.dishBuff=cs.buff; if(ab.absorbed>0){await Typewriter.Type('Your meal\'s warmth absorbs '+ab.absorbed+' damage.',Style.HEALING);} this.character.health.Remove(ab.remaining); }
 				await Typewriter.Type("It hits you for " + damage + ".", Style.DAMAGE_TAKEN);
 			} else
 			{
@@ -1456,7 +1470,7 @@ export class Combat
 		const roll = Rng.roll("d20") + this.enemy.attackBonus - penalty;
 		await Typewriter.Type("Got: " + roll
 			+ (penalty > 0 ? " (hindered -" + penalty + ")" : ""));
-		if (roll >= this.character.ac + this.shieldBonus)
+		if (roll >= this.character.ac + this.shieldBonus + Cooking.acBonus({version:1 as const,knownRecipes:this.character.knownRecipes,buff:this.character.dishBuff}))
 		{
 			await Typewriter.Type("\n" + this.enemy.name + " attacks with " + act.name, Style.ENEMY);
 			let damage = Math.max(1, Rng.roll(act.hit) + this.enemy.damageBonus);
@@ -1478,7 +1492,7 @@ export class Combat
 					+ (this.enemy.smiteNecrotic ? "dark, necrotic" : "radiant") + " light. +"
 					+ smite + " damage.", Style.ENEMY);
 			}
-			this.character.health.Remove(damage);
+			{ const cs={version:1 as const,knownRecipes:this.character.knownRecipes,buff:this.character.dishBuff}; const ab=Cooking.absorbDamage(cs,damage); this.character.dishBuff=cs.buff; if(ab.absorbed>0){await Typewriter.Type('Your meal\'s warmth absorbs '+ab.absorbed+' damage.',Style.HEALING);} this.character.health.Remove(ab.remaining); }
 			await Typewriter.Type("Hits you for " + damage, Style.DAMAGE_TAKEN);
 			// Venomous bites: gnolls and mimics sometimes poison.
 			if (!this.character.poisoned

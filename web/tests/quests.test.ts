@@ -185,19 +185,21 @@ test("board refresh on boss milestone", () => {
   assert.notDeepEqual(town.questBoard.map((q) => q.id), before);
 });
 
-test("v4 save migrates; v7 roundtrip preserves quest + Skye state", () => {
+test("v4 save migrates; v8 roundtrip preserves quest + Skye state", () => {
   const fresh = new Town();
   fresh.name = "Meadowhelm";
-  const v5 = JSON.parse(fresh.toJson()) as Record<string, unknown>;
-  assert.equal(v5["version"], 7);
-  const v4: Record<string, unknown> = { ...v5, version: 4 };
+  const v8 = JSON.parse(fresh.toJson()) as Record<string, unknown>;
+  assert.equal(v8["version"], 8);
+  const v4: Record<string, unknown> = { ...v8, version: 4 };
   for (const key of ["quest_board", "active_quests", "quest_completions",
     "quest_serial", "small_opinion_seen", "skye_stock", "skye_stock_from",
-    "skye_till", "animals", "rooftop_searched"]) {
+    "skye_till", "animals", "rooftop_searched",
+    "features_updated", "layout", "mayor", "home", "time"]) {
     delete v4[key];
   }
   const npcs = { ...(v4["npcs"] as Record<string, unknown>) };
-  delete npcs["SKYE"];
+  delete npcs["Skye"];
+  delete npcs["Liefling"];
   v4["npcs"] = npcs;
   const migrated = Town.fromJson(JSON.stringify(v4));
   assert.equal(migrated.name, "Meadowhelm");
@@ -205,6 +207,10 @@ test("v4 save migrates; v7 roundtrip preserves quest + Skye state", () => {
   assert.deepEqual(migrated.skyeStock, ["Lesser Potion of Healing"]);
   assert.equal(migrated.questBoard.length, Quests.BOARD_SIZE);
   assert.ok(migrated.stockQuantity("Bottle of Cheap Wine") > 0);
+  // Pre-0.5.0 town: legacy layout until the opt-in feature update.
+  assert.equal(migrated.needsFeatureUpdate(), true);
+  assert.equal(migrated.layout.legacy, true);
+  assert.equal(JSON.parse(migrated.toJson())["version"], 8);
 
   const town = townWithPosting("skye-slay");
   const testa = character("Testa");

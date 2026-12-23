@@ -60,6 +60,17 @@ export class Enemy
 	public healSpellDice: string | null = null;
 	public spellAttackBonus = 2;
 	public spellUses = 0;
+	/**
+	 * 0.5.0 tiers: first floor this roster enemy appears on. Its
+	 * authored stats are its debut-floor stats; EnemyFactory scales
+	 * by depth past debut, so old roster (minFloor 1) scales exactly
+	 * as before. Derived from the roster on reconstruct, never saved.
+	 */
+	public minFloor = 1;
+	/** Loot richness 0 (kobold) .. 5 (dragon); see RandomizeInventory. */
+	public lootTier = 0;
+	/** HP regained at the start of its combat turn (troll: 3). */
+	public regenPerTurn = 0;
 	public stats: Core;
 	public speed = 30;
 	public actions: EAction[];
@@ -122,6 +133,9 @@ export class Enemy
 		copied.healSpellDice = this.healSpellDice;
 		copied.spellAttackBonus = this.spellAttackBonus;
 		copied.spellUses = this.spellUses;
+		copied.minFloor = this.minFloor;
+		copied.lootTier = this.lootTier;
+		copied.regenPerTurn = this.regenPerTurn;
 		return copied;
 	}
 
@@ -143,18 +157,50 @@ export class Enemy
 			this.inventory.copper += Rng.nextInt(300);
 			this.inventory.items.push(
 				Items.ITEMS[Rng.nextInt(Items.ITEMS.length)].copy());
-		} else if (base.toLowerCase() === "hobgoblin" || base.toLowerCase() === "gnoll")
+		} else
 		{
-			this.inventory.electrum += Rng.nextInt(6);
-			this.inventory.silver += Rng.nextInt(200);
-			this.inventory.copper += Rng.nextInt(300);
-		} else if (base.toLowerCase() === "kobold" || base.toLowerCase() === "goblin")
-		{
-			this.inventory.electrum += Rng.nextInt(3);
-			this.inventory.silver += Rng.nextInt(50);
-			this.inventory.copper += Rng.nextInt(100);
+			// Coin by loot tier. Tiers 0-1 are the pre-0.5.0 amounts
+			// (kobold/goblin, hobgoblin/gnoll) unchanged; deeper
+			// tiers pay for the harder fight. Exact coins, never
+			// condensed, same as everywhere else.
+			switch (this.lootTier)
+			{
+			case 0:
+				this.inventory.electrum += Rng.nextInt(3);
+				this.inventory.silver += Rng.nextInt(50);
+				this.inventory.copper += Rng.nextInt(100);
+				break;
+			case 1:
+				this.inventory.electrum += Rng.nextInt(6);
+				this.inventory.silver += Rng.nextInt(200);
+				this.inventory.copper += Rng.nextInt(300);
+				break;
+			case 2:
+				this.inventory.gold += Rng.nextInt(8);
+				this.inventory.electrum += Rng.nextInt(10);
+				this.inventory.silver += Rng.nextInt(200);
+				this.inventory.copper += Rng.nextInt(200);
+				break;
+			case 3:
+				this.inventory.gold += Rng.nextInt(20);
+				this.inventory.electrum += Rng.nextInt(15);
+				this.inventory.silver += Rng.nextInt(300);
+				this.inventory.copper += Rng.nextInt(100);
+				break;
+			case 4:
+				this.inventory.platinum += Rng.nextInt(2);
+				this.inventory.gold += Rng.nextInt(40);
+				this.inventory.electrum += Rng.nextInt(20);
+				this.inventory.silver += Rng.nextInt(300);
+				break;
+			default:
+				this.inventory.platinum += Rng.nextInt(4);
+				this.inventory.gold += Rng.nextInt(80);
+				this.inventory.electrum += Rng.nextInt(30);
+				this.inventory.silver += Rng.nextInt(400);
+				break;
+			}
 		}
-
 		// The one weapon it was actually wielding may drop.
 		if (this.actions.length > 0 && Rng.nextInt(100) < 35)
 		{
@@ -167,7 +213,12 @@ export class Enemy
 
 		if (Rng.nextInt(100) < 40)
 		{
-			this.inventory.items.push(Items.LESSER_POTION_OF_HEALING.copy());
+			// Potion tier follows loot tier; tiers 0-2 keep the
+			// lesser potion they always dropped.
+			const potion = this.lootTier >= 5 ? Items.POTION_OF_HEALING
+				: this.lootTier >= 3 ? Items.SMALL_POTION_OF_HEALING
+				: Items.LESSER_POTION_OF_HEALING;
+			this.inventory.items.push(potion.copy());
 		}
 
 		// Adventuring gear drops: what a delver-eater had in its
@@ -175,7 +226,7 @@ export class Enemy
 		// thrown vials); the deep stuff stays in loot/vendor pools.
 		if (Rng.nextInt(100) < 30)
 		{
-			const pool = Gear.lootGear(2).filter(def => def.kind !== "weapon");
+			const pool = Gear.lootGear(this.lootTier <= 1 ? 2 : 3).filter(def => def.kind !== "weapon");
 			const def = pool[Rng.nextInt(pool.length)];
 			const item = Items.byName(def.name);
 			if (item !== null)
@@ -199,6 +250,12 @@ export namespace Enemy
 		KOBOLD: "KOBOLD",
 		GNOLL: "GNOLL",
 		HUMANOID: "HUMANOID",
+		UNDEAD: "UNDEAD",
+		BEAST: "BEAST",
+		GIANT: "GIANT",
+		MONSTROSITY: "MONSTROSITY",
+		DRAGON: "DRAGON",
+		OOZE: "OOZE",
 	} as const;
 	export type EnemyType = (typeof EnemyType)[keyof typeof EnemyType];
 }

@@ -11,6 +11,7 @@ import { DungeonDialogue } from "../src/game/npc/DungeonDialogue.js";
 import { NpcRegistry } from "../src/game/npc/NpcRegistry.js";
 import { Town } from "../src/game/town/Town.js";
 import { TownConversation } from "../src/game/town/TownConversation.js";
+import { TownMap } from "../src/game/town/TownMap.js";
 import { TownNpc } from "../src/game/town/TownNpc.js";
 import {
 	actionContextFromEngineChoices,
@@ -31,6 +32,40 @@ import type { ContextChoice } from "../src/util/GameIO.js";
  * fixtures shared with Java (DialogueTest asserts the same).
  */
 
+/**
+ * Scripted navigation for the seed-dealt town layout: a queued
+ * "@goto:<tile-id>" input is never sent to the game. Instead,
+ * each readLine returns the next BFS direction (over
+ * TownMap.exits, so whatever layout this town was dealt) from
+ * the tile whose header was printed last, until arrival; then
+ * the token is dropped and the real next input is returned.
+ * Fixed legacy walks (gate -east-> bank, north/west -> shop)
+ * no longer hold, so scripted town tests navigate this way.
+ */
+function townGotoStep(fromId: string, toId: string): string {
+	const queue: [string, string][] = [[fromId, ""]];
+	const seen = new Set<string>([fromId]);
+	while (queue.length > 0) {
+		const [id, first] = queue.shift() as [string, string];
+		for (const [direction, next] of TownMap.exits(TownMap.byId(id))) {
+			// House garden/orchard/interior are gated until bought;
+			// never route through them.
+			if (next.id !== toId && next.id.startsWith("home-")) {
+				continue;
+			}
+			const step = first === "" ? direction.label : first;
+			if (next.id === toId) {
+				return step;
+			}
+			if (!seen.has(next.id)) {
+				seen.add(next.id);
+				queue.push([next.id, step]);
+			}
+		}
+	}
+	throw new Error("no town path " + fromId + " -> " + toId);
+}
+
 class FakeIO {
 	public lines: string[] = [];
 	public actionsSeen: string[][] = [];
@@ -45,8 +80,36 @@ class FakeIO {
 		this.lines.push(message);
 	}
 
+	private gotoSteps = 0;
+
 	public async readLine(): Promise<string | null> {
+		while (this.inputs.length > 0 && this.inputs[0].startsWith("@goto:")) {
+			const target = this.inputs[0].slice("@goto:".length);
+			const current = this.currentTownTileId();
+			if (current === target) {
+				this.inputs.shift();
+				this.gotoSteps = 0;
+				continue;
+			}
+			if (++this.gotoSteps > 40) {
+				throw new Error("@goto:" + target + " stuck at " + current);
+			}
+			return townGotoStep(current, target);
+		}
 		return this.inputs.length > 0 ? (this.inputs.shift() as string) : null;
+	}
+
+	/** Tile id from the last printed "=== <tile> -- <town> ===" header. */
+	private currentTownTileId(): string {
+		for (let i = this.lines.length - 1; i >= 0; i--) {
+			const match = this.lines[i].match(/=== (.+) -- [^=]+ ===/);
+			const tile = match === null ? undefined
+				: TownMap.TILES.find((t) => t.name === match[1]);
+			if (tile !== undefined) {
+				return tile.id;
+			}
+		}
+		return "gate";
 	}
 
 	public clearScreen(): void {
@@ -343,7 +406,7 @@ async function runGame(inputs: string[]): Promise<FakeIO> {
 
 test("scripted town conversation, service shortcut, topic buttons", async () => {
 	const io = await runGame([...CREATE,
-		"east",
+		"@goto:bank",
 		"ask Elior about bank",
 		"1",
 		"2",
@@ -386,10 +449,12 @@ test("dead town NPC does not talk", async () => {
 	town.save();
 	Settings.showMap = true;
 	const io = new FakeIO([...CREATE,
-		"east", "talk to Elior", "ask Elior about bank",
+		"@goto:bank", "talk to Elior", "ask Elior about bank",
 		"save and quit", "quit"]);
 	RPGGame.setIO(io);
 	await RPGGame.main({ seed: "42" });
+	// Really standing in Elior's (empty) bank, not lost en route.
+	assert.match(io.transcript(), /Elior's Bank/);
 	assert.doesNotMatch(io.transcript(), /Talking with Elior/);
 	assert.equal(Town.load().dialogueVisitsFor(TownNpc.ELIOR, "Feed"), 0);
 });

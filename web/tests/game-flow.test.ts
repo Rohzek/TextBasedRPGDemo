@@ -4,6 +4,7 @@ import test from "node:test";
 import { RPGGame } from "../src/RPGGame.js";
 import { Character } from "../src/game/character/Character.js";
 import { Races } from "../src/game/character/race/Races.js";
+import { Town } from "../src/game/town/Town.js";
 import { MemorySaveStorage, Storage } from "../src/util/savegame/SaveStorage.js";
 
 /** Scripted fake IO: queued inputs, captured output/actions. Non-interactive (no pauses). */
@@ -119,9 +120,11 @@ test("manage saves: clear npc registry clears sheets, not dungeon runs", async (
 	await RPGGame.main({ seed: "clear-registry" });
 
 	const text = io.transcript();
-	assert.match(text, /NPC registry \(npcs\/ sheets\): 8 NPC\(s\)/);
+	// 8 seeded dungeon sheets + 8 town NPC sheets synced when the
+	// title screen loaded the town (incl. Mayor Liefling).
+	assert.match(text, /NPC registry \(npcs\/ sheets\): 16 NPC\(s\)/);
 	assert.doesNotMatch(text, /No dungeon runs in progress to clear/);
-	assert.match(text, /Cleared 8 NPC sheet\(s\)\./);
+	assert.match(text, /Cleared 16 NPC sheet\(s\)\./);
 	assert.match(text, /NPC registry \(npcs\/ sheets\): 0 NPC\(s\)/,
 		"count refreshes to 0 after clearing");
 	assert.equal(Storage.current.npcRegistryCount(), 0);
@@ -149,8 +152,59 @@ test("manage saves: other buttons still route to their own menus", async () =>
 	assert.match(text, /No town save yet -- nothing to reset\./);
 	assert.match(text, /No characters to delete\./);
 	assert.match(text, /Cancelled\. Everyone remembers everything/);
-	assert.equal(Storage.current.npcRegistryCount(), 1,
+	// The seeded town-rose sheet plus the other 7 town NPC sheets
+	// synced on title-screen town load; cancelling kept them all.
+	assert.equal(Storage.current.npcRegistryCount(), 8,
 		"cancelled registry clear keeps sheets");
+	assert.ok(Storage.current.npcIds().includes("town-liefling"),
+		"mayor sheet synced too: " + Storage.current.npcIds().join(","));
+});
+
+test("title menu: update town features offered only for old saves", async () =>
+{
+	Storage.current = new MemorySaveStorage();
+	// A pre-0.5.0 (v7) town document: no v8 fields, no mayor.
+	const fresh = new Town();
+	fresh.name = "Oldwick";
+	const json = JSON.parse(fresh.toJson()) as Record<string, unknown>;
+	json["version"] = 7;
+	for (const key of ["features_updated", "layout", "mayor", "home", "time"])
+	{
+		delete json[key];
+	}
+	delete (json["npcs"] as Record<string, unknown>)["Liefling"];
+	Storage.current.writeTown(JSON.stringify(json));
+
+	// Declining keeps the legacy town and the option on the menu.
+	let io = new FakeIO(["update town features", "cancel", "quit"]);
+	RPGGame.setIO(io);
+	await RPGGame.main({ seed: "old-town" });
+	assert.ok(io.actionsSeen.some(actions =>
+		actions.includes("update town features")),
+		"old save: update option on the title menu");
+	assert.match(io.transcript(), /does NOT touch/);
+	assert.match(io.transcript(), /No change\. The option stays/);
+	let stored = JSON.parse(Storage.current.readTown() ?? "{}") as
+		Record<string, unknown>;
+	assert.notEqual(stored["features_updated"], true,
+		"declined: town not updated behind the player's back");
+
+	// Accepting applies it once; the option then leaves the menu.
+	io = new FakeIO(["update town features", "yes update town", "quit"]);
+	RPGGame.setIO(io);
+	await RPGGame.main({ seed: "old-town" });
+	assert.match(io.transcript(), /gently rearranged/);
+	assert.match(io.transcript(), /Mayor Liefling/);
+	stored = JSON.parse(Storage.current.readTown() ?? "{}") as
+		Record<string, unknown>;
+	assert.equal(stored["version"], 8);
+	assert.equal(stored["features_updated"], true);
+	assert.equal(stored["name"], "Oldwick", "town keeps its name");
+	const lastTitle = [...io.actionsSeen].reverse()
+		.find(actions => actions.includes("new"));
+	assert.ok(lastTitle !== undefined
+		&& !lastTitle.includes("update town features"),
+		"updated town: option gone from the title menu");
 });
 
 test("empty seed is a friendly error, not a crash", async () =>

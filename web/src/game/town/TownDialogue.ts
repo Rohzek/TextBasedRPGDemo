@@ -315,6 +315,38 @@ export class TownDialogue {
               break;
           }
           break;
+        case TownNpc.LIEFLING:
+          switch (situation) {
+            case Situation.CAUGHT_STEALING:
+              text = "\"Hands where I can see them, {name}. I govern this "
+                + "town; I also count its silverware.\"";
+              break;
+            case Situation.DEFUSED:
+              text = "\"...Very well, {name}. The charter prefers mercy. "
+                + "My prices for deeds and upgrades, however, have opinions.\"";
+              break;
+            case Situation.DEAD_PLACE:
+              text = "The mayor's hall is quiet. Liefling is gone.";
+              break;
+            case Situation.LOW_OPINION:
+              text = "\"{name}. The town remembers, and so do I. "
+                + "Business is business, but it will cost you.\"";
+              break;
+            case Situation.NEW_FACE_AFTER_DEATH:
+              text = "\"{name}, is it? Welcome to {town}. I knew {lastDeath}. "
+                + "I keep the register; every name, spelled right.\"";
+              break;
+            case Situation.TRANSACTION:
+              text = "\"Recorded, {name}. The deed, the upgrade, the town "
+                + "itself -- all in order. Pleasure doing civic business.\"";
+              break;
+            default:
+              text = "\"{name}. Mayor Liefling, at your service. I sell "
+                + "the house plot, arrange upgrades, and I can move the "
+                + "whole town to a new layout -- free, any time, same name.\"";
+              break;
+          }
+          break;
         default:
           text = "\"{name}.\"";
           break;

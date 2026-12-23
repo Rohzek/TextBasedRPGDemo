@@ -30,6 +30,9 @@ import { TownDialogue } from "./town/TownDialogue.js";
 import { TownMap } from "./town/TownMap.js";
 import { TownNpc } from "./town/TownNpc.js";
 import { Quests } from "./quest/Quests.js";
+import { Woods } from "./woods/Woods.js";
+import { Cooking } from "./cooking/Cooking.js";
+import { NpcSheet } from "./npc/NpcSheet.js";
 import { characterSnapshot } from "./CharacterSnapshot.js";
 import type { CharacterSnapshot } from "./CharacterSnapshot.js";
 import { Combat } from "./Combat.js";
@@ -232,7 +235,14 @@ export class Game {
 				label: "Pet " + def.name + " the " + def.species,
 				command: "pet " + def.name.toLowerCase(),
 				detail: def.personality });
+			choices.push({ kind: "animal",
+				label: "Feed " + def.name,
+				command: "feed " + def.name.toLowerCase(),
+				detail: "rations or food from your pack" });
 		}
+		if (tile.id === "woods-edge") choices.push({kind:"woods",label:"Enter the woods",command:"enter woods",detail:"enchanted, leave anytime"});
+		if (tile.id === "mayor-hall" && this.town().mayorServicesAvailable()) choices.push({kind:"mayor",label:"Mayor: house, upgrades, move town",command:"mayor",detail:"Liefling's desk"});
+		if (tile.id === "inn" || tile.id === "home-interior") choices.push({kind:"cook",label:"Cook / recipes",command:"recipes",detail:"known recipes at this hearth"});
 		if (TownMap.isRoof(tile)) {
 			choices.push({ kind: "climb", label: "Climb down",
 				command: "climb down", detail: "back to street level" });
@@ -420,11 +430,12 @@ export class Game {
 			await Typewriter.Type("Saved characters: " + this.saveNames());
 		}
 		await this.printActionOptions("[new / load / manage saves / settings / quit]");
-		this.setActions(["new", "load", "manage saves", "settings", "quit"]);
 		while (true)
 		{
 			this.clearPanels();
-			this.setActions(["new", "load", "manage saves", "settings", "quit"]);
+			const titleActions = ["new", "load", "manage saves", "settings", "quit"];
+			if (this.town().needsFeatureUpdate()) titleActions.splice(2, 0, "update town features");
+			this.setActions(titleActions);
 			let input: string | null = await this.readLine();
 			if (input === null)
 			{
@@ -434,6 +445,21 @@ export class Game {
 			if (choice === "quit" || choice === "exit" || choice === "q")
 			{
 				return false;
+			}
+			if (choice === "update town features" && this.town().needsFeatureUpdate())
+			{
+				await Typewriter.Type(Town.FEATURE_UPDATE_TEXT, Style.NPC);
+				this.setActions(["yes update town", "cancel"]);
+				let confirm: string | null = await this.readLine();
+				if (confirm !== null && confirm.trim().toLowerCase().startsWith("yes"))
+				{
+					await Typewriter.Type(this.town().updateTownFeatures(), Style.NPC);
+					await this.town().save();
+				} else {
+					await Typewriter.Type("No change. The option stays on the main menu whenever you want it.");
+				}
+				await this.pauseAndClear();
+				continue;
 			}
 			if (choice === "new" || choice === "new character" || choice === "create")
 			{
@@ -883,7 +909,7 @@ export class Game {
 			await this.town().save();
 			await Typewriter.Type("\nYou emerge into daylight at " + this.character.health.current
 					+ "/" + this.character.health.max + " HP -- no free patch-up. "
-					+ "Mousey's church (east of the market) heals for a small sum; "
+					+ "Mousey's church heals for a small sum; "
 					+ "inn rest restores slots/pool. Loot banked and character saved. "
 					+ (this.town().alive(TownNpc.ROSE) ? "Rose is already eyeing your pack."
 							: "The town is quieter than you left it."),
@@ -1161,7 +1187,13 @@ export class Game {
 		for (const { def } of this.town().animalsHere(tile.id))
 		{
 			actions.push("pet " + def.name.toLowerCase());
+			actions.push("feed " + def.name.toLowerCase());
 		}
+		if (tile.id === "woods-edge") actions.push("enter woods");
+		if (tile.id === "mayor-hall" && this.town().mayorServicesAvailable()) { actions.push("mayor"); actions.push("talk"); }
+		if (tile.id === "inn" || tile.id === "home-interior") actions.push("recipes");
+		if (tile.id === "home-interior") { actions.push("rest"); actions.push("cook"); }
+		if (tile.id === "home-garden" || tile.id === "home-orchard") { actions.push("plant"); actions.push("harvest"); }
 		if (tile.npc === TownNpc.ROSE && this.town().alive(TownNpc.ROSE))
 		{
 			actions.push("shop");
@@ -1569,8 +1601,7 @@ export class Game {
 			{
 				targets.push(new Examine.Target(TownNpc.SKYE.fullName(),
 						["Skye", "broker", "recovery broker"],
-						TownNpc.SKYE.sheet(this.town().state(TownNpc.SKYE).currentHp,
-								this.town().opinion(TownNpc.SKYE))));
+						this.scaledSheetText(TownNpc.SKYE)));
 				targets.push(new Examine.Target("blanket", ["stall", "buyback"],
 						this.town().skyeStock.length === 0
 								? "Skye's blanket, bare just now. A new run restocks their one potion."
@@ -1677,7 +1708,7 @@ export class Game {
 			let first: string = tile.npc.name;
 			targets.push(new Examine.Target(tile.npc.fullName(),
 					[first, tile.npc.title.replaceAll("the ", "")],
-					npcAlive ? tile.npc.sheet(this.town().state(tile.npc).currentHp, this.town().opinion(tile.npc))
+					npcAlive ? this.scaledSheetText(tile.npc)
 							: first + " is gone. The building remembers; the town does too."));
 		}
 		if (this.town().lampHere(tile.id))
@@ -1953,6 +1984,42 @@ export class Game {
 				}
 				continue;
 			}
+// 0.5.0: feed animals, mayor, home, woods, cooking.
+			if (choice === "feed" || choice.startsWith("feed "))
+			{
+				const parts = choice.substring(4).trim().split(/\s+/).filter(Boolean);
+				await Typewriter.Type(this.town().feedAnimal(this.character, parts[0] ?? "", tile.id, parts.slice(1).join(" ") || undefined), Style.NPC);
+				await this.saveCharacter(); await this.town().save();
+				if (!await this.pauseAndClear()) return;
+				continue;
+			}
+			if (choice === "enter woods" || choice === "woods")
+			{
+				if (tile.id !== "woods-edge") { await Typewriter.Type("The woods begin at the woods edge of town.", Style.WARNING); }
+				else if (!await this.enterWoods()) return;
+				enteredFrom = null;
+				if (!await this.pauseAndClear()) return;
+				continue;
+			}
+			if (choice === "mayor" || choice === "buy house" || choice.startsWith("upgrade ") || choice === "move town")
+			{
+				if (!await this.mayorCommand(choice, tile)) return;
+				if (!await this.pauseAndClear()) return;
+				continue;
+			}
+			if (choice === "recipes" || choice === "cook" || choice.startsWith("cook ") || choice.startsWith("learn recipe"))
+			{
+				if (!await this.cookingCommand(choice, tile)) return;
+				if (!await this.pauseAndClear()) return;
+				continue;
+			}
+			if ((tile.id.startsWith("home-") || tile.id === "house-plot") &&
+				(choice === "rest" || choice === "sleep" || choice.startsWith("plant") || choice.startsWith("harvest") || choice.startsWith("store ") || choice.startsWith("take ")))
+			{
+				if (!await this.homeCommand(choice, tile)) return;
+				if (!await this.pauseAndClear()) return;
+				continue;
+			}
 			// Pet the town animals (button: "pet <name>").
 			if (choice === "pet" || choice.startsWith("pet "))
 			{
@@ -2084,7 +2151,10 @@ export class Game {
 			if (move !== null)
 			{
 				let next: TownMap.Tile | null = (TownMap.exits(tile).get(move) ?? null);
-				if (next === null)
+				if (next !== null && !this.town().canEnterTile(next.id))
+				{
+					await Typewriter.Type(this.town().enterRefusal(next.id), Style.WARNING);
+				} else if (next === null)
 				{
 					await Typewriter.Type("You can't go " + move.label + " from here.", Style.WARNING);
 				} else
@@ -2296,7 +2366,7 @@ export class Game {
 					}
 				} else
 				{
-					await Typewriter.Type("Elior's bank is east of the town gate. "
+					await Typewriter.Type("Elior's bank is in town -- check the map. "
 							+ "Walk there first.", Style.WARNING);
 				}
 				await this.saveCharacter();
@@ -2311,7 +2381,7 @@ export class Game {
 			{
 				await Typewriter.Type(tile === TownMap.INN
 						? "Storage is upstairs in your room -- 'enter room' first."
-						: "Storage is in your room at Erika's inn, northeast. "
+						: "Storage is in your room at Erika's inn. "
 								+ "Walk there and 'enter room'.", Style.WARNING);
 				if (!await this.pauseAndClear())
 				{
@@ -2424,7 +2494,7 @@ export class Game {
 					await this.merchantScreen();
 				} else
 				{
-					await Typewriter.Type("Rose's shop is on South Street, west end. "
+					await Typewriter.Type("Rose's shop is in town -- check the map. "
 							+ "Walk there first.", Style.WARNING);
 				}
 				break;
@@ -2436,7 +2506,7 @@ export class Game {
 					await this.bankScreen();
 				} else
 				{
-					await Typewriter.Type("Elior's bank is east of the town gate. "
+					await Typewriter.Type("Elior's bank is in town -- check the map. "
 							+ "Walk there first.", Style.WARNING);
 				}
 				break;
@@ -2448,7 +2518,7 @@ export class Game {
 					await this.innScreen();
 				} else
 				{
-					await Typewriter.Type("Erika's inn is on North Street, east end. "
+					await Typewriter.Type("Erika's inn is in town -- check the map. "
 							+ "Walk there first.", Style.WARNING);
 				}
 				break;
@@ -2478,7 +2548,7 @@ export class Game {
 					await this.spellShopScreen();
 				} else
 				{
-					await Typewriter.Type("Ali's spell shop is west of the alley. Walk there first.",
+					await Typewriter.Type("Ali's spell shop is in town -- check the map. Walk there first.",
 							Style.WARNING);
 				}
 				break;
@@ -2491,7 +2561,7 @@ export class Game {
 					await this.churchScreen();
 				} else
 				{
-					await Typewriter.Type("The church is east of the market stalls, and Mousey "
+					await Typewriter.Type("The church is in town, and Mousey "
 							+ "does the healing there. Walk there first.", Style.WARNING);
 				}
 				break;
@@ -2502,7 +2572,7 @@ export class Game {
 					await this.restAtInn();
 				} else
 				{
-					await Typewriter.Type("Resting needs Erika's inn room (northeast).",
+					await Typewriter.Type("Resting needs Erika's inn room.",
 							Style.WARNING);
 				}
 				break;
@@ -2651,8 +2721,7 @@ export class Game {
 				this.io.clearScreen();
 				await Typewriter.Type("Walk with walk/go/north/south/east/west (or n/s/e/w); "
 						+ "back (or leave) returns the way you came. "
-						+ "Rose southwest, Elior by the gate, Erika northeast, Ali west of "
-						+ "the alley, Mousey's church east of the market. Dungeon: the gate. "
+						+ "Shops and services are dealt around town each founding -- the map knows where. Dungeon: the gate. Woods: the woods edge. Mayor Liefling: the mayor's hall. "
 						+ "HP does not refill by leaving -- Mousey heals for a sum; inn rest "
 						+ "restores slots/pool, not HP. 'enter room' at the inn goes "
 						+ "upstairs to your storage; 'talk' opens a conversation "
@@ -2688,6 +2757,227 @@ export class Game {
 				return;
 			}
 		}
+	}
+
+	private scaledSheetText(npc: TownNpc): string {
+		const base = npc.toSheet();
+		return base.scaledForPlayer(this.character.level).sheet(
+			base.scaledCurrentHp(this.town().state(npc).currentHp, this.character.level),
+			this.town().opinion(npc));
+	}
+	private cookingState(): Cooking.CookingState {
+		return { version: 1 as const, knownRecipes: this.character.knownRecipes, buff: this.character.dishBuff };
+	}
+	private storeCooking(state: Cooking.CookingState): void {
+		this.character.knownRecipes = state.knownRecipes;
+		this.character.dishBuff = state.buff;
+	}
+
+	private async mayorCommand(choice: string, tile: TownMap.Tile): Promise<boolean> {
+		if (!this.town().mayorServicesAvailable()) {
+			await Typewriter.Type("Mayor Liefling's hall isn't part of this town yet. (Main menu: 'update town features' for old saves.)", Style.WARNING);
+			return true;
+		}
+		if (tile.id !== "mayor-hall") {
+			await Typewriter.Type("Mayor Liefling holds court at the mayor's hall. Walk there first.", Style.WARNING);
+			return true;
+		}
+		if (choice === "buy house") {
+			await Typewriter.Type(this.town().buyHouse(this.character), Style.NPC);
+		} else if (choice.startsWith("upgrade ")) {
+			await Typewriter.Type(this.town().buyHomeUpgrade(this.character, choice.substring(8).trim()), Style.NPC);
+		} else if (choice === "move town") {
+			await Typewriter.Type("Move " + this.town().name + "? Free, same name. Layout and descriptions reroll; NPC memory, stock, bank, storage, graveyard, and home are preserved. Type 'yes move town' to confirm.", Style.NPC);
+			this.setActions(["yes move town", "cancel"]);
+			const confirm = await this.readLine();
+			if (confirm !== null && confirm.trim().toLowerCase().startsWith("yes")) {
+				await Typewriter.Type(this.town().moveTown(), Style.NPC);
+				this.character.townTile = "mayor-hall";
+				this.character.visitedTiles = ["mayor-hall"];
+				this.character.lookedTiles = [];
+			} else {
+				await Typewriter.Type("The town stays where it is. Liefling shrugs, unbothered either way.");
+			}
+		} else {
+			await Typewriter.Type("Mayor Liefling, " + this.town().mayorProfile.race + " " + this.town().mayorProfile.characterClass + ", looks up from a map that is mostly doodles. 'House, upgrades, or a whole new layout for " + this.town().name + " -- same name, free move, everything that matters travels.'", Style.NPC);
+			const rows = this.town().mayorServiceRows();
+			this.setClickable("Mayor Liefling", rows.map((r) => ({ label: r.label, command: r.command })));
+			this.setActions(rows.map((r) => r.command).concat(["talk", "back"]));
+			await this.printActionOptions("[" + rows.map((r) => r.command).join(" / ") + " / talk]");
+			const input = await this.readLine();
+			if (input === null) return false;
+			const next = input.trim().toLowerCase();
+			if (next !== "back" && next !== "cancel" && next !== "") {
+				if (next === "talk") {
+					const service = await this.talkToNpc(TownNpc.LIEFLING);
+					if (service !== null) await this.openTownService(service, tile);
+				} else {
+					return await this.mayorCommand(next, tile);
+				}
+			}
+		}
+		await this.saveCharacter(); await this.town().save();
+		return true;
+	}
+
+	private async homeCommand(choice: string, tile: TownMap.Tile): Promise<boolean> {
+		if (choice === "rest" || choice === "sleep") {
+			const rested = this.town().restAtHome(this.character);
+			await Typewriter.Type(rested.text, Style.HEALING);
+			if (rested.ok) { const cs = this.cookingState(); Cooking.clearBuff(cs); this.storeCooking(cs); }
+		} else if (choice.startsWith("plant")) {
+			const crop = choice.substring(5).trim();
+			if (crop === "") {
+				await Typewriter.Type("Plant what? berries, grain, herbs (garden); apples, pears (orchard). Planting and harvest are free.", Style.COMMAND);
+				this.setActions(["plant berries", "plant grain", "plant herbs", "plant apples", "plant pears", "back"]);
+				const input = await this.readLine();
+				if (input === null) return false;
+				return await this.homeCommand(input.trim().toLowerCase(), tile);
+			}
+			await Typewriter.Type(this.town().plantCrop(crop), Style.ITEM);
+		} else if (choice.startsWith("harvest")) {
+			await Typewriter.Type(this.town().harvestCrops(this.character, choice.substring(7).trim()), Style.ITEM);
+		} else if (choice.startsWith("store ")) {
+			await Typewriter.Type(this.town().homeStore(this.character, choice.substring(6).trim()), Style.ITEM);
+		} else if (choice.startsWith("take ")) {
+			await Typewriter.Type(this.town().homeTake(this.character, choice.substring(5).trim()), Style.ITEM);
+		}
+		await this.saveCharacter(); await this.town().save();
+		return true;
+	}
+
+	private async cookingCommand(choice: string, tile: TownMap.Tile): Promise<boolean> {
+		const hearth: Cooking.Hearth = tile.id === "inn" ? "inn"
+			: tile.id === "home-interior" && this.town().homeCanCook() ? "home" : null;
+		const state = this.cookingState();
+		if (choice.startsWith("learn recipe")) {
+			const wanted = choice.substring("learn recipe".length).trim();
+			const recipe = Cooking.matchRecipe(wanted);
+			if (recipe === null) {
+				await Typewriter.Type("Learn which recipe? " + Cooking.RECIPES.map((r) => r.dish).join(", ") + ".", Style.WARNING);
+			} else if (recipe.priceCopper == null || recipe.priceCopper <= 0) {
+				await Typewriter.Type(recipe.dish + " isn't sold. " + (recipe.teacher ? recipe.teacher + " teaches it -- ask about cooking." : "Find a recipe card."), Style.NPC);
+			} else {
+				const price = Math.round(recipe.priceCopper * this.town().priceMultiplier(TownNpc.ROSE));
+				if (this.character.inventory.coins().totalCopper() < price) {
+					await Typewriter.Type("That recipe knowledge costs " + Money.describeCopper(price) + ".", Style.WARNING);
+				} else {
+					Coins.pay(this.character.inventory.coins(), this.town().roseTill, price);
+					await Typewriter.Type(Cooking.learnRecipe(state, recipe.id, "Rose writes it down in a hand like a fence.").message, Style.ITEM);
+				}
+			}
+			this.storeCooking(state);
+			await this.saveCharacter(); await this.town().save();
+			return true;
+		}
+		if (choice === "recipes" || choice === "cook") {
+			for (const line of Cooking.journalLines(state)) await Typewriter.Type(line, Style.COMMAND);
+			const rows = Cooking.recipeRows(this.character, state, hearth);
+			this.setClickable("Recipes" + (hearth === null ? " (need inn/home hearth)" : ""), rows.map((r) => ({ label: r.dish, command: r.command, detail: r.detail, disabled: !r.canCookNow })));
+			this.setActions(rows.filter((r) => r.canCookNow).map((r) => r.command).concat(["back"]));
+			const input = await this.readLine();
+			if (input === null) return false;
+			const next = input.trim().toLowerCase();
+			if (next.startsWith("cook ")) return await this.cookingCommand(next, tile);
+			return true;
+		}
+		const recipe = Cooking.matchRecipe(choice.substring(4).trim());
+		if (recipe === null) {
+			await Typewriter.Type("Cook what? 'recipes' lists what you know.", Style.WARNING);
+		} else {
+			await Typewriter.Type(Cooking.cook(this.character, state, recipe.id, hearth).message, Style.ITEM);
+			this.storeCooking(state);
+		}
+		await this.saveCharacter(); await this.town().save();
+		return true;
+	}
+
+	private async enterWoods(): Promise<boolean> {
+		const woods = Woods.generate();
+		await Typewriter.Type("You step past the last fence and the trees close politely behind you. The woods are enchanted: different every visit, and 'leave woods' works from anywhere.", Style.EXIT);
+		while (true) {
+			this.io.clearScreen();
+			await Typewriter.Type(Woods.describeTile(woods), Style.EXIT);
+			this.setActions(Woods.actions(woods));
+			this.io.setMap?.(Settings.showMap ? Woods.mapState(woods, this.town().name + " Woods") as never : null);
+			this.io.setCharacterSnapshot?.(this.characterSnapshot());
+			const input = await this.readLine();
+			if (input === null) { await this.saveCharacter(); return false; }
+			const choice = input.trim().toLowerCase();
+			if (choice === "leave woods" || choice === "leave" || choice === "back" || choice === "exit") {
+				await Typewriter.Type(Woods.leaveSummary(woods), Style.EXIT);
+				this.character.townTile = "woods-edge";
+				await this.saveCharacter(); await this.town().save();
+				return true;
+			}
+			const dir = Direction.parse(choice.replace(/^(walk|go|move) /, ""));
+			if (dir !== null && ["north","south","east","west","n","s","e","w"].includes(choice.replace(/^(walk|go|move) /, ""))) {
+				const moved = Woods.move(woods, dir);
+				for (const m of moved.messages) await Typewriter.Type(m, Style.NPC);
+				const cs = this.cookingState(); const fade = Cooking.tickBuff(cs); this.storeCooking(cs);
+				if (fade) await Typewriter.Type(fade, Style.ITEM);
+				if (moved.encounter !== null) {
+					if (!await this.woodsCombat(woods, moved.encounter)) return false;
+				}
+			} else if (choice === "forage") {
+				await Typewriter.Type(Woods.forage(woods, this.character).message, Style.ITEM);
+			} else if (choice === "search") {
+				await Typewriter.Type(Woods.search(woods, this.character).message, Style.ITEM);
+			} else if (choice.startsWith("take ")) {
+				await Typewriter.Type(Woods.takeLoot(woods, this.character).message, Style.ITEM);
+			} else if (choice === "hunt" || choice.startsWith("hunt ")) {
+				const result = Woods.huntHere(woods, this.character);
+				await Typewriter.Type(result.message, Style.ITEM);
+				if (result.outcome === "combat" && result.enemy != null) {
+					const outcome = await new Combat(this.io, this.character).Encounter(result.enemy);
+					if (outcome === Combat.Outcome.VICTORY) {
+						Woods.onAnimalDefeated(woods);
+						const target = Woods.slayQuestTarget(result.enemy);
+						if (target !== null) await this.printQuestMessages(Quests.event(this.town(), this.character, "SLAY", target, 1));
+					} else if (outcome === Combat.Outcome.FLED) {
+						await Typewriter.Type(Woods.onAnimalEscaped(woods), Style.WARNING);
+					} else if (outcome === Combat.Outcome.DEFEAT) {
+						this.character.deathCause = result.enemy.name + ", in the woods";
+						await this.permadeath(" was killed by " + result.enemy.name + " in the woods.");
+						return true;
+					}
+				}
+			} else if (choice === "examine stones" || choice === "examine puzzle" || choice === "examine chest") {
+				await Typewriter.Type(Woods.examinePuzzle(woods), Style.NPC);
+			} else if (choice.startsWith("eat ") || choice.startsWith("use ")) {
+				await this.useTownItem(choice.replace(/^(eat|use) /, ""));
+			} else if (choice === "map") {
+				await Typewriter.Type(Woods.asciiMap(woods), Style.COMMAND);
+			} else if (choice === "inventory" || choice === "inv") {
+				await Exploration.printInventory(this.character);
+			} else if (choice === "character" || choice === "stats") {
+				await Exploration.printCharacter(this.character);
+			} else {
+				const puzzle = Woods.attemptPuzzle(woods, this.character, choice);
+				await Typewriter.Type(puzzle.message, Style.NPC);
+			}
+			await this.saveCharacter(); await this.town().save();
+			if (!await this.pauseAndClear()) { await this.saveCharacter(); return false; }
+		}
+	}
+
+	private async woodsCombat(woods: Woods.WoodsState, encounter: "kobold" | "prowler"): Promise<boolean> {
+		const enemy = Woods.encounterEnemy(woods, encounter);
+		if (enemy === null) return true;
+		const outcome = await new Combat(this.io, this.character).Encounter(enemy);
+		if (outcome === Combat.Outcome.VICTORY) {
+			const target = Woods.slayQuestTarget(enemy);
+			if (target !== null) await this.printQuestMessages(Quests.event(this.town(), this.character, "SLAY", target, 1));
+			if (encounter === "kobold") await Typewriter.Type(Woods.onKoboldDefeated(woods), Style.NPC);
+			else Woods.onProwlerDefeated(woods);
+		} else if (outcome === Combat.Outcome.FLED) {
+			await Typewriter.Type(encounter === "kobold" ? Woods.onKoboldEscaped(woods) : Woods.onProwlerEscaped(woods), Style.WARNING);
+		} else if (outcome === Combat.Outcome.DEFEAT) {
+			this.character.deathCause = enemy.name + ", in the woods";
+			await this.permadeath(" was killed by " + enemy.name + " in the woods.");
+		}
+		await this.saveCharacter(); await this.town().save();
+		return true;
 	}
 
 	private parseDirection(choice: string): Direction | null {
@@ -3306,11 +3596,12 @@ export class Game {
 		let where: string;
 		switch (named)
 		{
-		case TownNpc.ROSE: where = "Rose's shop is on South Street, west end."; break;
-		case TownNpc.ELIOR: where = "Elior's bank is east of the town gate."; break;
-		case TownNpc.ERIKA: where = "Erika's inn is on North Street, east end."; break;
-		case TownNpc.ALI: where = "Ali's spell shop is west of the alley."; break;
-		case TownNpc.MOUSEY: where = "Mousey's church is east of the market stalls."; break;
+		case TownNpc.ROSE: where = "Rose's shop is in town -- check the map."; break;
+		case TownNpc.ELIOR: where = "Elior's bank is in town -- check the map."; break;
+		case TownNpc.ERIKA: where = "Erika's inn is in town -- check the map."; break;
+		case TownNpc.ALI: where = "Ali's spell shop is in town -- check the map."; break;
+		case TownNpc.MOUSEY: where = "Mousey's church is in town -- check the map."; break;
+		case TownNpc.LIEFLING: where = "Mayor Liefling is at the mayor's hall."; break;
 		case TownNpc.SKYE: where = "Skye's blanket is at the town gate, by the dungeon stairs."; break;
 		default: where = ""; break;
 		}
@@ -3389,13 +3680,14 @@ export class Game {
 		case "church": await this.churchScreen(); break;
 		case "give coin": await this.giveLampCoin(tile); break;
 		case "buyback": await this.skyeScreen(); break;
+		case "mayor": await this.mayorCommand("mayor", tile); break;
 		default: break;
 		}
 	}
 
 	private async printNpcSheet(npc: TownNpc): Promise<void> {
-		await Typewriter.Type("\n" + npc.sheet(this.town().state(npc).currentHp,
-				this.town().opinion(npc)), Style.NPC);
+		const sheet0 = npc.toSheet();
+		await Typewriter.Type("\n" + sheet0.scaledForPlayer(this.character.level).sheet(sheet0.scaledCurrentHp(this.town().state(npc).currentHp, this.character.level), this.town().opinion(npc)), Style.NPC);
 	}
 
 	/**
@@ -3794,7 +4086,7 @@ export class Game {
 	}
 
 	private async stealFrom(npc: TownNpc): Promise<void> {
-		let dc: number = npc.stealDc + Math.max(0, Math.trunc(-this.town().opinion(npc) / 10));
+		let dc: number = npc.toSheet().scaledForPlayer(this.character.level).stealDc + Math.max(0, Math.trunc(-this.town().opinion(npc) / 10));
 		let bonus: number = this.character.stats.core.GetDexterityMod()
 				+ (this.character.character_class!.getName().toLowerCase() === ("rogue").toLowerCase()
 						? this.character.CalculateProficiency() : 0)
@@ -3898,10 +4190,12 @@ export class Game {
 	/** Combat with a town NPC, including the Defuse option. */
 	private async npcCombat(npc: TownNpc): Promise<void> {
 		let state: Town.NpcState = this.town().state(npc);
-		let enemy: Enemy = npc.toEnemy(state.currentHp,
-				state.layOnHandsPool < 0 ? npc.layOnHandsMax() : state.layOnHandsPool,
-				state.smiteUses < 0 ? npc.smiteMax() : state.smiteUses,
-				state.greaterSmiteUses < 0 ? npc.greaterSmiteMax() : state.greaterSmiteUses);
+		const baseSheet = npc.toSheet();
+		const scaledSheet = baseSheet.scaledForPlayer(this.character.level);
+		let enemy: Enemy = scaledSheet.toEnemy(baseSheet.scaledCurrentHp(state.currentHp, this.character.level),
+				NpcSheet.scaleResource(state.layOnHandsPool < 0 ? baseSheet.layOnHandsMax() : state.layOnHandsPool, baseSheet.layOnHandsMax(), scaledSheet.layOnHandsMax()),
+				NpcSheet.scaleResource(state.smiteUses < 0 ? baseSheet.smiteMax() : state.smiteUses, baseSheet.smiteMax(), scaledSheet.smiteMax()),
+				NpcSheet.scaleResource(state.greaterSmiteUses < 0 ? baseSheet.greaterSmiteMax() : state.greaterSmiteUses, baseSheet.greaterSmiteMax(), scaledSheet.greaterSmiteMax()), false);
 		let combat: Combat = new Combat(this.io, this.character);
 		let attempts: number[] = [0];
 		combat.setDefuseHandler({ attempt: async (fight, foe) =>
@@ -3927,31 +4221,31 @@ export class Game {
 		} });
 		let outcome: Combat.Outcome = await combat.Encounter(enemy);
 		// Erika's spent pool/smites persist until she rests.
-		state.layOnHandsPool = enemy.layOnHandsPool;
-		state.smiteUses = enemy.smitesLeft;
-		state.greaterSmiteUses = enemy.greaterSmitesLeft;
+		state.layOnHandsPool = NpcSheet.unscaleResource(enemy.layOnHandsPool, baseSheet.layOnHandsMax(), scaledSheet.layOnHandsMax());
+		state.smiteUses = NpcSheet.unscaleResource(enemy.smitesLeft, baseSheet.smiteMax(), scaledSheet.smiteMax());
+		state.greaterSmiteUses = NpcSheet.unscaleResource(enemy.greaterSmitesLeft, baseSheet.greaterSmiteMax(), scaledSheet.greaterSmiteMax());
 		switch (outcome)
 		{
 		case Combat.Outcome.VICTORY:
 			await this.killNpc(npc);
 			break;
 		case Combat.Outcome.DEFEAT:
-			state.currentHp = Math.max(1, enemy.hp);
+			state.currentHp = baseSheet.unscaledCurrentHp(Math.max(1, enemy.hp), this.character.level);
 			await this.town().save();
 			this.character.deathCause = npc.fullName() + ", in " + this.town().name;
 			await this.permadeath(" was killed by " + npc.fullName() + " in town.");
 			break;
 		case Combat.Outcome.FLED:
-			state.currentHp = Math.max(1, enemy.hp);
+			state.currentHp = baseSheet.unscaledCurrentHp(Math.max(1, enemy.hp), this.character.level);
 			this.town().adjustOpinion(npc, -10);
 			await Typewriter.Type(npc.name + " lets you run, " + this.character.name
 					+ ". They will remember. Their prices already do.", Style.WARNING);
 			break;
 		case Combat.Outcome.DEFUSED:
-			state.currentHp = Math.max(1, enemy.hp);
+			state.currentHp = baseSheet.unscaledCurrentHp(Math.max(1, enemy.hp), this.character.level);
 			break;
 		default:
-			state.currentHp = Math.max(1, enemy.hp);
+			state.currentHp = baseSheet.unscaledCurrentHp(Math.max(1, enemy.hp), this.character.level);
 			break;
 		}
 		await this.saveCharacter();
@@ -4023,6 +4317,10 @@ export class Game {
 			pool.coins.addAll(this.town().skyeTill);
 			this.town().skyeTill.clear();
 			break;
+		case TownNpc.LIEFLING:
+			pool.coins.addAll(this.town().mayorTill);
+			this.town().mayorTill.clear();
+			break;
 		case TownNpc.ERIKA:
 			pool.items.push(...this.town().innStorage);
 			this.town().innStorage.length = 0;
@@ -4032,7 +4330,7 @@ export class Game {
 		}
 		// Everything they wore and carried -- weapon, armor, shield,
 		// holy symbol, potions -- joins the pool. The major reward.
-		pool.items.push(...npc.gearNames());
+		pool.items.push(...npc.toSheet().scaledForPlayer(this.character.level).gearNames());
 		await Typewriter.Type("\n" + npc.fullName() + " is dead. Permanently. The town has no "
 				+ (npc === TownNpc.ROSE ? "merchant" : npc === TownNpc.ELIOR ? "banker"
 						: npc === TownNpc.ALI ? "spell merchant"
@@ -4040,7 +4338,7 @@ export class Game {
 										: npc === TownNpc.LAMP ? "wandering drunk"
 												: npc === TownNpc.SKYE
 														? "recovery broker (no buyback now)"
-														: "innkeeper")
+														: npc === TownNpc.LIEFLING ? "mayor (no house sales or moving now)" : "innkeeper")
 				+ " anymore, " + this.character.name + ".", Style.ENEMY);
 		await Typewriter.Type("Everything they had lies here, unclaimed -- take what you choose, "
 				+ "leave what you don't. It will keep. It always keeps.", Style.ITEM);
@@ -4152,6 +4450,20 @@ export class Game {
 			return;
 		}
 		switch (def.kind) {
+		case "dish": {
+			const cs = { version: 1 as const, knownRecipes: this.character.knownRecipes, buff: this.character.dishBuff };
+			const eaten = Cooking.eatDish(this.character, cs, item);
+			this.character.dishBuff = cs.buff;
+			await Typewriter.Type(eaten?.message ?? "Nothing happens.", Style.HEALING);
+			return;
+		}
+		case "recipe": {
+			const cs = { version: 1 as const, knownRecipes: this.character.knownRecipes, buff: this.character.dishBuff };
+			const learned = Cooking.useRecipeCard(this.character, cs);
+			this.character.knownRecipes = cs.knownRecipes;
+			await Typewriter.Type(learned.message, Style.ITEM);
+			return;
+		}
 		case "food":
 		case "drink": {
 			let bonus: number = def.kind === "food" ? Gear.foodBonus(pack) : 0;

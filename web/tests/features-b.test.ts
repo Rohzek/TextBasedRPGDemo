@@ -27,6 +27,40 @@ import { rightPanelMode } from "../src/ui/TerminalIO.js";
  * entrance. Defaults documented in docs/TOWN.md etc.
  */
 
+/**
+ * Scripted navigation for the seed-dealt town layout: a queued
+ * "@goto:<tile-id>" input is never sent to the game. Instead,
+ * each readLine returns the next BFS direction (over
+ * TownMap.exits, so whatever layout this town was dealt) from
+ * the tile whose header was printed last, until arrival; then
+ * the token is dropped and the real next input is returned.
+ * Fixed legacy walks (gate -east-> bank, north/west -> shop)
+ * no longer hold, so scripted town tests navigate this way.
+ */
+function townGotoStep(fromId: string, toId: string): string {
+	const queue: [string, string][] = [[fromId, ""]];
+	const seen = new Set<string>([fromId]);
+	while (queue.length > 0) {
+		const [id, first] = queue.shift() as [string, string];
+		for (const [direction, next] of TownMap.exits(TownMap.byId(id))) {
+			// House garden/orchard/interior are gated until bought;
+			// never route through them.
+			if (next.id !== toId && next.id.startsWith("home-")) {
+				continue;
+			}
+			const step = first === "" ? direction.label : first;
+			if (next.id === toId) {
+				return step;
+			}
+			if (!seen.has(next.id)) {
+				seen.add(next.id);
+				queue.push([next.id, step]);
+			}
+		}
+	}
+	throw new Error("no town path " + fromId + " -> " + toId);
+}
+
 class FakeIO
 {
 	public lines: string[] = [];
@@ -46,9 +80,36 @@ class FakeIO
 		this.lines.push(message);
 	}
 
-	public async readLine(): Promise<string | null>
-	{
+	private gotoSteps = 0;
+
+	public async readLine(): Promise<string | null> {
+		while (this.inputs.length > 0 && this.inputs[0].startsWith("@goto:")) {
+			const target = this.inputs[0].slice("@goto:".length);
+			const current = this.currentTownTileId();
+			if (current === target) {
+				this.inputs.shift();
+				this.gotoSteps = 0;
+				continue;
+			}
+			if (++this.gotoSteps > 40) {
+				throw new Error("@goto:" + target + " stuck at " + current);
+			}
+			return townGotoStep(current, target);
+		}
 		return this.inputs.length > 0 ? (this.inputs.shift() as string) : null;
+	}
+
+	/** Tile id from the last printed "=== <tile> -- <town> ===" header. */
+	private currentTownTileId(): string {
+		for (let i = this.lines.length - 1; i >= 0; i--) {
+			const match = this.lines[i].match(/=== (.+) -- [^=]+ ===/);
+			const tile = match === null ? undefined
+				: TownMap.TILES.find((t) => t.name === match[1]);
+			if (tile !== undefined) {
+				return tile.id;
+			}
+		}
+		return "gate";
 	}
 
 	public clearScreen(): void {}
@@ -248,11 +309,11 @@ test("rooftop search: seeded finite find, refreshes on restock cycle", () =>
 
 test("scripted climb up/down buttons + church refusal", async () =>
 {
-	// gate -> south street -> shop, climb, search, down;
-	// then square -> market -> church, try to climb.
+	// Walk to Rose's shop (wherever this town dealt it), climb,
+	// search, down; then to the church, try to climb there.
 	const io = await runTown([...CREATE,
-		"north", "west", "climb up", "look around", "search", "climb down",
-		"east", "north", "east", "east", "climb up",
+		"@goto:shop", "climb up", "look around", "search", "climb down",
+		"@goto:church", "climb up",
 		"save and quit", "quit"]);
 	const text = io.transcript();
 	assert.match(text, /Rose's Shop Rooftop/);
@@ -272,25 +333,47 @@ test("scripted climb up/down buttons + church refusal", async () =>
 // 3. Town animals + cat clues
 // ------------------------------------------------------------------
 
-test("animals: Major + one guest, rotation 2 -> 1 -> 2, notices", () =>
+test("animals: Major + 1-2 guests, rotation replaces guests, notices", () =>
 {
 	const town = new Town();
 	town.name = "Meadowhelm";
 	town.ensureAnimals();
-	assert.equal(town.activeAnimals.length, 2);
-	assert.ok(town.activeAnimals.some((a) => a.id === "major"
-		&& a.tileId === "alley"));
-	const guest = town.activeAnimals.find((a) => a.id !== "major")!;
-	// Serial 1 (% 3 === 1): guest reclaimed, Major alone.
-	town.rotateAnimals();
-	assert.equal(town.activeAnimals.length, 1);
-	assert.equal(town.activeAnimals[0].id, "major");
-	assert.match(town.pendingAnimalNotice, /Major/);
-	// Next rotation: a new escapee (not the same guest).
-	town.rotateAnimals();
-	assert.equal(town.activeAnimals.length, 2);
-	assert.notEqual(town.activeAnimals.find((a) => a.id !== "major")?.id,
-		guest.id);
+	// 0.5.0 roster shape, every rotation: Major anchored in the
+	// alley (exactly once) plus 1-2 distinct guests, never in the
+	// alley. There is no Major-alone rotation anymore.
+	const assertRoster = (): string[] =>
+	{
+		const majors = town.activeAnimals.filter((a) => a.id === "major");
+		assert.deepEqual(majors, [{ id: "major", tileId: "alley" }]);
+		const guests = town.activeAnimals.filter((a) => a.id !== "major");
+		assert.ok(guests.length >= 1 && guests.length <= 2,
+			"1-2 guests, got " + guests.length);
+		assert.ok(guests.every((g) => g.tileId !== "alley"));
+		assert.equal(new Set(town.activeAnimals.map((a) => a.id)).size,
+			town.activeAnimals.length, "no duplicates");
+		return guests.map((g) => g.id);
+	};
+	const guestCounts = new Set<number>();
+	guestCounts.add(assertRoster().length);
+	for (let i = 0; i < 12; i++)
+	{
+		const before = assertRoster();
+		const serial = town.animalSerial;
+		town.rotateAnimals();
+		assert.equal(town.animalSerial, serial + 1);
+		const after = assertRoster();
+		guestCounts.add(after.length);
+		// The first reclaimed guest does not immediately re-slip;
+		// the notice names the reclaim, the arrivals, and Major.
+		assert.ok(!after.includes(before[0]),
+			before[0] + " reclaimed, then back at once");
+		assert.match(town.pendingAnimalNotice, /was reclaimed by/);
+		assert.match(town.pendingAnimalNotice, /slipped out to wander Meadowhelm/);
+		assert.match(town.pendingAnimalNotice,
+			/Major, in the alley as always/);
+	}
+	assert.deepEqual([...guestCounts].sort(), [1, 2],
+		"both guest counts occur across rotations");
 	// Time rotation: 18 steps.
 	const serial = town.animalSerial;
 	for (let i = 0; i < 18; i++)
@@ -298,9 +381,7 @@ test("animals: Major + one guest, rotation 2 -> 1 -> 2, notices", () =>
 		town.tickAnimals();
 	}
 	assert.ok(town.animalSerial > serial);
-	assert.ok(town.activeAnimals.length >= 1
-		&& town.activeAnimals.length <= 2);
-	assert.ok(town.activeAnimals.some((a) => a.id === "major"));
+	assertRoster();
 	// Dogs never drift to roofs; cats may.
 	for (const def of ANIMALS)
 	{
@@ -327,19 +408,19 @@ test("petting: affection once per rotation, persists per character", () =>
 	// Another character has their own affection.
 	town.petAnimal("Other", "major", "alley");
 	assert.equal(town.affectionFor("major", "Other"), 1);
-	// After a rotation, affection can rise again. Major stays
-	// put through rotations; pin him back to the alley in case
-	// drift moved him (rotate alone does not drift).
+	// After a rotation, affection can rise again. Major is
+	// anchored in the alley through every rotation.
 	town.rotateAnimals();
-	const major = town.activeAnimals.find((a) => a.id === "major")!;
-	major.tileId = "alley";
+	assert.deepEqual(
+		town.activeAnimals.filter((a) => a.id === "major"),
+		[{ id: "major", tileId: "alley" }]);
 	town.petAnimal("Feat", "major", "alley");
 	assert.equal(town.affectionFor("major", "Feat"), 2);
-	// Save/load roundtrip (town v7).
+	// Save/load roundtrip (town v8).
 	const reloaded = Town.fromJson(town.toJson());
 	assert.equal(reloaded.affectionFor("major", "Feat"), 2);
 	assert.deepEqual(reloaded.activeAnimals, town.activeAnimals);
-	assert.equal(JSON.parse(town.toJson())["version"], 7);
+	assert.equal(JSON.parse(town.toJson())["version"], 8);
 });
 
 test("v6 town migrates: animals + rooftop state default in", () =>
@@ -350,12 +431,27 @@ test("v6 town migrates: animals + rooftop state default in", () =>
 	json["version"] = 6;
 	delete json["animals"];
 	delete json["rooftop_searched"];
+	// A real v6 save also predates every v8 field.
+	for (const key of ["features_updated", "layout", "mayor", "home", "time"])
+	{
+		delete json[key];
+	}
+	delete (json["npcs"] as Record<string, unknown>)["Liefling"];
 	const migrated = Town.fromJson(JSON.stringify(json));
-	assert.ok(migrated.activeAnimals.some((a) => a.id === "major"));
-	assert.ok(migrated.activeAnimals.length >= 1
-		&& migrated.activeAnimals.length <= 2);
+	assert.deepEqual(
+		migrated.activeAnimals.filter((a) => a.id === "major"),
+		[{ id: "major", tileId: "alley" }]);
+	assert.ok(migrated.activeAnimals.length >= 2
+		&& migrated.activeAnimals.length <= 3,
+		"Major + 1-2 guests, got " + migrated.activeAnimals.length);
 	assert.equal(migrated.rooftopSearchedCycle.size, 0);
-	assert.equal(JSON.parse(migrated.toJson())["version"], 7);
+	// Legacy layout until the opt-in feature update; saving
+	// stamps v8 without forcing the update.
+	assert.equal(migrated.needsFeatureUpdate(), true);
+	assert.equal(migrated.layout.legacy, true);
+	const saved = JSON.parse(migrated.toJson()) as Record<string, unknown>;
+	assert.equal(saved["version"], 8);
+	assert.equal(saved["features_updated"], false);
 });
 
 function catQuestTown(): { town: Town; hero: Character }
@@ -436,9 +532,9 @@ test("Major is not the quest cat, even on the same tile", () =>
 
 test("scripted pet in the alley (Major)", async () =>
 {
-	// gate -> south street -> shop -> alley.
+	// Walk to the alley, wherever the dealt layout put it.
 	const io = await runTown([...CREATE,
-		"north", "west", "north", "pet major", "examine major",
+		"@goto:alley", "pet major", "examine major",
 		"save and quit", "quit"]);
 	const text = io.transcript();
 	assert.match(text, /Major the cat/);

@@ -51,6 +51,13 @@ export class NpcSheet
 	public pronouns = "";
 	public stealDc = 0;
 	public blurb = "";
+	/**
+	 * Authored level before player-relative scaling (0.5.0); 0 when
+	 * this sheet is unscaled. Set only on scaledForPlayer() copies.
+	 * Derived, never persisted: town saves keep base-level state and
+	 * scaling is recomputed from the current character's level.
+	 */
+	public baseLevel = 0;
 
 	public static readonly CLASSES: string[] = ["Barbarian", "Bard", "Cleric", "Druid", "Fighter",
 		"Monk", "Paladin", "Ranger", "Rogue", "Sorcerer", "Warlock", "Wizard"];
@@ -106,19 +113,268 @@ export class NpcSheet
 			sheet.stats[4] = Math.max(sheet.stats[4], 14);
 		}
 		const conMod = NpcSheet.mod(sheet.stats[2]);
-		let hitDie: number;
-		switch (sheet.className)
-		{
-		case "Barbarian": hitDie = 12; break;
-		case "Fighter": case "Paladin": case "Ranger": hitDie = 10; break;
-		case "Sorcerer": case "Wizard": hitDie = 6; break;
-		default: hitDie = 8; break;
-		}
+		const hitDie = NpcSheet.hitDieFor(sheet.className);
 		sheet.maxHp = hitDie + conMod + (sheet.level - 1) * (Math.trunc(hitDie / 2) + 1 + conMod);
 		sheet.xp = 25 * sheet.level + 10 * floor;
 		NpcSheet.gearFor(sheet, floor, random);
 		sheet.stealDc = 11 + NpcSheet.mod(sheet.stats[1]) + Math.trunc(sheet.level / 2);
 		return sheet;
+	}
+
+	public static hitDieFor(className: string): number
+	{
+		switch (className)
+		{
+		case "Barbarian": return 12;
+		case "Fighter": case "Paladin": case "Ranger": return 10;
+		case "Sorcerer": case "Wizard": return 6;
+		default: return 8;
+		}
+	}
+
+	/**
+	 * Player-relative town NPC level (0.5.0). Town regulars are
+	 * authored at base 5-6 and stay ahead of the player:
+	 *
+	 *   effective = clamp(max(base, playerLevel + 3), base, 20)
+	 *
+	 * Player 1-2: base level (5-6), as always. Player 5 -> NPC 8,
+	 * player 6 -> NPC 9, player 10 -> NPC 13. Cap 20: a player who
+	 * grinds past 17 eventually closes the gap, which is earned.
+	 * Sheets authored below level 5 (Lamp, Bard 2) do not scale --
+	 * he is a shameful errand for a mid-level character by design,
+	 * and scaling him to 8 would break the character. Dungeon NPCs
+	 * scale by floor at generation and are not passed through here.
+	 */
+	public static effectiveLevel(baseLevel: number, playerLevel: number): number
+	{
+		if (baseLevel < 5)
+		{
+			return baseLevel;
+		}
+		return Math.min(20, Math.max(baseLevel,
+			Math.max(1, Math.trunc(playerLevel)) + 3));
+	}
+
+	/**
+	 * A copy of this sheet scaled to stay ahead of a player of the
+	 * given level (see effectiveLevel). The authored sheet is never
+	 * mutated, and nothing here is persisted: callers derive the
+	 * scaled sheet whenever they show/fight the NPC, so a fresh
+	 * level-1 character meets base-level NPCs again in the same
+	 * town. Scaling per level gained:
+	 * - HP: +(hit-die average + Con mod) per level, on top of the
+	 *   authored maxHp (town HP is authored, not formula-derived).
+	 * - Ability increases at levels 8/12/16/19 crossed: +2 to the
+	 *   class's primary stat (cap 20, overflow to Con).
+	 * - Weapon enchantment: +1 at effective 8, +2 at 9, +3 at 13,
+	 *   only upward and only if that variant exists in the catalog
+	 *   and is class-legal (Skye's scimitar has no +1 variant and
+	 *   stays plain -- catalog gap, noted in INTEGRATION-C.md).
+	 * - Carried healing potion upgrades at effective 9 / 13.
+	 * - Abilities derive from level as usual (sneak dice, smites,
+	 *   Lay on Hands pool, Second Wind, spell uses/cantrips).
+	 * - XP scales proportionally; steal DC +1 per two levels.
+	 */
+	public scaledForPlayer(playerLevel: number): NpcSheet
+	{
+		const sheet = this.copySheet();
+		const base = this.baseLevel > 0 ? this.baseLevel : this.level;
+		const effective = NpcSheet.effectiveLevel(base, playerLevel);
+		sheet.baseLevel = base;
+		if (effective <= base)
+		{
+			sheet.level = base;
+			return sheet;
+		}
+		const delta = effective - base;
+		// Ability score increases for thresholds crossed.
+		const primary = sheet.primaryStatIndex();
+		for (const asi of [8, 12, 16, 19])
+		{
+			if (base < asi && asi <= effective)
+			{
+				let points = 2;
+				const room = Math.max(0, 20 - sheet.stats[primary]);
+				const applied = Math.min(points, room);
+				sheet.stats[primary] += applied;
+				points -= applied;
+				if (points > 0)
+				{
+					sheet.stats[2] = Math.min(20, sheet.stats[2] + points);
+				}
+			}
+		}
+		sheet.level = effective;
+		const perLevel = Math.trunc(NpcSheet.hitDieFor(sheet.className) / 2) + 1
+			+ NpcSheet.mod(sheet.stats[2]);
+		sheet.maxHp = this.maxHp + delta * Math.max(1, perLevel);
+		sheet.xp = Math.floor(this.xp * effective / base + 0.5);
+		sheet.stealDc = this.stealDc + Math.trunc(delta / 2);
+		// Weapon enchantment tier by effective level.
+		const target = effective >= 13 ? 3 : effective >= 9 ? 2 : 1;
+		const match = /^(.*?)(\+(\d+))?$/.exec(sheet.weaponName);
+		if (match !== null)
+		{
+			const current = match[3] === undefined ? 0 : parseInt(match[3], 10);
+			if (target > current)
+			{
+				const candidate = match[1] + "+" + target;
+				const item = Items.byName(candidate);
+				if (item !== null && Proficiencies.canEquip(sheet.className, item))
+				{
+					sheet.weaponName = candidate;
+				}
+			}
+		}
+		// Carried potion keeps pace.
+		const potion = effective >= 13 ? "Large Potion of Healing"
+			: "Potion of Healing";
+		sheet.carriedNames = sheet.carriedNames.map(name =>
+			name.endsWith("Potion of Healing") ? potion : name);
+		return sheet;
+	}
+
+	/** Deep-enough copy: every field, arrays cloned. */
+	public copySheet(): NpcSheet
+	{
+		const sheet = new NpcSheet();
+		sheet.name = this.name;
+		sheet.race = this.race;
+		sheet.className = this.className;
+		sheet.level = this.level;
+		sheet.maxHp = this.maxHp;
+		sheet.xp = this.xp;
+		sheet.weaponName = this.weaponName;
+		sheet.armorNames = [...this.armorNames];
+		sheet.shieldName = this.shieldName;
+		sheet.carriedNames = [...this.carriedNames];
+		sheet.stats = [...this.stats];
+		sheet.alignment = this.alignment;
+		sheet.pronouns = this.pronouns;
+		sheet.stealDc = this.stealDc;
+		sheet.blurb = this.blurb;
+		sheet.baseLevel = this.baseLevel;
+		return sheet;
+	}
+
+	/**
+	 * Current HP under scaling. Town state persists HP against the
+	 * AUTHORED max; derive the scaled current HP from it: full
+	 * stays full, wounded keeps the same fraction (rounded up,
+	 * at least 1 while alive), dead stays dead. Callers must NOT
+	 * write the scaled value back into the save.
+	 */
+	public scaledCurrentHp(currentHp: number, playerLevel: number): number
+	{
+		if (currentHp <= 0)
+		{
+			return 0;
+		}
+		const scaled = this.scaledForPlayer(playerLevel);
+		if (currentHp >= this.maxHp)
+		{
+			return scaled.maxHp;
+		}
+		return Math.max(1, Math.ceil(currentHp * scaled.maxHp / this.maxHp));
+	}
+
+	/**
+	 * A persisted resource remainder (Lay on Hands pool, smites)
+	 * under scaling: a full authored pool is a full scaled pool, a
+	 * spent one keeps its spent amount. Same no-write-back rule.
+	 */
+	public static scaleResource(persisted: number, baseMax: number,
+		scaledMax: number): number
+	{
+		if (persisted >= baseMax)
+		{
+			return scaledMax;
+		}
+		return Math.max(0, Math.min(persisted, scaledMax));
+	}
+
+	/**
+	 * Inverse of scaledCurrentHp: convert a scaled combat HP back
+	 * to the authored-max HP the town save stores. Coordinators
+	 * MUST write this back, never the scaled value, or the NPC
+	 * would keep scaled HP against a base max on reload.
+	 */
+	public unscaledCurrentHp(scaledHp: number, playerLevel: number): number
+	{
+		if (scaledHp <= 0)
+		{
+			return 0;
+		}
+		const scaled = this.scaledForPlayer(playerLevel);
+		return Math.max(1, Math.min(this.maxHp,
+			Math.ceil(scaledHp * this.maxHp / scaled.maxHp)));
+	}
+
+	/** Inverse of scaleResource: spent amount is what persists. */
+	public static unscaleResource(scaledRemainder: number, baseMax: number,
+		scaledMax: number): number
+	{
+		const spent = Math.max(0, scaledMax - scaledRemainder);
+		return Math.max(0, baseMax - spent);
+	}
+
+	/**
+	 * One line for town dialogue when this NPC has scaled up, so the
+	 * level is visible in conversation, not just the sheet. Empty
+	 * when unscaled. Coordinator wires it into TownDialogue.
+	 */
+	public scalingLine(playerLevel: number): string
+	{
+		const scaled = this.scaledForPlayer(playerLevel);
+		if (scaled.level <= (scaled.baseLevel || scaled.level))
+		{
+			return "";
+		}
+		return "You've gotten stronger. So have I -- level " + scaled.level
+			+ " now, and I intend to stay ahead of you.";
+	}
+
+	/**
+	 * The Mayor, ready to wire in as a town NPC (0.5.0). There is no
+	 * Mayor in TownNpc/Town yet and Part C does not edit those
+	 * files, so this factory is the sheet half; INTEGRATION-C.md
+	 * lists the TownNpc/Town/Game wiring. Base level 6, so the
+	 * player-relative scaling above applies like the other
+	 * regulars. Name is a parameter: Erika names her mayor.
+	 */
+	public static mayor(name = "The Mayor"): NpcSheet
+	{
+		const sheet = new NpcSheet();
+		sheet.name = name;
+		sheet.race = "Human";
+		sheet.className = "Bard";
+		sheet.level = 6;
+		sheet.maxHp = 45;
+		sheet.xp = 350;
+		sheet.weaponName = "Shortsword+1";
+		sheet.armorNames = ["Studded Leather Breastplate",
+			"Studded Leather Boots"];
+		sheet.carriedNames = ["Potion of Healing"];
+		sheet.stats = [12, 13, 14, 15, 14, 17];
+		sheet.alignment = "Lawful Neutral";
+		sheet.stealDc = 14;
+		sheet.blurb = "Runs the town, or at least runs the meetings "
+			+ "where the town decides it was already running itself.";
+		return sheet;
+	}
+
+	/** Index into stats of the class's primary ability. */
+	public primaryStatIndex(): number
+	{
+		switch (this.className)
+		{
+		case "Rogue": case "Monk": case "Ranger": return 1;
+		case "Wizard": return 3;
+		case "Cleric": case "Druid": return 4;
+		case "Bard": case "Sorcerer": case "Warlock": return 5;
+		default: return 0;
+		}
 	}
 
 	private static gearFor(sheet: NpcSheet, floor: number, random: JavaRandom): void
@@ -309,17 +565,26 @@ export class NpcSheet
 		{
 			return 0;
 		}
-		return this.level >= 5 ? 4 : this.level >= 3 ? 3 : 2;
+		// Identical to pre-0.5.0 at level <= 6; scaled town paladins
+		// (level 8-9+) gain the extra slot their level implies.
+		return this.level >= 9 ? 5 : this.level >= 5 ? 4
+			: this.level >= 3 ? 3 : 2;
 	}
 
 	public greaterSmiteMax(): number
 	{
-		return this.className === "Paladin" && this.level >= 5 ? 2 : 0;
+		if (this.className !== "Paladin" || this.level < 5)
+		{
+			return 0;
+		}
+		return this.level >= 11 ? 3 : 2;
 	}
 
 	public sneakDice(): string
 	{
-		return this.level >= 5 ? "3d6" : this.level >= 3 ? "2d6" : "1d6";
+		// ceil(level/2)d6, the 5e curve; identical to the old
+		// 1d6/2d6/3d6 steps at level <= 6, 4d6 at scaled level 8.
+		return Math.max(1, Math.ceil(this.level / 2)) + "d6";
 	}
 
 	public abilitiesText(): string
@@ -379,6 +644,11 @@ export class NpcSheet
 		sheet += "\n" + this.abilitiesText();
 		if (this.pronouns !== "") {
 			sheet += "\nPronouns: " + this.pronouns;
+		}
+		if (this.baseLevel > 0 && this.level > this.baseLevel)
+		{
+			sheet += "\n(Keeping ahead of you: authored level "
+				+ this.baseLevel + ", scaled to " + this.level + ".)";
 		}
 		sheet += "\nOpinion of you: " + NpcSheet.opinionLabel(opinion);
 		if (this.blurb.trim() !== "")
@@ -460,7 +730,8 @@ export class NpcSheet
 			const known = Spells.startingKnown(this.className);
 			enemy.knownSpells = [...known];
 			enemy.spellAttackBonus = this.proficiency() + this.abilityMod();
-			enemy.spellUses = this.level >= 3 ? 3 : 2;
+			enemy.spellUses = this.level >= 11 ? 5 : this.level >= 7 ? 4
+				: this.level >= 3 ? 3 : 2;
 			for (const spellName of known)
 			{
 				const spell = Spells.byName(spellName);
@@ -468,8 +739,23 @@ export class NpcSheet
 					&& spell.kind() === Spells.Kind.DAMAGE)
 				{
 					enemy.cantripName = spell.name();
-					enemy.cantripDice = spell.name() === "Eldritch Blast" && this.level >= 5
-						? "2d10" : spell.dice();
+					// Cantrip dice grow at 11/17 (the 5e steps past
+					// the ones base-level NPCs already had; Eldritch
+					// Blast keeps its level-5 second beam).
+					let dice = spell.dice();
+					const parsed = /^(\d+)d(\d+)(.*)$/.exec(dice);
+					if (parsed !== null)
+					{
+						let count = parseInt(parsed[1], 10)
+							+ (this.level >= 11 ? 1 : 0)
+							+ (this.level >= 17 ? 1 : 0);
+						if (spell.name() === "Eldritch Blast" && this.level >= 5)
+						{
+							count = Math.max(count, 2);
+						}
+						dice = count + "d" + parsed[2] + parsed[3];
+					}
+					enemy.cantripDice = dice;
 				}
 				if (spell !== null && spell.kind() === Spells.Kind.HEAL)
 				{

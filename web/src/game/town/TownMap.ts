@@ -1,5 +1,9 @@
 import { Direction } from "../dungeon/Direction.js";
 import type { Town } from "./Town.js";
+import {
+  DESCRIPTION_VARIANTS, FEATURE_TILES, generateLayout, legacyLayout,
+} from "./TownLayout.js";
+import type { TownLayoutData } from "./TownLayout.js";
 import { TownNpc } from "./TownNpc.js";
 
 /**
@@ -37,14 +41,25 @@ import { TownNpc } from "./TownNpc.js";
  * dead NPC's building starts at the gate instead.
  *
  * (The tile exploration loop itself lives in Game, as in Java.)
+ *
+ * 0.5.0: positions and exits come from the town's dealt layout
+ * (TownLayout.ts), applied by Town on founding/load/move/feature
+ * update. Tile identity is stable (tile === TownMap.INN still
+ * holds); only x/y and the exit graph move. New tiles: mayor's
+ * hall, flower garden, woods edge, house plot + home garden /
+ * orchard / interior, and back alleys behind the two shops.
+ * Pre-0.5.0 saves keep the legacy layout -- new tiles parked and
+ * unreachable -- until the main-menu "update town features"
+ * option is accepted.
  */
 
 /** One town tile (Java nested class TownMap.Tile). */
 export class Tile {
   readonly id: string;
   readonly name: string;
-  readonly x: number;
-  readonly y: number;
+  /** Grid position; moved by TownMap.applyLayout per town seed. */
+  x: number;
+  y: number;
   /** The NPC whose building this is, or null for streets/flavor. */
   readonly npc: TownNpc | null;
   readonly dungeonEntrance: boolean;
@@ -78,7 +93,26 @@ export class Tile {
   /** Concise entry description; dead NPC buildings read abandoned. */
   describe(town: Town): string | null {
     const text = this.npc != null && !town.alive(this.npc) ? this.deadEntry : this.entry;
-    return text == null ? null : text.replaceAll("{town}", town.name);
+    if (text == null) {
+      return null;
+    }
+    let out = text.replaceAll("{town}", town.name);
+    // Dealt description variant (layout flavor), when this town
+    // has one for the tile and the building isn't a ruin.
+    const variants = DESCRIPTION_VARIANTS[this.id];
+    const variant = town.layout.flavor[this.id];
+    if (variants != null && variant != null
+        && !(this.npc != null && !town.alive(this.npc))) {
+      out += " " + variants[variant % variants.length];
+    }
+    const timeFlavor = town.clock.tileFlavor(this.id);
+    if (timeFlavor !== "") {
+      out += " " + timeFlavor;
+    }
+    if (this.id === "house-plot" || this.id.startsWith("home-")) {
+      out += " " + town.home.statusLine(town.clock.ticks);
+    }
+    return out;
   }
 
   /** The richer look-around description. */
@@ -111,8 +145,8 @@ export class TownMap {
     + "town's money now.");
   static readonly SOUTH_STREET = new Tile("south-street", "South Street", 1, 2, null, false,
     null,
-    "South Street, cobbled and quiet. Rose's shop is west, the well east, "
-    + "the square north, the gate south.",
+    "South Street, cobbled and quiet, between the gate and the square. "
+    + "The well is close by, and shop doors open off it.",
     "Someone has chalked a hopscotch grid on the cobbles and then, thinking "
     + "better of it, chalked a warning sign beside it. Laundry hangs overhead "
     + "like flags of a very small, very clean nation.",
@@ -136,8 +170,8 @@ export class TownMap {
     + "like the same handwriting at different ages.",
     null, null);
   static readonly ALLEY = new Tile("alley", "The Alley", 0, 1, null, false, null,
-    "A narrow alley between leaning buildings. It smells of rain and secrets. "
-    + "Rose's shop is south, the square east.",
+    "A narrow alley between leaning buildings, off the town square. "
+    + "It smells of rain and secrets. Major the alley cat lives here.",
     "Crates, a rain barrel, and -- usually -- Major the alley cat, who watches you with professional interest. "
     + "The walls are scratched with tallies -- someone counting something, "
     + "or someone.",
@@ -152,7 +186,7 @@ export class TownMap {
   static readonly MARKET = new Tile("market", "Market Stalls", 2, 1, null, false,
     "market stalls",
     "Market stalls, shuttered between market days. Canvas flaps in the wind. "
-    + "Erika's inn is north, the well south, the square west.",
+    + "The square is close by, and the well not far.",
     "Empty crates, a scale with one pan missing, and price tags from seasons "
     + "past. Whoever runs these stalls, it isn't anyone you've met. "
     + "Rose would have opinions about that.",
@@ -167,8 +201,8 @@ export class TownMap {
     null, null);
   static readonly NORTH_STREET = new Tile("north-street", "North Street", 1, 0, null,
     false, null,
-    "North Street, flower boxes and crooked chimneys. Erika's inn is east, "
-    + "the square south. The church graveyard lies east, behind its gate.",
+    "North Street, flower boxes and crooked chimneys, off the town square. "
+    + "The flower garden blooms nearby.",
     "Awnings, window boxes, and a dog asleep in the exact middle of the street, "
     + "traffic be damned. The inn's sign creaks somewhere east, welcoming "
     + "in a way that feels personal.",
@@ -195,7 +229,7 @@ export class TownMap {
     "Without Ali, the scrolls are just paper. No one left to teach the words.");
   static readonly CHURCH = new Tile("church", "The Church", 3, 1, TownNpc.MOUSEY,
     false, null,
-    "A small stone church with warm windows; a side gate north leads to the " + "church graveyard. Mousey the Cleric is sweeping the "
+    "A small stone church with warm windows; a side gate leads to the " + "church graveyard. Mousey the Cleric is sweeping the "
     + "steps, holy symbol bright. Healing here costs a small sum -- "
     + "the dungeon doesn't patch you up for free anymore.",
     "Candles, a donation box, and pews worn smooth. Mousey hums while she works "
@@ -290,8 +324,94 @@ export class TownMap {
     + "peaches. The church roof looms east, steep as a sermon.",
     null, null, "market");
 
+
+  // ---- 0.5.0 tiles -------------------------------------------------
+  static readonly MAYOR_HALL = new Tile("mayor-hall", "Mayor's Hall", 2, 1,
+    TownNpc.LIEFLING, false, "notice board",
+    "The mayor's hall: a tidy civic building with a flag, flower boxes, "
+    + "and a door that is always, pointedly, open. Mayor Liefling keeps "
+    + "office here -- house deeds, upgrades, and moving the whole town.",
+    "Inside: a big desk, a bigger map of {town} that never quite matches "
+    + "the streets, and a charter under glass. Liefling knows every "
+    + "resident by name, including the ones who arrive with new faces. "
+    + "His prices are posted, his memory is longer than the charter, and "
+    + "he will move the town for free, any time, under the same name.",
+    "The mayor's hall stands quiet, flag at half-mast. Liefling is gone, "
+    + "and nobody is left to sell deeds or move the town.",
+    "Dust on the big desk, the charter still under glass. Without "
+    + "Liefling, the hall is just a building with good posture.");
+  static readonly FLOWER_GARDEN = new Tile("flower-garden", "Flower Garden",
+    1, 2, null, false, "flowers",
+    "A flower garden by the square: raised beds, a bench, and bees "
+    + "working the blooms like it is their job. It is.",
+    "Someone tends this garden with love and a very small trowel. "
+    + "Marigolds, lavender, and one defiant rose bush. A small sign "
+    + "reads: PLEASE ENJOY. THE BEES INSIST.",
+    null, null);
+  static readonly WOODS_EDGE = new Tile("woods-edge", "Woods Edge", 0, 2,
+    null, false, "trees",
+    "The edge of the woods, where the town stops pretending it is in "
+    + "charge. Shade, birdsong, and a path that thinks about continuing.",
+    "Mushrooms ring a stump, squirrels conduct surveillance, and the "
+    + "trees get serious quickly past the first row. Town sounds are "
+    + "still audible here, softened to a murmur.",
+    null, null);
+  static readonly HOUSE_PLOT = new Tile("house-plot", "House Plot", 1, 5,
+    null, false, "for sale sign",
+    "A house plot with a fence, good soil, and a small house that "
+    + "could be yours. A sign reads: FOR SALE -- SEE MAYOR LIEFLING.",
+    "The plot catches the morning sun. There is room for a garden, "
+    + "an orchard, a porch to watch the street from -- a whole small "
+    + "life, about 500 gp from Mayor Liefling, upgrades after that. "
+    + "Until it is bought, the garden, orchard, and interior are "
+    + "not yours to enter; the plot itself is fair to visit.",
+    null, null);
+  static readonly HOME_GARDEN = new Tile("home-garden", "Your Garden",
+    0, 5, null, false, "garden beds",
+    "Your garden: soil, sun, and whatever you have planted in it.",
+    "Raised beds if you have bought them, honest dirt if you have "
+    + "not. Crops grow with the town's days and harvest free -- "
+    + "'plant' and 'harvest' here, once beds are in.",
+    null, null);
+  static readonly HOME_ORCHARD = new Tile("home-orchard", "Your Orchard",
+    0, 6, null, false, "fruit trees",
+    "Your orchard: young trees, grass, and future fruit.",
+    "The trees take their time and then give generously. Plant "
+    + "apples or pears once trees are bought from the mayor; "
+    + "harvest is free, always.",
+    null, null);
+  static readonly HOME_INTERIOR = new Tile("home-interior", "Your House",
+    1, 6, null, false, "hearth",
+    "Inside your house: your floor, your walls, your door that locks. "
+    + "What you store here outlives you, like the inn room -- but this "
+    + "one is yours.",
+    "A bed if you have bought one, a hearth if the kitchen is in, a "
+    + "chest for what you cannot bear to lose. Resting here heals "
+    + "and refreshes spells, better with a better bed.",
+    null, null);
+  static readonly SHOP_BACK_ALLEY = new Tile("shop-back-alley",
+    "Behind Rose's Shop", 0, 4, null, false, null,
+    "The back alley behind Rose's shop: crates, barrels, and the "
+    + "honest back door. Deliveries come this way; gossip leaves.",
+    "Chalk tallies mark deliveries nobody else remembers. A cat-sized "
+    + "gap in the fence is worn smooth -- not Major, though. Major "
+    + "does not leave his alley. Somebody else's cat, then.",
+    null, null);
+  static readonly SPELL_SHOP_BACK_ALLEY = new Tile("spell-shop-back-alley",
+    "Behind Ali's Spell Shop", -1, 3, null, false, null,
+    "The back alley behind Ali's spell shop, faintly humming. "
+    + "Chalk runes ring the back step in a precise hand.",
+    "The runes are weather wards, mostly, with one that just says NO "
+    + "in three alphabets. The air smells of ozone and old paper, "
+    + "and a pigeon is reading over your shoulder.",
+    null, null);
+
   static readonly TILES: Tile[] = [TownMap.GRAVEYARD, TownMap.NORTH_STREET, TownMap.INN, TownMap.SPELL_SHOP,
     TownMap.ALLEY, TownMap.SQUARE, TownMap.MARKET, TownMap.CHURCH, TownMap.SHOP, TownMap.SOUTH_STREET, TownMap.WELL, TownMap.GATE, TownMap.BANK, TownMap.INN_ROOM,
+    TownMap.MAYOR_HALL, TownMap.FLOWER_GARDEN, TownMap.WOODS_EDGE,
+    TownMap.HOUSE_PLOT, TownMap.HOME_GARDEN, TownMap.HOME_ORCHARD,
+    TownMap.HOME_INTERIOR, TownMap.SHOP_BACK_ALLEY,
+    TownMap.SPELL_SHOP_BACK_ALLEY,
     TownMap.SHOP_ROOF, TownMap.INN_ROOF, TownMap.BANK_ROOF, TownMap.SPELL_SHOP_ROOF, TownMap.MARKET_ROOF];
 
   /** Every rooftop tile, in building order. */
@@ -361,49 +481,131 @@ export class TownMap {
     return out;
   }
 
+  /** Layout currently applied to the static tiles (legacy until a town loads). */
+  private static currentLayout: TownLayoutData = legacyLayout();
+
+  static layout(): TownLayoutData {
+    return TownMap.currentLayout;
+  }
+
   /**
-   * Exits from a tile: direction -> neighboring tile (grid adjacency).
-   * Iteration order matches Java's EnumMap (Direction declaration
-   * order: NORTH, SOUTH, EAST, WEST) -- Lamp's wander and the action
-   * lists depend on it.
+   * Apply a town's dealt layout: move every tile to its dealt
+   * cell (roofs follow their building) and make exits() follow
+   * the layout's graph. Town calls this on founding, load,
+   * feature update, and move. One active town at a time, as
+   * with the rest of the static map.
+   */
+  static applyLayout(layout: TownLayoutData): void {
+    TownMap.currentLayout = layout;
+    for (const [id, pos] of Object.entries(layout.positions)) {
+      const tile = TownMap.TILES.find((t) => t.id === id);
+      if (tile != null) {
+        tile.x = pos.x;
+        tile.y = pos.y;
+      }
+    }
+    for (const roof of TownMap.ROOFS) {
+      const building = TownMap.buildingFor(roof);
+      if (building != null) {
+        roof.x = building.x;
+        roof.y = building.y;
+      }
+    }
+  }
+
+  /** Undirected walking edges (tile id pairs) for a layout. */
+  private static edges(layout: TownLayoutData): [string, string][] {
+    if (layout.legacy) {
+      // Pre-0.5.0 town, exactly as hand-authored. The 0.5.0
+      // tiles have no edges: unreachable until the feature update.
+      return [
+        ["gate", "south-street"], ["gate", "bank"],
+        ["south-street", "shop"], ["south-street", "square"],
+        ["south-street", "well"], ["shop", "alley"],
+        ["alley", "square"], ["alley", "spell-shop"],
+        ["square", "market"], ["square", "north-street"],
+        ["market", "inn"], ["market", "well"], ["market", "church"],
+        ["north-street", "inn"], ["well", "bank"],
+        ["church", "graveyard"],
+      ];
+    }
+    const edges: [string, string][] = [
+      ["gate", "south-street"], ["south-street", "square"],
+      ["square", "north-street"], ["square", "alley"],
+      ["square", "market"], ["south-street", "well"],
+      ["market", "well"], ["alley", "flower-garden"],
+      ["flower-garden", "north-street"],
+      ["flower-garden", "woods-edge"],
+      ["shop", "shop-back-alley"],
+      ["spell-shop", "spell-shop-back-alley"],
+      ["church", "graveyard"],
+      ["house-plot", "home-garden"], ["home-garden", "home-orchard"],
+    ];
+    const skeleton = ["gate", "south-street", "north-street", "square",
+      "alley", "market", "well", "flower-garden", "woods-edge"];
+    const adjacent = (a: string, b: string): boolean => {
+      const pa = layout.positions[a];
+      const pb = layout.positions[b];
+      return pa != null && pb != null
+        && Math.abs(pa.x - pb.x) + Math.abs(pa.y - pb.y) === 1;
+    };
+    // Buildings, mayor's hall, and house plot connect to the
+    // skeleton tiles they stand beside.
+    for (const id of ["shop", "bank", "inn", "spell-shop", "church",
+        "mayor-hall", "house-plot"]) {
+      for (const street of skeleton) {
+        if (adjacent(id, street)) {
+          edges.push([id, street]);
+        }
+      }
+    }
+    // The interior connects by its door to whichever home tile
+    // it stands beside (plot preferred).
+    for (const id of ["house-plot", "home-garden", "home-orchard"]) {
+      if (adjacent("home-interior", id)) {
+        edges.push(["home-interior", id]);
+        break;
+      }
+    }
+    return edges;
+  }
+
+  /**
+   * Exits from a tile: direction -> neighboring tile, from the
+   * applied layout's graph. Iteration order is NORTH, SOUTH,
+   * EAST, WEST (Java EnumMap order; Lamp's wander and the
+   * action lists depend on it). Rooftops have no walking exits
+   * (climb down, in Game); the inn room returns south by its
+   * door. Home garden/orchard/interior appear here once the
+   * feature update is in -- Game gates entry until the house
+   * is bought (Town.canEnterTile), the graph itself is whole.
    */
   static exits(from: Tile): Map<Direction, Tile> {
     const exits = new Map<Direction, Tile>();
-    // The graveyard is entered only through the church side gate
-    // (north from the church, south back), whatever the grid says.
-    if (from === TownMap.GRAVEYARD) {
-      exits.set(Direction.SOUTH, TownMap.CHURCH);
-      return exits;
-    }
-    // Rooftops are reached by climbing, never by walking; the
-    // only way off is 'climb down' (Game), so no walking exits.
     if (TownMap.isRoof(from)) {
       return exits;
     }
-    // The inn room is reached by its door from the inn tile
-    // ("enter room"), not by walking; south/downstairs returns.
     if (from === TownMap.INN_ROOM) {
       exits.set(Direction.SOUTH, TownMap.INN);
       return exits;
     }
-    for (const direction of [Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST]) {
-      for (const tile of TownMap.TILES) {
-        if (tile.x === from.x + direction.dx && tile.y === from.y + direction.dy
-          && tile !== TownMap.GRAVEYARD && tile !== TownMap.INN_ROOM
-          && !TownMap.isRoof(tile)) {
+    const layout = TownMap.currentLayout;
+    const neighbors: Tile[] = [];
+    for (const [a, b] of TownMap.edges(layout)) {
+      if (a === from.id) {
+        neighbors.push(TownMap.byId(b));
+      } else if (b === from.id) {
+        neighbors.push(TownMap.byId(a));
+      }
+    }
+    for (const direction of [Direction.NORTH, Direction.SOUTH,
+        Direction.EAST, Direction.WEST]) {
+      for (const tile of neighbors) {
+        if (tile.x === from.x + direction.dx
+            && tile.y === from.y + direction.dy) {
           exits.set(direction, tile);
         }
       }
-    }
-    if (from === TownMap.CHURCH) {
-      // Java EnumMap still iterates NORTH first even though it was
-      // put last; rebuild so Map iteration order matches.
-      const ordered = new Map<Direction, Tile>();
-      ordered.set(Direction.NORTH, TownMap.GRAVEYARD);
-      for (const [direction, tile] of exits) {
-        ordered.set(direction, tile);
-      }
-      return ordered;
     }
     return exits;
   }
@@ -411,8 +613,8 @@ export class TownMap {
   /**
    * Every tile reachable from the gate by walking (map sanity,
    * tested). The inn room is door-only and rooftops are
-   * climb-only, so both are excluded here; Game reaches them
-   * from their buildings.
+   * climb-only, so both are excluded; in the legacy layout the
+   * 0.5.0 feature tiles are unreachable by design.
    */
   static allReachable(): boolean {
     const seen: Tile[] = [];
@@ -428,9 +630,19 @@ export class TownMap {
         }
       }
     }
-    return seen.length === TownMap.TILES.length - 1 - TownMap.ROOFS.length
+    const featureCount = TownMap.currentLayout.legacy
+      ? FEATURE_TILES.length : 0;
+    return seen.length === TownMap.TILES.length - 1
+        - TownMap.ROOFS.length - featureCount
       && !seen.includes(TownMap.INN_ROOM)
-      && TownMap.ROOFS.every((roof) => !seen.includes(roof));
+      && TownMap.ROOFS.every((roof) => !seen.includes(roof))
+      && (!TownMap.currentLayout.legacy
+        || FEATURE_TILES.every((id) => !seen.includes(TownMap.byId(id))));
+  }
+
+  /** A fresh dealt layout for a seed (re-exported for Game/tests). */
+  static dealLayout(seed: number, moveCount = 0): TownLayoutData {
+    return generateLayout(seed, moveCount);
   }
 }
 
