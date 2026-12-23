@@ -12,6 +12,7 @@ import com.rohzek.rpg.util.AppPaths;
 import com.rohzek.rpg.util.ConsoleIO;
 import com.rohzek.rpg.util.GameIO;
 import com.rohzek.rpg.util.Rng;
+import com.rohzek.rpg.util.SeedHash;
 import com.rohzek.rpg.util.Settings;
 import com.rohzek.rpg.util.Typewriter;
 
@@ -21,7 +22,9 @@ import com.rohzek.rpg.util.Typewriter;
  * save discovery, and command-line options:
  *
  * <pre>
- *   --seed &lt;number&gt;   reproducible randomness (tests, bug reports)
+ *   --seed &lt;seed&gt;     reproducible randomness (tests, bug reports);
+ *                         a number, or a word hashed by SeedHash
+ *                         (e.g. --seed 42, --seed Meadowhelm)
  *   --combat-test       the original spawn-any-enemy combat test loop
  *   --home &lt;path&gt;     where settings/ and characters/ live
  *                         (default: next to the jar, see AppPaths)
@@ -53,9 +56,19 @@ public class RPGGame
 			switch (args[i])
 			{
 			case "--seed":
-				if (i + 1 < args.length)
+				if (i + 1 >= args.length)
 				{
-					Rng.seed(Long.parseLong(args[++i]));
+					System.out.println("--seed needs a value: a number or a word,"
+							+ " e.g. --seed 42 or --seed Meadowhelm (try --help)");
+					return;
+				}
+				try
+				{
+					Rng.seed(SeedHash.parseSeed(args[++i]));
+				} catch (IllegalArgumentException e)
+				{
+					System.out.println(e.getMessage() + " (try --help)");
+					return;
 				}
 				break;
 			case "--home":
@@ -69,7 +82,9 @@ public class RPGGame
 				break;
 			case "--help":
 			case "-h":
-				System.out.println("Usage: java -jar TextBasedRPGDemo.jar [--seed <number>] [--home <path>] [--combat-test]");
+				System.out.println("Usage: java -jar TextBasedRPGDemo.jar [--seed <seed>] [--home <path>] [--combat-test]");
+				System.out.println("--seed takes a number (--seed 42) or a word (--seed Meadowhelm);");
+				System.out.println("the same seed makes the same run, here and in the web version.");
 				System.out.println("Saves and settings live next to the jar unless --home says otherwise.");
 				return;
 			default:

@@ -10,8 +10,9 @@ import com.rohzek.rpg.game.dice.Dice;
  * Everything used to reach into static fields on RPGGame, which had to be
  * initialized in exactly the right order (the enemy table rolls hit points
  * in its static initializer). Rng initializes itself, can be seeded for
- * reproducible runs and tests ({@code --seed}), and is the one place the
- * TypeScript port needs to mirror for identical dice behavior.
+ * reproducible runs and tests ({@code --seed}, a number or a word via
+ * {@link SeedHash}), and is the one place the TypeScript port needs to
+ * mirror for identical dice behavior.
  */
 public final class Rng
 {
