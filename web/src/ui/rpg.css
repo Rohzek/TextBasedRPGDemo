@@ -49,6 +49,13 @@ body {
 	height: 100%;
 }
 
+html {
+	/* Paint the root the page colour too: any sliver the body
+	   does not cover (overscroll, standalone viewport quirks)
+	   shows Night City navy, never a raw black band. */
+	background: var(--bg);
+}
+
 body {
 	margin: 0;
 	background:
@@ -88,6 +95,31 @@ body {
    instead of hiding under it, as iOS Safari would leave it. */
 body.keyboard-open {
 	height: var(--app-height, 100dvh);
+}
+
+/* Installed Home Screen app (iOS standalone): with
+   black-translucent + viewport-fit=cover the page runs under
+   the status bar, but iOS reports 100dvh/100svh short by the
+   status-bar height, leaving a black band at the bottom and
+   the whole layout shifted up (Erika's iPhone, 2026-12-23;
+   mobile Safari was fine). Pin the body to the physical
+   viewport edges and size it with lvh (the full screen, no
+   browser chrome to account for) so the grid fills the
+   screen and the terminal row absorbs the extra height.
+   Safe-area padding above still keeps controls clear of the
+   notch/home indicator. Browser mode is untouched. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+	body {
+		position: fixed;
+		inset: 0;
+		width: 100%;
+		height: 100vh;
+		height: 100lvh;
+	}
+
+	body.keyboard-open {
+		height: var(--app-height, 100lvh);
+	}
 }
 
 /* -- Toolbar -------------------------------------------------------- */
