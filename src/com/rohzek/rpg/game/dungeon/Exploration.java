@@ -203,6 +203,16 @@ public class Exploration
 			layOnHands(command.argument);
 			autosave();
 			return null;
+		case RECOVER:
+		{
+			int recovered = this.character.arcaneRecovery();
+			Typewriter.Type(recovered < 0
+					? "Arcane Recovery is a Wizard feature, once per long rest."
+					: recovered == 0 ? "No spent slots to recover."
+							: "Arcane Recovery: " + recovered + " slot(s) restored from your spellbook.");
+			autosave();
+			return null;
+		}
 		case STEAL:
 			Result stealResult = stealFromNpc(room);
 			autosave();
@@ -213,6 +223,10 @@ public class Exploration
 			return null;
 		case HEAL:
 			healWounded(room, command.argument);
+			autosave();
+			return null;
+		case CAST:
+			castExploration(room, command.argument);
 			autosave();
 			return null;
 		case HELP:
@@ -306,6 +320,11 @@ public class Exploration
 	private void lookAround(Room room)
 	{
 		Typewriter.Type("\nYou look around carefully.", Style.TITLE);
+		if (this.character.className().equals("Ranger"))
+		{
+			Typewriter.Type("Tracking: " + bossHint(room, this.dungeon.bossRoom())
+					+ " Favored prey sign is fresh here.", Style.XP);
+		}
 		if (room.lookDescription != null && !room.lookDescription.isBlank())
 		{
 			Typewriter.Type(room.lookDescription);
@@ -397,6 +416,10 @@ public class Exploration
 		{
 			actions.add("lay on hands");
 		}
+		if (this.character.isCaster() && !this.character.knownSpells.isEmpty())
+		{
+			actions.add("cast <spell>");
+		}
 		actions.add("inventory");
 		actions.add("help");
 		actions.add("save");
@@ -460,7 +483,8 @@ public class Exploration
 		Typewriter.Type("  inventory / character  your pack, purse, and stats");
 		Typewriter.Type("  equip <item>           wield/wear something from your pack");
 		Typewriter.Type("  unequip <item>         put it back in your pack");
-		Typewriter.Type("  lay on hands [amount]  paladin healing pool (restores in town)");
+		Typewriter.Type("  lay on hands [amount]  paladin healing pool (restores at inn rest)");
+		Typewriter.Type("  cast <spell>           cast a known spell (heals work on wounded NPCs)");
 		Typewriter.Type("  descend / leave        after the boss: go deeper, or bank your loot");
 		Typewriter.Type("  save / quit            save the run and stop; resume later");
 		Typewriter.Type("\nDeath is permanent. Leaving is only possible after the boss.");
@@ -677,6 +701,7 @@ public class Exploration
 			return null;
 		}
 		int nextFloor = this.dungeon.floor + 1;
+		this.character.shortRest(); // Warlock pact slots return.
 		int heal = Math.max(1, this.character.health.max / 4);
 		int before = this.character.health.current;
 		this.character.health.Restore(heal);
@@ -1105,6 +1130,73 @@ public class Exploration
 	// ------------------------------------------------------------------
 	// NPCs
 	// ------------------------------------------------------------------
+
+	/** Exploration casting: heals (self or wounded NPC), mage armor, light, recovery. */
+	private void castExploration(Room room, String argument)
+	{
+		if (!this.character.isCaster() || this.character.knownSpells.isEmpty())
+		{
+			Typewriter.Type("You know no spells. Ali in town sells learning.", Style.WARNING);
+			return;
+		}
+		if (argument == null || argument.isBlank())
+		{
+			Typewriter.Type("Known spells: " + String.join(", ", this.character.knownSpells)
+					+ ". Cast which?", Style.COMMAND);
+			return;
+		}
+		com.rohzek.rpg.game.magic.Spells.Spell spell = null;
+		for (String known : this.character.knownSpells)
+		{
+			if (known.equalsIgnoreCase(argument.trim()))
+			{
+				spell = com.rohzek.rpg.game.magic.Spells.byName(known);
+			}
+		}
+		if (spell == null)
+		{
+			Typewriter.Type("You don't know that spell.", Style.WARNING);
+			return;
+		}
+		if (spell.level() > 0 && this.character.slotsRemaining(spell.level()) <= 0)
+		{
+			Typewriter.Type("No level " + spell.level() + " slots left. Rest at the inn.",
+					Style.WARNING);
+			return;
+		}
+		switch (spell.kind())
+		{
+		case HEAL ->
+		{
+			this.character.spendSlot(spell.level());
+			int heal = Math.max(1, Rng.roll(spell.dice()) + this.character.castingMod());
+			if (room.npcPresent() && "wounded".equals(room.npcKind))
+			{
+				int applied = Math.min(heal, room.npcMaxHp - room.npcHp);
+				Typewriter.Type("You cast " + spell.name() + " on " + room.npcPersonalName
+						+ ". +" + applied + " HP.", Style.HEALING);
+				afterWoundedHealed(room, applied);
+			} else
+			{
+				this.character.health.Restore(heal);
+				Typewriter.Type("You cast " + spell.name() + " and recover " + heal + " HP.",
+						Style.HEALING);
+			}
+		}
+		case MAGE_ARMOR ->
+		{
+			this.character.spendSlot(spell.level());
+			this.character.mageArmor = true;
+			Typewriter.Type("Mage Armor settles over you. AC "
+					+ this.character.recalculateAC() + ".", Style.XP);
+		}
+		case UTILITY ->
+			Typewriter.Type("Light blooms, and the room's corners confess their contents. "
+					+ bossHint(room, this.dungeon.bossRoom()), Style.XP);
+		default ->
+			Typewriter.Type(spell.name() + " is for combat. Save the slot.", Style.WARNING);
+		}
+	}
 
 	private void talk(Room room)
 	{

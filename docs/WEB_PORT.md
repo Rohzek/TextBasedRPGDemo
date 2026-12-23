@@ -132,3 +132,18 @@ wholesale in phase 1. The old code is in git history if ever needed.
   equip only; illegal equipped gear unequips to pack on load with a
   notice, never deleted. Combat-test loadout is computed, not
   equipped, so restrictions don't apply there.
+
+## Twelve classes, Ali/Mousey, creation, town name (0.3.0-alpha)
+
+Character save gains known_spells, spell_slots_remaining,
+feature_uses, arcane_recovery_used, mage_armor (all default-safe
+for old saves). Slot tables live in Character.spellSlotsMax; spell
+definitions/class lists in magic/Spells.java -- port both as data.
+Town save v3 adds ali_stock/ali_till/ali_shipments_delivered,
+church_till, and name. Registry sheets gain known_spells and
+abilities. Creation stat modes are pure logic in
+creation/StatAssignment.java (array consumption, point-buy costs,
+auto-assign priorities) with UI in Game; NPC generation is
+untouched random. Rest model: inn long rest restores slots/pool/
+features/mana, not HP; church healing 1 sp/HP; descend rest heals
+HP and refreshes Warlock pact slots only.

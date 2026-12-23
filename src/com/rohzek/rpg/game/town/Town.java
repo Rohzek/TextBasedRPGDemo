@@ -65,7 +65,7 @@ public class Town
 	 * dead, and living NPCs pick up the new sheet (current HP clamped
 	 * to the new maximum).
 	 */
-	public static final int VERSION = 2;
+	public static final int VERSION = 3;
 	public static final int BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp, once ever
 	public static final int INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
 
@@ -104,6 +104,9 @@ public class Town
 			"\"Top shelf, {name}. Anything finer than this, you'll have to pry off something dead.\"",
 	};
 
+	/** Generated once at town creation; persisted, never renamed. */
+	public String name = TownName.generate();
+
 	// Rose's shop.
 	public final Map<String, Integer> roseStock = new LinkedHashMap<>();
 	public Coins roseTill = new Coins(100, 50, 10, 20, 0);
@@ -119,6 +122,12 @@ public class Town
 	// Erika's inn.
 	public final List<String> innStorage = new ArrayList<>();
 	public Coins innTill = new Coins(50, 20, 4, 5, 0);
+	/** Ali's finite spell scrolls (spell name -> count) and till. */
+	public final Map<String, Integer> aliStock = new LinkedHashMap<>();
+	public Coins aliTill = new Coins(50, 30, 5, 10, 0);
+	public int aliShipmentsDelivered = 0;
+	/** Mousey's donation box: church healing payments land here. */
+	public Coins churchTill = new Coins(100, 40, 5, 5, 0);
 
 	/**
 	 * Loot pools by tile id: everything a dead NPC had -- gear, coins,
@@ -182,6 +191,7 @@ public class Town
 			this.npcs.put(npc.name, new NpcState(npc.maxHp));
 		}
 		deliverShipmentsUpTo(1);
+		deliverAliShipmentsUpTo(1);
 	}
 
 	// ------------------------------------------------------------------
@@ -315,6 +325,31 @@ public class Town
 		}
 	}
 
+	private static final String[][] ALI_SHIPMENTS =
+	{
+			{ "Fire Bolt", "Eldritch Blast", "Sacred Flame", "Produce Flame", "Vicious Mockery",
+					"Ray of Frost", "Light", "Cure Wounds", "Healing Word", "Magic Missile",
+					"Shield", "Mage Armor", "Guiding Bolt", "Thunderwave", "Hunter's Mark",
+					"Hex" },
+			{ "Scorching Ray", "Hold Person", "Prayer of Healing", "Moonbeam", "Cure Wounds",
+					"Magic Missile" },
+			{ "Fireball", "Lightning Bolt", "Mass Healing Word" },
+			{ "Fireball", "Hold Person", "Scorching Ray" },
+	};
+
+	public void deliverAliShipmentsUpTo(int tier)
+	{
+		int target = Math.max(1, Math.min(ALI_SHIPMENTS.length, tier));
+		while (this.aliShipmentsDelivered < target)
+		{
+			this.aliShipmentsDelivered++;
+			for (String spell : ALI_SHIPMENTS[this.aliShipmentsDelivered - 1])
+			{
+				this.aliStock.merge(spell, 1, Integer::sum);
+			}
+		}
+	}
+
 	/** Note a character's progress; may trigger a shipment. True if one arrived. */
 	public boolean noteBossesBeaten(int bossesBeaten)
 	{
@@ -325,6 +360,7 @@ public class Town
 		this.townBossesBeaten = bossesBeaten;
 		int before = this.shipmentsDelivered;
 		deliverShipmentsUpTo(1 + bossesBeaten);
+		deliverAliShipmentsUpTo(1 + bossesBeaten);
 		return this.shipmentsDelivered > before;
 	}
 
@@ -514,6 +550,8 @@ public class Town
 			case ROSE -> this.roseTill.copy();
 			case ELIOR -> this.bankReserve.copy();
 			case ERIKA -> this.innTill.copy();
+			case ALI -> this.aliTill.copy();
+			case MOUSEY -> this.churchTill.copy();
 			};
 			NpcRegistry.Record existing = NpcRegistry.byId(record.id);
 			if (existing != null)
@@ -587,6 +625,7 @@ public class Town
 	{
 		JsonObject json = new JsonObject();
 		json.addProperty("version", VERSION);
+		json.addProperty("name", this.name);
 		JsonObject stock = new JsonObject();
 		for (Map.Entry<String, Integer> entry : this.roseStock.entrySet())
 		{
@@ -605,6 +644,15 @@ public class Town
 		}
 		json.add("inn_storage", storage);
 		json.add("inn_till", coinsJson(this.innTill));
+		JsonObject aliStockJson = new JsonObject();
+		for (Map.Entry<String, Integer> entry : this.aliStock.entrySet())
+		{
+			aliStockJson.addProperty(entry.getKey(), entry.getValue());
+		}
+		json.add("ali_stock", aliStockJson);
+		json.add("ali_till", coinsJson(this.aliTill));
+		json.addProperty("ali_shipments_delivered", this.aliShipmentsDelivered);
+		json.add("church_till", coinsJson(this.churchTill));
 		JsonObject npcsJson = new JsonObject();
 		for (TownNpc npc : TownNpc.values())
 		{
@@ -651,6 +699,10 @@ public class Town
 	{
 		JsonObject json = JsonParser.parseString(text).getAsJsonObject();
 		Town town = new Town();
+		// Migration: towns saved before names existed get one on first
+		// load and keep it forever after (saved back on next save).
+		town.name = json.has("name") && !json.get("name").getAsString().isBlank()
+				? json.get("name").getAsString() : TownName.generate();
 		town.roseStock.clear();
 		JsonObject stock = json.getAsJsonObject("rose_stock");
 		for (Map.Entry<String, JsonElement> entry : stock.entrySet())
@@ -668,6 +720,19 @@ public class Town
 			town.innStorage.add(element.getAsString());
 		}
 		town.innTill = coinsFromJson(json.getAsJsonObject("inn_till"));
+		if (json.has("ali_stock"))
+		{
+			town.aliStock.clear();
+			for (Map.Entry<String, JsonElement> entry : json.getAsJsonObject("ali_stock")
+					.entrySet())
+			{
+				town.aliStock.put(entry.getKey(), entry.getValue().getAsInt());
+			}
+			town.aliTill = coinsFromJson(json.getAsJsonObject("ali_till"));
+			town.aliShipmentsDelivered = json.has("ali_shipments_delivered")
+					? json.get("ali_shipments_delivered").getAsInt() : 1;
+			town.churchTill = coinsFromJson(json.getAsJsonObject("church_till"));
+		}
 		JsonObject npcsJson = json.getAsJsonObject("npcs");
 		for (TownNpc npc : TownNpc.values())
 		{

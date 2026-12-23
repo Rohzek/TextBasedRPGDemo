@@ -106,7 +106,7 @@ class DungeonNpcTest
 	void dungeonNpcsHaveLegalClassGearAcrossSeeds()
 	{
 		int npcs = 0;
-		boolean[] classesSeen = new boolean[5];
+		boolean[] classesSeen = new boolean[12];
 		for (long seed = 1; seed <= 300; seed++)
 		{
 			Dungeon dungeon = Dungeon.generate(seed, 1 + (int) (seed % 3));
@@ -149,7 +149,7 @@ class DungeonNpcTest
 		assertTrue(npcs > 100, "npcs=" + npcs);
 		for (boolean seen : classesSeen)
 		{
-			assertTrue(seen, "all five classes appear");
+			assertTrue(seen, "all twelve classes appear");
 		}
 	}
 

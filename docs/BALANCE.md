@@ -105,3 +105,22 @@ Proficiency mapping veto points: leather/studded = light, iron =
 heavy, no medium armor exists yet (Barbarians can't wear iron);
 simple/martial weapon lists in Proficiencies.java. Fallen paladins
 keep Lay on Hands and smite numbers (flavor only) -- veto point.
+
+## Casters and the healing economy (0.3.0-alpha)
+
+Simulated vs a hypothetical floor-1 boss (HP 16, AC 14, attack +4,
+damage 1d8+2), 20k trials: L1 Wizard (HP 7, AC 15 with Mage Armor,
+2 Magic Missiles then Fire Bolt) wins 52.3%; an L1 Fighter
+(HP 12, AC 16) wins 53.9% -- casters are fragile but competitive,
+and their slots are precious now that HP and slots no longer
+refill for free. Cantrip damage adds the casting modifier (a
+simplification, veto point). Ali (AC 12, HP 32) is a soft target
+with a spellbook reward; Mousey (AC ~17, HP 38, mace+1, healing
+spell) fights like the other geared NPCs. Creation stat placement
+(rolled d20 array / standard array / point buy) raises effective
+power versus blind rolls because the best score lands in the
+primary ability; the rolled array keeps the original straight-d20
+dice rather than 4d6-drop-lowest (which would add ~1.7 per score)
+to avoid silent power creep -- switching is Erika's call. Racial
+bonuses now actually apply (they silently never did before), which
+is a small real buff, documented here on purpose.

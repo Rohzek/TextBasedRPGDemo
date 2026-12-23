@@ -8,6 +8,7 @@ import java.util.Map;
 
 import com.rohzek.rpg.RPGGame;
 import com.rohzek.rpg.game.character.Character;
+import com.rohzek.rpg.game.creation.StatAssignment;
 import com.rohzek.rpg.game.character.Money;
 import com.rohzek.rpg.game.character.alignment.Alignments;
 import com.rohzek.rpg.game.character.classes.Classes;
@@ -561,7 +562,10 @@ public class Game
 			boolean shipment = town().noteBossesBeaten(this.character.bossesBeaten);
 			town().noteRunEnded();
 			town().save();
-			Typewriter.Type("\nYou emerge into daylight, loot banked and character saved. "
+			Typewriter.Type("\nYou emerge into daylight at " + this.character.health.current
+					+ "/" + this.character.health.max + " HP -- no free patch-up. "
+					+ "Mousey's church (east of the market) heals for a small sum; "
+					+ "inn rest restores slots/pool. Loot banked and character saved. "
 					+ (town().alive(TownNpc.ROSE) ? "Rose is already eyeing your pack."
 							: "The town is quieter than you left it."),
 					Style.XP);
@@ -623,10 +627,10 @@ public class Game
 	private void describeTile(TownMap.Tile tile, com.rohzek.rpg.game.dungeon.Direction enteredFrom,
 			boolean full)
 	{
-		io.setTitle("RPG " + RPGGame.VERSION + " -- Town: " + tile.name + " -- "
+		io.setTitle("RPG " + RPGGame.VERSION + " -- " + town.name + ": " + tile.name + " -- "
 				+ this.character.name + " HP: " + this.character.health.current + "/"
 				+ this.character.health.max);
-		Typewriter.Type("\n=== " + tile.name + " ===", Style.TITLE);
+		Typewriter.Type("\n=== " + tile.name + " -- " + town.name + " ===", Style.TITLE);
 		Typewriter.Type(tile.describe(town()));
 		if (full)
 		{
@@ -690,6 +694,18 @@ public class Game
 		if (tile.npc == TownNpc.ERIKA && town().alive(TownNpc.ERIKA))
 		{
 			actions.add("inn");
+			actions.add("rest");
+			actions.add("talk");
+		}
+		if (tile.npc == TownNpc.ALI && town().alive(TownNpc.ALI))
+		{
+			actions.add("spells");
+			actions.add("talk");
+		}
+		if (tile.npc == TownNpc.MOUSEY && town().alive(TownNpc.MOUSEY))
+		{
+			actions.add("church");
+			actions.add("heal");
 			actions.add("talk");
 		}
 		if (tile.feature != null)
@@ -794,6 +810,19 @@ public class Game
 				continue;
 			}
 
+			if (choice.equals("recover") || choice.equals("arcane recovery"))
+			{
+				int recovered = this.character.arcaneRecovery();
+				Typewriter.Type(recovered < 0
+						? "Arcane Recovery is a Wizard feature, once per long rest."
+						: recovered == 0 ? "No spent slots to recover."
+								: "Arcane Recovery: " + recovered + " slot(s) restored from your spellbook.",
+						Style.XP);
+				saveCharacter();
+				if (!pauseAndClear()) { return; }
+				continue;
+			}
+
 			if (choice.startsWith("equip ") || choice.startsWith("unequip "))
 			{
 				equipDirect(choice);
@@ -874,6 +903,43 @@ public class Game
 				{
 					Typewriter.Type("Erika's inn is on North Street, east end. "
 							+ "Walk there first.", Style.WARNING);
+				}
+				break;
+			case "spells":
+			case "spell shop":
+			case "ali":
+			case "learn":
+				if (tile.npc == TownNpc.ALI)
+				{
+					spellShopScreen();
+				} else
+				{
+					Typewriter.Type("Ali's spell shop is west of the alley. Walk there first.",
+							Style.WARNING);
+				}
+				break;
+			case "church":
+			case "mousey":
+			case "heal":
+			case "healing":
+				if (tile.npc == TownNpc.MOUSEY)
+				{
+					churchScreen();
+				} else
+				{
+					Typewriter.Type("The church is east of the market stalls, and Mousey "
+							+ "does the healing there. Walk there first.", Style.WARNING);
+				}
+				break;
+			case "rest":
+			case "long rest":
+				if (tile.npc == TownNpc.ERIKA)
+				{
+					restAtInn();
+				} else
+				{
+					Typewriter.Type("Resting needs Erika's inn room (northeast).",
+							Style.WARNING);
 				}
 				break;
 			case "talk":
@@ -978,8 +1044,10 @@ public class Game
 				return;
 			case "help":
 				Typewriter.Type("Walk with walk/go/north/south/east/west (or n/s/e/w). "
-						+ "Look around for detail. Rose's shop: southwest. Elior's bank: "
-						+ "southeast by the gate. Erika's inn: northeast. Dungeon: the gate.",
+						+ "Rose southwest, Elior by the gate, Erika northeast, Ali west of "
+						+ "the alley, Mousey's church east of the market. Dungeon: the gate. "
+						+ "HP does not refill by leaving -- Mousey heals for a sum; inn rest "
+						+ "restores slots/pool, not HP.",
 						Style.COMMAND);
 				Typewriter.Type(com.rohzek.rpg.game.character.classes.Proficiencies
 						.describe(this.character.className())
@@ -1136,11 +1204,14 @@ public class Game
 	/** True = back to town, false = leave town loop (death/quit mid-run). */
 	private boolean enterDungeon()
 	{
-		// Resting in town between runs restores you: long rest.
-		// (The descend rest heal does NOT restore paladin resources.)
-		this.character.health.Restore(this.character.health.max);
-		this.character.mana.Restore(this.character.mana.max);
-		this.character.restorePaladinResources();
+		// NO insta-heal: HP and resources persist as-is. Healing costs
+		// (Mousey/potions/spells); slots/pool restore by inn long rest.
+		if (this.character.health.current < this.character.health.max)
+		{
+			Typewriter.Type("You enter at " + this.character.health.current + "/"
+					+ this.character.health.max + " HP. Mousey at the church could fix "
+					+ "that, for a small sum.", Style.WARNING);
+		}
 		long seed = Rng.random().nextLong();
 		Dungeon dungeon = Dungeon.generate(seed, 1);
 		com.rohzek.rpg.game.npc.NpcRegistry.adoptDungeon(dungeon, this.character.name,
@@ -1212,7 +1283,9 @@ public class Game
 		{
 			town().adjustOpinion(npc, -30);
 			Typewriter.Type("You draw on " + npc.fullName() + " in their own "
-					+ (npc == TownNpc.ROSE ? "shop" : npc == TownNpc.ELIOR ? "bank" : "inn")
+					+ (npc == TownNpc.ROSE ? "shop" : npc == TownNpc.ELIOR ? "bank"
+							: npc == TownNpc.ALI ? "spell shop"
+									: npc == TownNpc.MOUSEY ? "church" : "inn")
 					+ ". The town will remember this, " + this.character.name + ".",
 					Style.ENEMY);
 			npcCombat(npc);
@@ -1259,6 +1332,12 @@ public class Game
 			Coins vault = town().bankBalance.totalCopper() > 0 ? town().bankBalance
 					: town().bankReserve;
 			loot = stealCoins(vault, purse, 200 + Rng.nextInt(300));
+			break;
+		case ALI:
+			loot = stealCoins(town().aliTill, purse, 100 + Rng.nextInt(200));
+			break;
+		case MOUSEY:
+			loot = stealCoins(town().churchTill, purse, 50 + Rng.nextInt(150));
 			break;
 		case ERIKA:
 			if (!town().innStorage.isEmpty() && Rng.nextInt(100) < 60)
@@ -1402,6 +1481,18 @@ public class Game
 			town().bankReserve.clear();
 			town().bankAccountOpen = false;
 			break;
+		case ALI:
+			// Scrolls become loot items by spell name? No: they burn
+			// with the shop's magic. Till + gear are the reward, and
+			// spell learning is gone with Ali.
+			pool.coins.addAll(town().aliTill);
+			town().aliTill.clear();
+			town().aliStock.clear();
+			break;
+		case MOUSEY:
+			pool.coins.addAll(town().churchTill);
+			town().churchTill.clear();
+			break;
 		case ERIKA:
 			pool.items.addAll(town().innStorage);
 			town().innStorage.clear();
@@ -1413,7 +1504,10 @@ public class Game
 		// holy symbol, potions -- joins the pool. The major reward.
 		pool.items.addAll(npc.gearNames());
 		Typewriter.Type("\n" + npc.fullName() + " is dead. Permanently. The town has no "
-				+ (npc == TownNpc.ROSE ? "merchant" : npc == TownNpc.ELIOR ? "banker" : "innkeeper")
+				+ (npc == TownNpc.ROSE ? "merchant" : npc == TownNpc.ELIOR ? "banker"
+						: npc == TownNpc.ALI ? "spell merchant"
+								: npc == TownNpc.MOUSEY ? "cleric (no church healing now)"
+										: "innkeeper")
 				+ " anymore, " + this.character.name + ".", Style.ENEMY);
 		Typewriter.Type("Everything they had lies here, unclaimed -- take what you choose, "
 				+ "leave what you don't. It will keep. It always keeps.", Style.ITEM);
@@ -1968,7 +2062,7 @@ public class Game
 			}
 			Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
-			Typewriter.Type("[rent room / store <item> / retrieve <item> / talk / leave]",
+			Typewriter.Type("[rent room / rest / store <item> / retrieve <item> / talk / leave]",
 					Style.COMMAND);
 			String input = readLine();
 			if (input == null)
@@ -1991,6 +2085,9 @@ public class Game
 			} else if (text.equals("talk") || text.equals("examine") || text.equals("sheet"))
 			{
 				talkToNpc(TownNpc.ERIKA);
+			} else if (text.equals("rest") || text.equals("long rest") || text.equals("sleep"))
+			{
+				restAtInn();
 			} else if (text.equals("rent room") || text.equals("rent") || text.equals("pay")
 					|| text.equals("room"))
 			{
@@ -2092,6 +2189,275 @@ public class Game
 		town().innStorage.remove(match.item.name);
 		this.character.inventory.items.add(match.item.copy());
 		Typewriter.Type("Retrieved the " + match.item.name + " from your room.", Style.ITEM);
+	}
+
+	/** Long rest in the inn room: slots/pool/features back, HP unchanged. */
+	private void restAtInn()
+	{
+		if (!town().alive(TownNpc.ERIKA))
+		{
+			Typewriter.Type("The inn is quiet. No rest to be had here.", Style.WARNING);
+			return;
+		}
+		if (!this.character.innRoomAccess)
+		{
+			Typewriter.Type("\"Rent the room first, " + this.character.name
+					+ ". Two gold, your lifetime -- then rest whenever.\"", Style.NPC);
+			return;
+		}
+		this.character.longRest();
+		Typewriter.Type("You rest upstairs. Spell slots, Lay on Hands, and features are "
+				+ "restored. HP stays " + this.character.health.current + "/"
+				+ this.character.health.max + " -- Mousey heals wounds, for a sum.",
+				Style.HEALING);
+		saveCharacter();
+	}
+
+	/** Ali's spell shop: finite scrolls, learn permanently if allowed. */
+	private void spellShopScreen()
+	{
+		io.clearScreen();
+		if (!town().alive(TownNpc.ALI))
+		{
+			Typewriter.Type("\n" + TownDialogue.line(TownNpc.ALI,
+					TownDialogue.Situation.DEAD_PLACE, town(), this.character.name), Style.NPC);
+			return;
+		}
+		Typewriter.Type("\n" + TownDialogue.line(TownNpc.ALI,
+				TownDialogue.greeting(TownNpc.ALI, town(), this.knownFace), town(),
+				this.character.name), Style.NPC);
+		if (!this.character.isCaster())
+		{
+			Typewriter.Type("\"A " + this.character.className() + ", " + this.character.name
+					+ "? Browse all you like. The words won't stick without the gift.\"",
+					Style.NPC);
+		}
+		while (true)
+		{
+			if (!town().alive(TownNpc.ALI) || this.character.health.current < 1)
+			{
+				return;
+			}
+			Typewriter.TypeInstant("\nScrolls (finite):", Style.TITLE);
+			for (Map.Entry<String, Integer> entry : town().aliStock.entrySet())
+			{
+				if (entry.getValue() <= 0)
+				{
+					continue;
+				}
+				com.rohzek.rpg.game.magic.Spells.Spell spell =
+						com.rohzek.rpg.game.magic.Spells.byName(entry.getKey());
+				if (spell == null)
+				{
+					continue;
+				}
+				boolean known = this.character.knownSpells.contains(spell.name());
+				boolean allowed = spell.onList(this.character.className())
+						&& (spell.level() == 0
+								|| this.character.spellSlotsMax()[spell.level() - 1] > 0);
+				Typewriter.TypeInstant("  " + spell.name() + " ("
+						+ (spell.level() == 0 ? "cantrip" : "level " + spell.level()) + ") x"
+						+ entry.getValue() + " -- "
+						+ Money.describeCopper(town().feeCopper(TownNpc.ALI, spell.priceCopper()))
+						+ (known ? " [known]" : allowed ? "" : " [not for your class/level]")
+						+ " " + spell.description(), Style.ITEM);
+			}
+			Typewriter.TypeInstant("Known: " + (this.character.knownSpells.isEmpty() ? "none"
+					: String.join(", ", this.character.knownSpells)), Style.COMMAND);
+			Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
+					Style.CURRENCY);
+			Typewriter.Type("[learn <spell> / talk / leave]", Style.COMMAND);
+			String input = readLine();
+			if (input == null)
+			{
+				saveCharacter();
+				town().save();
+				return;
+			}
+			String text = input.trim().toLowerCase(Locale.ROOT);
+			if (text.equals("leave") || text.equals("back") || text.equals("done"))
+			{
+				saveCharacter();
+				town().save();
+				return;
+			}
+			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ALI)))
+			{
+				// Resolved.
+			} else if (text.equals("talk") || text.equals("examine") || text.equals("sheet"))
+			{
+				talkToNpc(TownNpc.ALI);
+			} else if (text.startsWith("learn ") || text.startsWith("buy "))
+			{
+				learnSpell(text.replaceFirst("^(learn|buy)\\s+", "").trim());
+			} else
+			{
+				Typewriter.Type("Try: learn fire bolt, talk, leave.", Style.WARNING);
+			}
+			saveCharacter();
+			town().save();
+			if (!pauseAndClear())
+			{
+				return;
+			}
+		}
+	}
+
+	private void learnSpell(String wanted)
+	{
+		com.rohzek.rpg.game.magic.Spells.Spell spell = null;
+		for (String name : town().aliStock.keySet())
+		{
+			if (name.equalsIgnoreCase(wanted) && town().aliStock.get(name) > 0)
+			{
+				spell = com.rohzek.rpg.game.magic.Spells.byName(name);
+			}
+		}
+		if (spell == null)
+		{
+			Typewriter.Type("\"No scroll by that name, " + this.character.name
+					+ ". Finite stock, remember.\"", Style.WARNING);
+			return;
+		}
+		if (this.character.knownSpells.contains(spell.name()))
+		{
+			Typewriter.Type("\"You already know " + spell.name() + ", "
+					+ this.character.name + ".\"", Style.WARNING);
+			return;
+		}
+		if (!spell.onList(this.character.className()))
+		{
+			Typewriter.Type("\"" + spell.name() + " isn't on the " + this.character.className()
+					+ " list, " + this.character.name + ". I won't sell you words that "
+					+ "won't stick.\"", Style.WARNING);
+			return;
+		}
+		if (spell.level() > 0 && this.character.spellSlotsMax()[spell.level() - 1] <= 0)
+		{
+			Typewriter.Type("\"Level " + spell.level() + " magic is beyond you yet, "
+					+ this.character.name + ". Come back stronger.\"", Style.WARNING);
+			return;
+		}
+		int price = town().feeCopper(TownNpc.ALI, spell.priceCopper());
+		Coins purse = this.character.inventory.coins();
+		Coins.Transaction transaction = Coins.pay(purse, town().aliTill, price);
+		if (transaction == null)
+		{
+			Typewriter.Type("\"" + Money.describeCopper(price) + ", " + this.character.name
+					+ ". Knowledge has a price.\"", Style.WARNING);
+			return;
+		}
+		this.character.inventory.setCoins(purse);
+		town().aliStock.merge(spell.name(), -1, Integer::sum);
+		this.character.knownSpells.add(spell.name());
+		Typewriter.Type("You study the scroll until the words settle. Learned "
+				+ spell.name() + " permanently. " + transaction.describe("You hand over"),
+				Style.XP);
+	}
+
+	/** Mousey's church: healing for a small sum, exact coins. */
+	private void churchScreen()
+	{
+		io.clearScreen();
+		if (!town().alive(TownNpc.MOUSEY))
+		{
+			Typewriter.Type("\n" + TownDialogue.line(TownNpc.MOUSEY,
+					TownDialogue.Situation.DEAD_PLACE, town(), this.character.name), Style.NPC);
+			Typewriter.Type("No church healing without Mousey. Potions and your own "
+					+ "spells will have to do.", Style.WARNING);
+			return;
+		}
+		Typewriter.Type("\n" + TownDialogue.line(TownNpc.MOUSEY,
+				TownDialogue.greeting(TownNpc.MOUSEY, town(), this.knownFace), town(),
+				this.character.name), Style.NPC);
+		while (true)
+		{
+			if (!town().alive(TownNpc.MOUSEY) || this.character.health.current < 1)
+			{
+				return;
+			}
+			int missing = this.character.health.max - this.character.health.current;
+			int perHp = town().feeCopper(TownNpc.MOUSEY, 10); // 1 sp per HP, opinion-adjusted
+			Typewriter.TypeInstant("\nYou are at " + this.character.health.current + "/"
+					+ this.character.health.max + " HP. Healing: "
+					+ Money.describeCopper(perHp) + " per HP (full heal "
+					+ Money.describeCopper(perHp * Math.max(0, missing)) + ").", Style.HEALING);
+			Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
+					Style.CURRENCY);
+			Typewriter.Type("[heal / heal <hp> / talk / leave]", Style.COMMAND);
+			String input = readLine();
+			if (input == null)
+			{
+				saveCharacter();
+				town().save();
+				return;
+			}
+			String text = input.trim().toLowerCase(Locale.ROOT);
+			if (text.equals("leave") || text.equals("back") || text.equals("done"))
+			{
+				saveCharacter();
+				town().save();
+				return;
+			}
+			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.MOUSEY)))
+			{
+				// Resolved.
+			} else if (text.equals("talk") || text.equals("examine") || text.equals("sheet"))
+			{
+				talkToNpc(TownNpc.MOUSEY);
+			} else if (text.equals("heal") || text.startsWith("heal "))
+			{
+				int amount = missing;
+				if (text.startsWith("heal "))
+				{
+					try
+					{
+						amount = Integer.parseInt(text.substring(5).trim());
+					} catch (NumberFormatException e)
+					{
+						Typewriter.Type("Heal how many HP?", Style.WARNING);
+						continue;
+					}
+				}
+				churchHeal(amount);
+			} else
+			{
+				Typewriter.Type("Try: heal, heal 10, talk, leave.", Style.WARNING);
+			}
+			saveCharacter();
+			town().save();
+			if (!pauseAndClear())
+			{
+				return;
+			}
+		}
+	}
+
+	private void churchHeal(int amount)
+	{
+		int missing = this.character.health.max - this.character.health.current;
+		int heal = Math.max(0, Math.min(amount, missing));
+		if (heal <= 0)
+		{
+			Typewriter.Type("\"You're whole already, " + this.character.name
+					+ ". Save your coin.\"", Style.NPC);
+			return;
+		}
+		int price = town().feeCopper(TownNpc.MOUSEY, 10) * heal;
+		Coins purse = this.character.inventory.coins();
+		Coins.Transaction transaction = Coins.pay(purse, town().churchTill, price);
+		if (transaction == null)
+		{
+			Typewriter.Type("\"That would be " + Money.describeCopper(price) + ", "
+					+ this.character.name + ". Heal fewer HP, or come back richer.\"",
+					Style.WARNING);
+			return;
+		}
+		this.character.inventory.setCoins(purse);
+		this.character.health.Restore(heal);
+		Typewriter.Type("Mousey's hands glow; wounds close. +" + heal + " HP ("
+				+ this.character.health.current + "/" + this.character.health.max + "). "
+				+ transaction.describe("You donate"), Style.HEALING);
 	}
 
 	private void equipScreen()
@@ -2206,6 +2572,7 @@ public class Game
 		while (true)
 		{
 			this.character = new Character();
+			String halfElfBonus = null;
 
 			Typewriter.Type("\nWhat is your character's gender? (Leave blank for random gender)");
 			String gender = readLine();
@@ -2231,7 +2598,6 @@ public class Game
 				return false;
 			}
 			this.character.ChooseRace(race);
-			this.character.AddRacialStats(this.character.race);
 			if (!chooseAge())
 			{
 				return false;
@@ -2263,7 +2629,7 @@ public class Game
 				{
 					return false;
 				}
-				this.character.AddBonusStats(bonusStats);
+				halfElfBonus = bonusStats;
 			}
 
 			Typewriter.Type("\nWhat is your character's class? (Leave blank for random class)");
@@ -2274,7 +2640,26 @@ public class Game
 				return false;
 			}
 			this.character.ChooseClass(characterClass);
-			this.character.GenerateStats();
+			if (!chooseStats())
+			{
+				return false;
+			}
+			// Racial bonuses land after the scores are placed, and are shown.
+			String beforeRacial = statLine();
+			this.character.AddRacialStats(this.character.race);
+			if (halfElfBonus != null)
+			{
+				this.character.AddBonusStats(halfElfBonus);
+			}
+			this.character.refreshAfterRacialBonuses();
+			if (!statLine().equals(beforeRacial))
+			{
+				Typewriter.Type("\nWith " + this.character.race.name + " bonuses: " + statLine());
+			}
+			if (!chooseStartingSpells())
+			{
+				return false;
+			}
 
 			Typewriter.Type("\nWhat is your character's god or goddess? (Leave blank for random god)");
 			Typewriter.Type(Gods.GODS.toString());
@@ -2324,6 +2709,317 @@ public class Game
 		}
 	}
 
+
+	private String statLine()
+	{
+		com.rohzek.rpg.game.character.stats.Core c = this.character.stats.core;
+		int[] values = { c.strength, c.dexterity, c.constitution, c.intelligence, c.wisdom, c.charisma };
+		StringBuilder line = new StringBuilder();
+		for (int i = 0; i < 6; i++)
+		{
+			if (i > 0) line.append("  ");
+			line.append(StatAssignment.SHORT[i]).append(' ').append(values[i])
+					.append(" (").append(StatAssignment.modifierText(values[i])).append(')');
+		}
+		return line.toString();
+	}
+
+	/**
+	 * Customizable ability scores. Rolled uses the game's original dice
+	 * (straight d20s) -- placement is new, power is not. NPCs never come
+	 * through here; they stay randomly rolled.
+	 */
+	private boolean chooseStats()
+	{
+		String className = this.character.className();
+		while (true)
+		{
+			Typewriter.Type("\nHow do you want your ability scores?");
+			Typewriter.Type("1) Rolled array -- roll six d20s (the game's classic dice) and place them yourself [default]");
+			Typewriter.Type("2) Standard array -- 15, 14, 13, 12, 10, 8, placed by you");
+			Typewriter.Type("3) Point buy -- 27 points, scores 8-15");
+			Typewriter.Type("4) Classic -- fully random, in order, no choosing");
+			String mode = readLine();
+			if (mode == null)
+			{
+				return false;
+			}
+			mode = mode.trim().toLowerCase(java.util.Locale.ROOT);
+			if (mode.isEmpty() || mode.equals("1") || mode.startsWith("roll"))
+			{
+				java.util.List<Integer> scores = StatAssignment.rollArray();
+				Typewriter.Type("\nYou rolled: " + StatAssignment.describeArray(scores));
+				if (assignArray(scores, className)) return true;
+				if (lastInputWasEof) return false;
+			}
+			else if (mode.equals("2") || mode.startsWith("standard"))
+			{
+				java.util.List<Integer> scores = StatAssignment.standardArray();
+				Typewriter.Type("\nStandard array: " + StatAssignment.describeArray(scores));
+				if (assignArray(scores, className)) return true;
+				if (lastInputWasEof) return false;
+			}
+			else if (mode.equals("3") || mode.startsWith("point"))
+			{
+				if (pointBuy(className)) return true;
+				if (lastInputWasEof) return false;
+			}
+			else if (mode.equals("4") || mode.startsWith("classic") || mode.startsWith("random"))
+			{
+				this.character.GenerateStats();
+				Typewriter.Type("\nThe dice decide: " + statLine());
+				return true;
+			}
+			else
+			{
+				Typewriter.Type("Please enter 1, 2, 3, or 4.", Style.WARNING);
+			}
+		}
+	}
+
+	private boolean lastInputWasEof = false;
+
+	/** Assign each array score to a stat; undo/restart/auto supported. */
+	private boolean assignArray(java.util.List<Integer> scores, String className)
+	{
+		while (true)
+		{
+			java.util.List<Integer> remaining = new java.util.ArrayList<>(scores);
+			java.util.Map<String, Integer> assigned = new java.util.LinkedHashMap<>();
+			java.util.List<String> order = new java.util.ArrayList<>();
+			boolean restart = false;
+			Typewriter.Type("A " + className + " usually wants their best scores in "
+					+ StatAssignment.SHORT[StatAssignment.priorityFor(className)[0]] + " and "
+					+ StatAssignment.SHORT[StatAssignment.priorityFor(className)[1]]
+					+ ". Type 'auto' for a sensible placement.");
+			while (assigned.size() < 6)
+			{
+				Typewriter.Type("\nRemaining scores: " + StatAssignment.describeArray(remaining));
+				if (!assigned.isEmpty())
+				{
+					StringBuilder soFar = new StringBuilder("Placed: ");
+					for (int i = 0; i < 6; i++)
+					{
+						Integer v = assigned.get(StatAssignment.STATS[i]);
+						if (v != null) soFar.append(StatAssignment.SHORT[i]).append(' ').append(v).append("  ");
+					}
+					Typewriter.Type(soFar.toString().trim());
+				}
+				Typewriter.Type("Which stat gets which score? e.g. 'str 15' -- or 'auto', 'undo', 'restart'.");
+				String input = readLine();
+				if (input == null)
+				{
+					lastInputWasEof = true;
+					return false;
+				}
+				input = input.trim().toLowerCase(java.util.Locale.ROOT);
+				if (input.equals("auto"))
+				{
+					assigned = StatAssignment.autoAssign(className, scores);
+					break;
+				}
+				if (input.equals("restart"))
+				{
+					restart = true;
+					break;
+				}
+				if (input.equals("undo"))
+				{
+					if (order.isEmpty())
+					{
+						Typewriter.Type("Nothing to undo yet.", Style.WARNING);
+					}
+					else
+					{
+						String stat = order.remove(order.size() - 1);
+						remaining.add(assigned.remove(stat));
+					}
+					continue;
+				}
+				String[] parts = input.split("\\s+");
+				int statIdx = parts.length == 2 ? StatAssignment.statIndex(parts[0]) : -1;
+				Integer value = null;
+				if (parts.length == 2)
+				{
+					try { value = Integer.valueOf(parts[1]); } catch (NumberFormatException e) { value = null; }
+				}
+				if (statIdx < 0 || value == null)
+				{
+					Typewriter.Type("Try e.g. 'dex 14', 'auto', 'undo', or 'restart'.", Style.WARNING);
+					continue;
+				}
+				String stat = StatAssignment.STATS[statIdx];
+				if (assigned.containsKey(stat))
+				{
+					Typewriter.Type(StatAssignment.SHORT[statIdx] + " already has " + assigned.get(stat)
+							+ ". Undo first if you want to change it.", Style.WARNING);
+					continue;
+				}
+				if (!remaining.remove(value))
+				{
+					Typewriter.Type(value + " is not among your remaining scores.", Style.WARNING);
+					continue;
+				}
+				assigned.put(stat, value);
+				order.add(stat);
+			}
+			if (restart)
+			{
+				continue;
+			}
+			this.character.applyAssignedStats(assigned);
+			Typewriter.Type("\nPlaced: " + statLine());
+			return true;
+		}
+	}
+
+	private boolean pointBuy(String className)
+	{
+		while (true)
+		{
+			int[] scores = { 8, 8, 8, 8, 8, 8 };
+			boolean restart = false;
+			Typewriter.Type("Point buy: 27 points. Costs: 9=1, 10=2, 11=3, 12=4, 13=5, 14=7, 15=9. "
+					+ "Type e.g. 'str 15', 'auto' for a sensible spread, 'done' when happy, 'restart'.");
+			while (true)
+			{
+				int spent = StatAssignment.pointBuyTotal(scores);
+				StringBuilder line = new StringBuilder();
+				for (int i = 0; i < 6; i++)
+				{
+					if (i > 0) line.append("  ");
+					line.append(StatAssignment.SHORT[i]).append(' ').append(scores[i]);
+				}
+				Typewriter.Type("\n" + line + "   (" + (StatAssignment.POINT_BUY_BUDGET - spent) + " points left)");
+				String input = readLine();
+				if (input == null)
+				{
+					lastInputWasEof = true;
+					return false;
+				}
+				input = input.trim().toLowerCase(java.util.Locale.ROOT);
+				if (input.equals("restart"))
+				{
+					restart = true;
+					break;
+				}
+				if (input.equals("auto"))
+				{
+					// 15/14/13/12/10/8 costs exactly 27.
+					java.util.Map<String, Integer> assigned =
+							StatAssignment.autoAssign(className, StatAssignment.standardArray());
+					for (int i = 0; i < 6; i++) scores[i] = assigned.get(StatAssignment.STATS[i]);
+					continue;
+				}
+				if (input.equals("done") || input.isEmpty())
+				{
+					if (spent < StatAssignment.POINT_BUY_BUDGET)
+					{
+						Typewriter.Type("You still have " + (StatAssignment.POINT_BUY_BUDGET - spent)
+								+ " unspent points. Type 'done' again to keep them unspent, or spend them.");
+						String confirm = readLine();
+						if (confirm == null) { lastInputWasEof = true; return false; }
+						if (!confirm.trim().equalsIgnoreCase("done")) continue;
+					}
+					java.util.Map<String, Integer> assigned = new java.util.LinkedHashMap<>();
+					for (int i = 0; i < 6; i++) assigned.put(StatAssignment.STATS[i], scores[i]);
+					this.character.applyAssignedStats(assigned);
+					Typewriter.Type("\nBought: " + statLine());
+					return true;
+				}
+				String[] parts = input.split("\\s+");
+				int statIdx = parts.length == 2 ? StatAssignment.statIndex(parts[0]) : -1;
+				Integer value = null;
+				if (parts.length == 2)
+				{
+					try { value = Integer.valueOf(parts[1]); } catch (NumberFormatException e) { value = null; }
+				}
+				if (statIdx < 0 || value == null || StatAssignment.pointBuyCost(value) < 0)
+				{
+					Typewriter.Type("Try e.g. 'wis 14' (scores 8-15), 'auto', 'done', or 'restart'.", Style.WARNING);
+					continue;
+				}
+				int[] trial = scores.clone();
+				trial[statIdx] = value;
+				if (!StatAssignment.pointBuyValid(trial))
+				{
+					Typewriter.Type("That would cost " + StatAssignment.pointBuyTotal(trial)
+							+ " of 27 points. Lower something else first.", Style.WARNING);
+					continue;
+				}
+				scores = trial;
+			}
+			if (!restart) return false;
+		}
+	}
+
+	/** Casters pick starting spells from their class list (or keep defaults). */
+	private boolean chooseStartingSpells()
+	{
+		String className = this.character.className();
+		java.util.List<String> defaults = com.rohzek.rpg.game.magic.Spells.startingKnown(className);
+		if (defaults.isEmpty())
+		{
+			return true;
+		}
+		java.util.List<String> options = new java.util.ArrayList<>();
+		for (com.rohzek.rpg.game.magic.Spells.Spell spell : com.rohzek.rpg.game.magic.Spells.forClass(className))
+		{
+			if (spell.level() <= 1)
+			{
+				options.add(spell.name());
+			}
+		}
+		Typewriter.Type("\nAs a " + className + " you start knowing " + defaults.size() + " spells: "
+				+ String.join(", ", defaults) + ".");
+		Typewriter.Type("Press enter to keep those, or type 'choose' to pick your own from: "
+				+ String.join(", ", options) + ".");
+		String input = readLine();
+		if (input == null)
+		{
+			return false;
+		}
+		if (!input.trim().equalsIgnoreCase("choose"))
+		{
+			return true;
+		}
+		java.util.List<String> picked = new java.util.ArrayList<>();
+		while (picked.size() < defaults.size())
+		{
+			Typewriter.Type("Pick spell " + (picked.size() + 1) + " of " + defaults.size()
+					+ " (name, or 'undo'):");
+			String pick = readLine();
+			if (pick == null)
+			{
+				return false;
+			}
+			pick = pick.trim();
+			if (pick.equalsIgnoreCase("undo"))
+			{
+				if (!picked.isEmpty()) picked.remove(picked.size() - 1);
+				continue;
+			}
+			String match = null;
+			for (String option : options)
+			{
+				if (option.equalsIgnoreCase(pick)) match = option;
+			}
+			if (match == null)
+			{
+				Typewriter.Type("That is not on the " + className + " list above.", Style.WARNING);
+				continue;
+			}
+			if (picked.contains(match))
+			{
+				Typewriter.Type("You already picked " + match + ".", Style.WARNING);
+				continue;
+			}
+			picked.add(match);
+		}
+		this.character.knownSpells = picked;
+		Typewriter.Type("You know: " + String.join(", ", picked) + ". Ali in town can teach you more.");
+		return true;
+	}
 
 	// ------------------------------------------------------------------
 	// Combat test (the original tested loop, preserved)

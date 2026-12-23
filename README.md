@@ -10,10 +10,12 @@ homes in mind:
 2. **A web version** — planned as a TypeScript port playable in the browser
    on [rohzek.com](https://rohzek.com). See [docs/WEB_PORT.md](docs/WEB_PORT.md).
 
-As of 0.2.1-alpha the dungeon is playable: character generation (race, age,
-class, god, alignment, languages, stats), a persistent town you walk
-around tile by tile (Rose the Merchant, Elior the Banker, Erika the
-Innkeeper -- who remember every character you've ever been), and randomly
+As of 0.3.0-alpha the dungeon is playable: character generation (race, age,
+any of the twelve 5e classes, god, alignment, languages, and ability
+scores you place yourself), a persistent town with its own generated
+name that you walk around tile by tile (Rose the Merchant, Elior the
+Banker, Erika the Innkeeper, Ali the Spell Merchant, and Mousey the
+Cleric -- who remember every character you've ever been), and randomly
 generated dungeon floors you explore Zork-style -- rooms with
 descriptions, hidden loot, feature interactions, NPCs, and a boss guarding
 the way out. The original combat test loop is still there behind
@@ -46,7 +48,8 @@ Merchant in town first if the roll was kind; if it wasn't, the dagger and
 your wits will have to do.
 
 The loop: **walk the town** (Rose's shop southwest, Elior's bank by the
-gate, Erika's inn northeast; equip/unequip gear; rest) -> **enter the
+gate, Erika's inn northeast, Ali's spell shop west, Mousey's church
+east; equip/unequip gear; rest) -> **enter the
 dungeon at the town gate** -> explore -> **kill the boss** -> choose to
 **descend** to a harder floor (small rest heal) or **leave** and bank your
 loot, money, and XP in town. Rose's stock is finite -- ten potions, one
@@ -76,22 +79,45 @@ tile lists its actions. Services live on their tiles: `shop` at Rose's,
 `talk` shows an NPC's character sheet. There may be other things you can
 try typing near an NPC. The game won't list them.
 
-Rules are D&D 5e-flavored: class proficiencies are enforced when
-equipping (Barbarian light/medium + shields; Fighter/Paladin all;
-Monk no armor/shield, unarmored AC 10+Dex+Wis; Rogue light armor, no
-shield -- rogues don't use shields), with no alignment restrictions
-for any class. One house rule: a Paladin who is not Lawful Good or
-Lawful Neutral is a Fallen Paladin (Oathbreaker). Paladins get Lay
-on Hands (pool 5 x level, from level 1) and Divine Smite (from
-level 2, +2d8 radiant, necrotic if fallen), restored by resting in
-town; the descend rest heal does not restore them.
+Rules are D&D 5e-flavored. All twelve classes are playable --
+Barbarian, Bard, Cleric, Druid, Fighter, Monk, Paladin, Ranger,
+Rogue, Sorcerer, Warlock, Wizard -- with 5e proficiencies enforced
+when equipping (Wizard/Sorcerer no armor; Druid no metal armor or
+shield, and iron is metal; Rogue light armor, no shield -- rogues
+don't use shields; Monk unarmored AC 10+Dex+Wis), and no alignment
+restrictions for any class. One house rule: a Paladin who is not
+Lawful Good or Lawful Neutral is a Fallen Paladin (Oathbreaker).
+
+Ability scores at creation are yours to place: rolled array (six
+straight d20s, the game's classic dice -- placement is new, power is
+not), standard array (15/14/13/12/10/8), 27-point buy, or classic
+fully-random. Racial bonuses apply after placement and are shown.
+(NPCs stay randomly rolled, always.)
+
+Casters get simplified-but-real spellcasting: cantrips at will,
+leveled spells on 5e-shaped slot tables (Warlock pact slots refresh
+on the descend short rest; everyone else's on a town long rest),
+spell attack/DC from the casting ability, and a curated spell list
+(Fire Bolt, Eldritch Blast, Cure Wounds, Magic Missile, Shield,
+Mage Armor, Fireball, and friends). Signature features are in:
+Bard inspiration, Cleric channel divinity, Druid wild shape, Ranger
+tracking hints, Sorcerer empowered casting, Wizard Arcane Recovery
+(`recover`). Ali sells permanent spell learning from finite scroll
+stock; casters also choose their starting spells at creation.
+
+**Healing costs.** Leaving the dungeon does not patch you up, and
+the inn long rest restores slots/pool/features but not HP. HP comes
+back via Mousey's church healing (1 sp per HP, opinion-adjusted),
+potions, healing spells, Lay on Hands (pool 5 x level; Divine Smite
+from level 2, +2d8 radiant, necrotic if fallen), or the descend
+rest. If Mousey dies, church healing is gone for good.
 
 Every NPC -- town and dungeon -- is a real character with a class,
 level, stats, class-legal gear, one weapon, class abilities, opinion,
 and a sheet file in `npcs/` in the game home. Dungeon NPCs can show
 back up in later runs, remembering how you treated them; dead ones
 never return. Wounded adventurers in the dungeon can be healed with
-Lay on Hands or a potion, or left and revisited.
+Lay on Hands, a healing spell, or a potion, or left and revisited.
 
 In the dungeon (each room lists its actions; `help` shows all):
 

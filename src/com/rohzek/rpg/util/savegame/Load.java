@@ -99,6 +99,36 @@ public class Load
 			character.smiteUses = json.has("smite_uses") ? getInt(json, "smite_uses") : -1;
 			character.greaterSmiteUses = json.has("greater_smite_uses")
 					? getInt(json, "greater_smite_uses") : -1;
+			// Spells; old saves get the class starting set.
+			if (json.has("known_spells") && json.get("known_spells").isJsonArray())
+			{
+				for (com.google.gson.JsonElement element : json.getAsJsonArray("known_spells"))
+				{
+					character.knownSpells.add(element.getAsString());
+				}
+			} else
+			{
+				character.knownSpells.addAll(
+						com.rohzek.rpg.game.magic.Spells.startingKnown(character.className()));
+			}
+			if (json.has("spell_slots_remaining")
+					&& json.get("spell_slots_remaining").isJsonArray())
+			{
+				int i = 0;
+				for (com.google.gson.JsonElement element : json
+						.getAsJsonArray("spell_slots_remaining"))
+				{
+					if (i < 3)
+					{
+						character.spellSlotsRemaining[i++] = element.getAsInt();
+					}
+				}
+			}
+			character.featureUses = json.has("feature_uses") ? getInt(json, "feature_uses") : -1;
+			character.arcaneRecoveryUsed = json.has("arcane_recovery_used")
+					&& json.get("arcane_recovery_used").getAsBoolean();
+			character.mageArmor = json.has("mage_armor")
+					&& json.get("mage_armor").getAsBoolean();
 			// Class-proficiency migration: gear this class may not use
 			// (equipped before restrictions existed) returns to the
 			// pack with a notice; items are never deleted.
