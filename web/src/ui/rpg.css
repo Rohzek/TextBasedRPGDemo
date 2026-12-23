@@ -819,10 +819,36 @@ body.keyboard-open {
 	color: #ff7ac4;
 }
 
+.map-viewport {
+	position: relative;
+	overflow: hidden;
+	width: 100%;
+}
+
 .map-grid {
+	/* Fixed square cells at one natural size; --map-scale zooms
+	   the whole grid out uniformly to fit discovered bounds.
+	   Cells never stretch to fill the panel. */
 	display: grid;
-	grid-template-columns: repeat(var(--map-cols, 1), minmax(0, 1fr));
+	grid-template-columns: repeat(var(--map-cols, 1), 54px);
+	grid-auto-rows: 54px;
 	gap: 3px;
+	width: max-content;
+	margin-inline: auto;
+	transform: scale(var(--map-scale, 1));
+	transform-origin: top center;
+}
+
+.map-labels-compact .map-cell-label {
+	display: none;
+}
+
+.map-labels-compact .map-cell-current .map-cell-label {
+	display: block;
+}
+
+.map-labels-icons .map-cell-label {
+	display: none;
 }
 
 .map-empty {
@@ -831,8 +857,13 @@ body.keyboard-open {
 
 .map-cell {
 	position: relative;
-	min-height: 3.1rem;
-	padding: 0.25rem 0.2rem;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	width: 54px;
+	height: 54px;
+	padding: 2px;
 	border: 1px solid rgba(29, 43, 77, 0.9);
 	border-radius: 6px;
 	background: rgba(0, 229, 255, 0.045);
@@ -848,15 +879,15 @@ body.keyboard-open {
 .map-cell-icon {
 	display: block;
 	color: var(--cyan);
-	font-size: 1.05rem;
-	line-height: 1.25;
+	font-size: 17px;
+	line-height: 1.15;
 }
 
 .map-cell-label {
 	display: block;
 	color: var(--muted);
-	font-size: 0.62rem;
-	line-height: 1.25;
+	font-size: 9px;
+	line-height: 1.15;
 	overflow-wrap: anywhere;
 }
 
@@ -878,7 +909,7 @@ body.keyboard-open {
 }
 
 .map-cell-current .map-cell-icon {
-	font-size: 1.3rem;
+	font-size: 19px;
 	color: #fff;
 	font-weight: 700;
 	text-shadow: 0 0 8px rgba(255, 46, 166, 0.9);
@@ -922,10 +953,6 @@ body.keyboard-open {
 		max-height: 22dvh;
 	}
 
-	.map-cell {
-		min-height: 2.45rem;
-		padding: 0.15rem 0.1rem;
-	}
 
 	.map-cell-label {
 		font-size: 0.58rem;
@@ -2001,14 +2028,7 @@ body[data-screen="game"] #install-wrap {
 		gap: 3px;
 	}
 
-	.map-cell {
-		min-height: 34px;
-		padding: 2px 1px;
-	}
 
-	.map-cell-icon { font-size: 15px; }
-	.map-cell-current .map-cell-icon { font-size: 17px; }
-	.map-cell-label { font-size: 9px; }
 
 	/* One-row pad: W N @/back S E. Same five buttons, a third
 	   of the height of the 3x3 block it replaces in portrait. */
@@ -2316,14 +2336,7 @@ body[data-screen="game"] #install-wrap {
 		writing-mode: horizontal-tb;
 	}
 
-	.map-cell {
-		min-height: 30px;
-		padding: 2px 1px;
-	}
 
-	.map-cell-icon { font-size: 14px; }
-	.map-cell-current .map-cell-icon { font-size: 16px; }
-	.map-cell-label { font-size: 9px; }
 
 	.map-here {
 		display: none;

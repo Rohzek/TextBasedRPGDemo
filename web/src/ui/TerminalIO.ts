@@ -240,6 +240,9 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	private clickableGeneration = 0;
 	/** Visual map state from the engine, if any. */
 	private mapState: MapState | null = null;
+	private mapViewport: HTMLElement | null = null;
+	private mapGrid: HTMLElement | null = null;
+	private mapResizeObserver: ResizeObserver | null = null;
 	/** Latest character snapshot; null at title/creation. */
 	private snapshot: CharacterSnapshot | null = null;
 	/** True on the equip screen: paper panel replaces the map. */
@@ -1397,7 +1400,19 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		panel.dataset.kind = state.kind;
 		panel.setAttribute("aria-label", `Map: ${state.title}`);
 		panel.appendChild(this.mapToggleHeader(state.title, false));
-		panel.appendChild(buildMapGrid(state));
+		const viewport = document.createElement("div");
+		viewport.className = "map-viewport";
+		const grid = buildMapGrid(state);
+		viewport.appendChild(grid);
+		panel.appendChild(viewport);
+		this.mapViewport = viewport;
+		this.mapGrid = grid;
+		this.fitMap();
+		if (this.mapResizeObserver === null
+				&& typeof ResizeObserver !== "undefined") {
+			this.mapResizeObserver = new ResizeObserver(() => this.fitMap());
+			this.mapResizeObserver.observe(panel);
+		}
 
 		const current = state.cells.find((cell) => cell.current === true);
 		if (current?.label !== undefined && current.label.trim() !== "") {
@@ -1405,7 +1420,44 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 			here.className = "map-here";
 			here.textContent = `You are here: ${current.label}`;
 			panel.appendChild(here);
+			this.fitMap();
 		}
+	}
+
+	/**
+	 * Zoom the fixed-size map grid out (never stretch it) until
+	 * every discovered tile fits the panel. Cells/icons are one
+	 * natural size at every zoom; only the uniform scale changes
+	 * as discovery grows the bounds. Labels collapse first when
+	 * the fit gets tight, current place last.
+	 */
+	private fitMap(): void {
+		const viewport = this.mapViewport;
+		const grid = this.mapGrid;
+		if (viewport === null || grid === null || !viewport.isConnected) {
+			return;
+		}
+		const cols = Number(grid.dataset.cols ?? "0");
+		const rows = Number(grid.dataset.rows ?? "0");
+		if (cols <= 0 || rows <= 0) return;
+		const panel = this.mapPanel;
+		const header = panel.querySelector(".map-header");
+		const here = panel.querySelector(".map-here");
+		let availH = panel.clientHeight
+			- (header?.getBoundingClientRect().height ?? 0)
+			- (here?.getBoundingClientRect().height ?? 0) - 24;
+		// Portrait phones: the strip is capped at 24dvh and its
+		// height follows content, so fit against the cap itself.
+		if (window.matchMedia("(max-width: 48rem) and (orientation: portrait)").matches) {
+			availH = Math.min(availH > 0 ? availH : Infinity,
+				window.innerHeight * 0.24 - 52);
+		}
+		const fit = mapFit(cols, rows, viewport.clientWidth,
+			availH > 40 ? availH : 0);
+		grid.style.setProperty("--map-scale", String(fit.scale));
+		grid.classList.toggle("map-labels-compact", fit.labels === "compact");
+		grid.classList.toggle("map-labels-icons", fit.labels === "icons");
+		viewport.style.height = fit.height + "px";
 	}
 
 	/**
@@ -1637,6 +1689,38 @@ export function describeMapCell(cell: MapCell): string {
  * with `exits` gets edge ticks toward each exit; without exit data,
  * edges shared with a discovered neighbour are shaded as connected.
  */
+/** Natural map cell size: identical at every zoom, every map. */
+export const MAP_CELL_PX = 54;
+export const MAP_GAP_PX = 3;
+
+export interface MapFit {
+	scale: number;
+	width: number;
+	height: number;
+	labels: "full" | "compact" | "icons";
+}
+
+/**
+ * Uniform zoom-out fit: scale <= 1, aspect preserved, whole
+ * discovered bounds inside the available box. Few tiles show
+ * at natural size centered; many tiles shrink together.
+ */
+export function mapFit(cols: number, rows: number,
+	availW: number, availH: number): MapFit {
+	const naturalW = cols * MAP_CELL_PX + (cols - 1) * MAP_GAP_PX;
+	const naturalH = rows * MAP_CELL_PX + (rows - 1) * MAP_GAP_PX;
+	let scale = 1;
+	if (availW > 0) scale = Math.min(scale, availW / naturalW);
+	if (availH > 0) scale = Math.min(scale, availH / naturalH);
+	scale = Math.max(0.2, scale);
+	return {
+		scale,
+		width: naturalW * scale,
+		height: naturalH * scale,
+		labels: scale >= 0.72 ? "full" : scale >= 0.5 ? "compact" : "icons",
+	};
+}
+
 function buildMapGrid(state: MapState): HTMLElement {
 	const grid = document.createElement("div");
 	grid.className = "map-grid";
@@ -1667,6 +1751,8 @@ function buildMapGrid(state: MapState): HTMLElement {
 	const minY = Math.min(...ys);
 	const maxY = Math.max(...ys);
 	grid.style.setProperty("--map-cols", String(maxX - minX + 1));
+	grid.dataset.cols = String(maxX - minX + 1);
+	grid.dataset.rows = String(maxY - minY + 1);
 
 	for (let y = minY; y <= maxY; y++) {
 		for (let x = minX; x <= maxX; x++) {

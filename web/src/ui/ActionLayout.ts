@@ -25,7 +25,7 @@ import type {
  *   index.html / TerminalIO, always in that order and always
  *   present (greyed when invalid), so no neighbour ever shifts.
  *   The quests button is the stable quest slot: it opens the quest
- *   popup (board postings to accept at the gate, completed quests
+ *   popup (board postings to accept at the current board, completed quests
  *   to turn in at their giver, and the quest log) instead of
  *   taking a core-grid slot or appearing/disappearing in the
  *   secondary strip. This module decides whether quests /
@@ -583,7 +583,7 @@ export function deriveChoices(input: PlanInput, scene: SceneKind): Record<Contex
 
 	// quest: the log alone, derived only where the engine accepts
 	// the typed command but emits no quest rows (service counters,
-	// the inn room). Engine quest rows (board postings at the gate,
+	// the inn room). Engine quest rows (board postings here,
 	// turn-ins at the giver, log with its active count) override
 	// this below. Combat/conversation/title get no derived log.
 	if (actions.includes("quests") || scene === "town" ||

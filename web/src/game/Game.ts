@@ -200,28 +200,9 @@ export class Game {
 			}
 		}
 		// Bounty board + quest journal (kind "quest"): postings at
-		// the gate accept by number; completed quests turn in at
+		// the current board accept by number; completed quests turn in at
 		// their giver; the log is reachable everywhere.
-		Quests.refreshProgress(this.town(), this.character);
-		const boardHere = Quests.boardForTile(tile.id);
-		if (boardHere !== null) {
-			Quests.postings(this.town(), boardHere).forEach((quest, i) => {
-				choices.push({ kind: "quest",
-					label: quest.title + " (" + quest.giver + ")",
-					command: "accept " + (i + 1),
-					detail: Quests.boardLabel(boardHere) + "; "
-						+ quest.progressText() + "; reward "
-						+ Money.describeCopper(quest.rewardCopper) });
-			});
-		}
-		for (const quest of this.town().activeQuests) {
-			if (quest.complete() && quest.acceptedBy === this.character.name
-				&& this.questGiverHere(quest, tile)) {
-				choices.push({ kind: "quest", label: "Turn in: " + quest.title,
-					command: "turn in " + quest.title.toLowerCase(),
-					detail: "to " + quest.giver });
-			}
-		}
+		choices.push(...this.questBoardChoices(tile));
 		if (Quests.catHere(this.town(), this.character, tile.id)) {
 			const catQuest = Quests.catQuest(this.town(), this.character)!;
 			choices.push({ kind: "quest",
@@ -255,6 +236,38 @@ export class Game {
 				detail: TownMap.roofFor(tile)!.name });
 		}
 		this.io.setContextChoices?.(choices);
+	}
+
+	/**
+	 * Quest-popup rows for the board on this tile (if any):
+	 * its postings accept by scoped number, completed quests
+	 * turn in here when the giver (or, if dead, this board) is
+	 * here. Shared by the town tile, Skye's blanket, and the
+	 * mayor's desk so every board screen offers its own work.
+	 */
+	private questBoardChoices(tile: TownMap.Tile): ContextChoice[] {
+		const choices: ContextChoice[] = [];
+		Quests.refreshProgress(this.town(), this.character);
+		const boardHere = Quests.boardForTile(tile.id);
+		if (boardHere !== null) {
+			Quests.postings(this.town(), boardHere).forEach((quest, i) => {
+				choices.push({ kind: "quest",
+					label: quest.title + " (" + quest.giver + ")",
+					command: "accept " + (i + 1),
+					detail: Quests.boardLabel(boardHere) + "; "
+						+ quest.progressText() + "; reward "
+						+ Money.describeCopper(quest.rewardCopper) });
+			});
+		}
+		for (const quest of this.town().activeQuests) {
+			if (quest.complete() && quest.acceptedBy === this.character.name
+				&& this.questGiverHere(quest, tile)) {
+				choices.push({ kind: "quest", label: "Turn in: " + quest.title,
+					command: "turn in " + quest.title.toLowerCase(),
+					detail: "to " + quest.giver });
+			}
+		}
+		return choices;
 	}
 
 	/** Is this quest's giver standing on this tile (Lamp/Skye rules)? */
@@ -2869,13 +2882,22 @@ export class Game {
 			await Typewriter.Type("Mayor Liefling, " + this.town().mayorProfile.race + " " + this.town().mayorProfile.characterClass + ", looks up from a map that is mostly doodles. 'House, upgrades, or a whole new layout for " + this.town().name + " -- same name, free move, everything that matters travels.'", Style.NPC);
 			const rows = this.town().mayorServiceRows();
 			this.setClickable("Mayor Liefling", rows.map((r) => ({ label: r.label, command: r.command })));
+			this.io.setContextChoices?.([
+				{ kind: "npc", label: TownNpc.LIEFLING.fullName(), command: "talk",
+					detail: Town.opinionLabel(this.town().opinion(TownNpc.LIEFLING)) },
+				...this.questBoardChoices(tile),
+				{ kind: "quest", label: "Quest log", command: "quests",
+					detail: this.town().activeQuests.length + " active" },
+			]);
 			this.setActions(rows.map((r) => r.command).concat(["talk", "back"]));
 			await this.printActionOptions("[" + rows.map((r) => r.command).join(" / ") + " / talk]");
 			const input = await this.readLine();
 			if (input === null) return false;
 			const next = input.trim().toLowerCase();
 			if (next !== "back" && next !== "cancel" && next !== "") {
-				if (next === "talk") {
+				if (await this.handleQuestCommand(next, tile)) {
+					// Civic board / journal / turn-in at Liefling's desk.
+				} else if (next === "talk") {
 					const service = await this.talkToNpc(TownNpc.LIEFLING);
 					if (service !== null) await this.openTownService(service, tile);
 				} else {
@@ -3087,7 +3109,7 @@ export class Game {
 
 	/**
 	 * Bounty-board commands, anywhere in town: 'quests'/'journal',
-	 * 'accept <n/name>' (board at the gate only), 'abandon <quest>',
+	 * 'accept <n/name>' at the current board, 'abandon <quest>',
 	 * 'turn in <quest>' (to the giver in person; the board pays
 	 * coins only when the giver is dead). True when handled.
 	 */
@@ -3102,6 +3124,24 @@ export class Game {
 			this.town().save();
 			return true;
 		}
+		if (choice === "board" || choice === "notice board"
+				|| choice === "read board" || choice === "read notice board"
+				|| choice === "dungeon board" || choice === "woods board"
+				|| choice === "civic board" || choice === "read dungeon board"
+				|| choice === "read woods board" || choice === "read civic board")
+		{
+			const boardHere = Quests.boardForTile(tile.id);
+			if (boardHere === null)
+			{
+				await Typewriter.Type("No notice board here. Boards post work at "
+						+ "the town gate (dungeon), woods edge (woods), and "
+						+ "mayor's hall (civic). Walk to one first.", Style.WARNING);
+			} else
+			{
+				await this.readNoticeBoard(tile);
+			}
+			return true;
+		}
 		if (choice === "quests" || choice === "journal"
 				|| choice === "quest log" || choice === "quest")
 		{
@@ -3113,14 +3153,17 @@ export class Game {
 		}
 		if (choice === "accept" || choice.startsWith("accept "))
 		{
-			if (tile.id !== "gate")
+			const boardHere = Quests.boardForTile(tile.id);
+			if (boardHere === null)
 			{
-				await Typewriter.Type("Postings are accepted at the notice board, at the "
-						+ "town gate. Walk there first.", Style.WARNING);
+				await Typewriter.Type("Postings are accepted at a notice board: "
+						+ "dungeon work at the town gate, woods work at the "
+						+ "woods edge, civic work at the mayor's hall. "
+						+ "Walk to one first.", Style.WARNING);
 				return true;
 			}
 			await Typewriter.Type(Quests.accept(this.town(), this.character,
-					choice.substring("accept".length).trim()), Style.XP);
+					choice.substring("accept".length).trim(), boardHere), Style.XP);
 			return true;
 		}
 		if (choice === "abandon" || choice.startsWith("abandon "))
@@ -3305,6 +3348,7 @@ export class Game {
 					disabled: item.disabled,
 					disabledReason: item.disabledReason });
 			}
+			choices.push(...this.questBoardChoices(TownMap.GATE));
 			choices.push({ kind: "quest", label: "Quest log", command: "quests",
 				detail: this.town().activeQuests.length + " active" });
 			this.io.setContextChoices?.(choices);

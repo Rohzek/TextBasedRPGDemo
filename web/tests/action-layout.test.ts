@@ -600,3 +600,25 @@ describe("guest sync prompt", () => {
 			{ areaHidden: true, dotHidden: true });
 	});
 });
+
+describe("map zoom-out fit (fixed cells, never stretched)", () => {
+	test("few tiles natural size; many tiles uniform scale to fit", async () => {
+		const { mapFit, MAP_CELL_PX } = await import("../src/ui/TerminalIO.js");
+		// One discovered tile: natural size, full labels.
+		let fit = mapFit(1, 1, 280, 400);
+		assert.equal(fit.scale, 1);
+		assert.equal(fit.width, MAP_CELL_PX);
+		assert.equal(fit.labels, "full");
+		// Full town bounds in a desktop rail: zooms out, aspect kept.
+		fit = mapFit(7, 7, 280, 400);
+		assert.ok(fit.scale < 1 && fit.width <= 280 && fit.height <= 400);
+		assert.ok(Math.abs(fit.width - fit.height) < 0.001, "square stays square");
+		// Wide dungeon in a phone strip: width-bound, labels collapse.
+		fit = mapFit(10, 3, 360, 150);
+		assert.ok(fit.width <= 360 && fit.height <= 150);
+		assert.notEqual(fit.labels, "full");
+		// Tall bounds height-bound; scale never exceeds 1 (no stretch).
+		fit = mapFit(2, 10, 280, 300);
+		assert.ok(fit.height <= 300 && fit.scale <= 1);
+	});
+});

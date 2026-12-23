@@ -207,8 +207,7 @@ consumes them as follows:
   present in the fixed order Sheet / quests / inventory /
   save & quit, greyed where the journal is not accepted (title,
   combat, conversations, equip screen). It opens the **quest
-  popup**: kind **`quest`** rows -- board postings at the gate
-  (`accept <n>`, detail = progress + reward), completed turn-ins
+  popup**: kind **`quest`** rows -- board postings at the board you are standing at (gate/woods edge/mayor's hall; `accept <n>` scoped to that board, detail = board label + progress + reward), completed turn-ins
   at the giver (`turn in <title>`, including at their service
   counter), and `Quest log` (`quests`) in town, service menus,
   upstairs at the inn, Skye's screen, and the dungeon. The core
@@ -229,7 +228,7 @@ consumes them as follows:
 
 ## Veto points
 
-1. Board size 4 (max 5), 3 active quests, accept at gate only,
+1. 3 postings per board, 3 active quests shared, accept at the current board only,
    turn-in in person (board pays coins only for a dead giver).
 2. Reward scale 2–9 gp (+3 boss bonus), opinion +5..+8
    diminishing by 1 per repeat, floor +1.
