@@ -93,6 +93,16 @@ public class Load
 					&& json.get("inn_room_access").getAsBoolean();
 			// Town position; old saves start at the gate.
 			character.townTile = json.has("town_tile") ? getString(json, "town_tile") : "gate";
+			// Paladin resources; absent (old save) means full.
+			character.layOnHandsPool = json.has("lay_on_hands_pool")
+					? getInt(json, "lay_on_hands_pool") : -1;
+			character.smiteUses = json.has("smite_uses") ? getInt(json, "smite_uses") : -1;
+			character.greaterSmiteUses = json.has("greater_smite_uses")
+					? getInt(json, "greater_smite_uses") : -1;
+			// Class-proficiency migration: gear this class may not use
+			// (equipped before restrictions existed) returns to the
+			// pack with a notice; items are never deleted.
+			character.unequipIllegalGear();
 			character.recalculateAC();
 			return character;
 		} catch (RuntimeException e)

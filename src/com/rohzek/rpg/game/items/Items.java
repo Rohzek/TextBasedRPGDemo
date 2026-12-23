@@ -201,7 +201,11 @@ public class Items
 				new Weapon("Scimitar", 25.0D, 3.0F, "1d6", Weapon.DamageType.SLASHING, Weapon.Enchantment.NONE, 1, false),
 				new Weapon("Short Bow", 25.0D, 2.0F, "1d6", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 2, false),
 				new Weapon("Longbow", 50.0D, 2.0F, "1d8", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 2, false),
-				new Weapon("Spear", 1.0D, 3.0F, "1d6", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 1, false));
+				new Weapon("Spear", 1.0D, 3.0F, "1d6", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 1, false),
+				// Innkeeper Erika's, worn openly: she is a paladin, and
+				// the symbol is part of the reward for anyone foolish
+				// enough to take it off her.
+				new Item("Holy Symbol", 25.0D, 1.0F));
 
 	}
 

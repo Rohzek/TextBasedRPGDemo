@@ -214,7 +214,8 @@ public class Game
 			Typewriter.Type("Dungeon runs in progress: "
 					+ (runs.isEmpty() ? "none" : String.join(", ", runs)));
 			Typewriter.Type("Persistent town: " + (storage.townExists() ? "saved" : "not saved yet"));
-			Typewriter.Type("[delete character / clear dungeon / reset town / back]",
+			Typewriter.Type("NPC registry (npcs/ sheets): " + storage.npcRegistryCount() + " NPC(s)");
+			Typewriter.Type("[delete character / clear dungeon / reset town / clear npc registry / back]",
 					Style.COMMAND);
 			String input = readLine();
 			if (input == null)
@@ -233,12 +234,16 @@ public class Game
 			} else if (choice.startsWith("clear"))
 			{
 				keepGoing = clearDungeonMenu(storage, runs);
+			} else if (choice.contains("npc") || choice.contains("registry"))
+			{
+				keepGoing = clearNpcRegistryMenu(storage);
 			} else if (choice.startsWith("reset"))
 			{
 				keepGoing = resetTownMenu(storage);
 			} else
 			{
-				Typewriter.Type("Try: delete character, clear dungeon, reset town, or back.",
+				Typewriter.Type("Try: delete character, clear dungeon, reset town, "
+						+ "clear npc registry, or back.",
 						Style.WARNING);
 				keepGoing = true;
 			}
@@ -405,6 +410,36 @@ public class Game
 		return true;
 	}
 
+	private boolean clearNpcRegistryMenu(com.rohzek.rpg.util.savegame.SaveStorage storage)
+	{
+		int count = storage.npcRegistryCount();
+		if (count == 0)
+		{
+			Typewriter.Type("NPC registry is empty -- no sheets to clear.");
+			return true;
+		}
+		Typewriter.Type("\nWARNING: this deletes every NPC sheet in npcs/ (" + count
+				+ " NPC(s)). Dungeon NPCs will be forgotten and never return; their opinions "
+				+ "and history are gone. Rose, Elior, and Erika's sheets are recreated from "
+				+ "town.json on next town load/save -- clearing the registry does NOT reset "
+				+ "the town, its stock, bank, or inn storage. Characters and runs are NOT "
+				+ "affected. This cannot be undone.", Style.WARNING);
+		Typewriter.Type("Type 'clear npc registry' to confirm, or 'cancel':", Style.COMMAND);
+		String confirm = readLine();
+		if (confirm == null)
+		{
+			return false;
+		}
+		if (!confirm.trim().equalsIgnoreCase("clear npc registry"))
+		{
+			Typewriter.Type("Cancelled. Everyone remembers everything, as usual.");
+			return true;
+		}
+		Typewriter.Type("Cleared " + storage.clearNpcRegistry() + " NPC sheet(s).",
+				Style.WARNING);
+		return true;
+	}
+
 	private String saveNames()
 	{
 		List<String> names = new ArrayList<>();
@@ -427,6 +462,11 @@ public class Game
 					return false;
 				}
 				Typewriter.Type("\nWelcome back, " + this.character.name + ".");
+				for (String notice : this.character.loadNotices)
+				{
+					Typewriter.Type(notice, Style.WARNING);
+				}
+				this.character.loadNotices.clear();
 				this.character.recalculateAC();
 				return true;
 			}
@@ -484,6 +524,11 @@ public class Game
 			if (choice.startsWith("resume") || choice.equals("r") || choice.equals("yes"))
 			{
 				this.character = run.character;
+				for (String notice : this.character.loadNotices)
+				{
+					Typewriter.Type(notice, Style.WARNING);
+				}
+				this.character.loadNotices.clear();
 				Exploration.Result result = new Exploration(io, this.character, run.dungeon,
 						run.currentRoomId, run.previousRoomId, run.bossDefeated, run.enteredFrom).run();
 				return afterRun(result);
@@ -675,6 +720,12 @@ public class Game
 		{
 			this.greetedCharacter = this.character.name;
 			this.knownFace = town().noteCharacterSeen(this.character.name);
+			if (!this.knownFace && this.character.isFallenPaladin()
+					&& town().alive(TownNpc.ERIKA))
+			{
+				// Erika is Lawful Good. She can tell, and it costs you.
+				town().adjustOpinion(TownNpc.ERIKA, -5);
+			}
 			if (town().noteBossesBeaten(this.character.bossesBeaten)
 					&& town().alive(TownNpc.ROSE))
 			{
@@ -727,6 +778,17 @@ public class Game
 				if (!pauseAndClear())
 				{
 					saveCharacter();
+					return;
+				}
+				continue;
+			}
+
+			if (choice.equals("lay on hands") || choice.startsWith("lay on hands "))
+			{
+				layOnHandsTown(choice.substring("lay on hands".length()).trim());
+				saveCharacter();
+				if (!pauseAndClear())
+				{
 					return;
 				}
 				continue;
@@ -919,6 +981,10 @@ public class Game
 						+ "Look around for detail. Rose's shop: southwest. Elior's bank: "
 						+ "southeast by the gate. Erika's inn: northeast. Dungeon: the gate.",
 						Style.COMMAND);
+				Typewriter.Type(com.rohzek.rpg.game.character.classes.Proficiencies
+						.describe(this.character.className())
+						+ " (5e rules; no alignment restrictions -- but a Paladin who "
+						+ "isn't Lawful Good/Neutral is a Fallen Paladin.)", Style.COMMAND);
 				break;
 			default:
 				Typewriter.Type("Try: walk north, look around, talk, shop/bank/inn on "
@@ -993,6 +1059,40 @@ public class Game
 				+ "The flowers are fresh. Someone always leaves flowers.", Style.NPC);
 	}
 
+	/** Paladin Lay on Hands in town (also in dungeon/combat). */
+	private void layOnHandsTown(String argument)
+	{
+		if (!this.character.isPaladin())
+		{
+			Typewriter.Type("Only paladins can lay on hands.", Style.WARNING);
+			return;
+		}
+		int missing = this.character.health.max - this.character.health.current;
+		int amount = Math.min(this.character.layOnHandsRemaining(), missing);
+		if (!argument.isBlank())
+		{
+			try
+			{
+				amount = Integer.parseInt(argument);
+			} catch (NumberFormatException e)
+			{
+				Typewriter.Type("Heal how much? lay on hands <amount>", Style.WARNING);
+				return;
+			}
+		}
+		int healed = this.character.layOnHands(amount);
+		if (healed <= 0)
+		{
+			Typewriter.Type(this.character.layOnHandsRemaining() <= 0
+					? "Your lay on hands pool is empty. Rest before a run to restore it."
+					: "You're already at full health.", Style.WARNING);
+			return;
+		}
+		Typewriter.Type("You lay a " + (this.character.isFallenPaladin() ? "cold, dark" : "glowing")
+				+ " hand on your wounds and recover " + healed + " HP. (Pool left: "
+				+ this.character.layOnHandsRemaining() + ")", Style.HEALING);
+	}
+
 	private void equipDirect(String choice)
 	{
 		boolean unequip = choice.startsWith("unequip ");
@@ -1017,8 +1117,7 @@ public class Game
 					Style.WARNING);
 		} else
 		{
-			String message = offHand ? this.character.inventory.EquipOffHand(match.item)
-					: this.character.inventory.equip(match.item);
+			String message = this.character.equipItem(match.item, offHand);
 			Typewriter.Type(message + " (AC " + this.character.recalculateAC() + ")",
 					Style.ITEM);
 		}
@@ -1037,11 +1136,15 @@ public class Game
 	/** True = back to town, false = leave town loop (death/quit mid-run). */
 	private boolean enterDungeon()
 	{
-		// Resting in town between runs restores you.
+		// Resting in town between runs restores you: long rest.
+		// (The descend rest heal does NOT restore paladin resources.)
 		this.character.health.Restore(this.character.health.max);
 		this.character.mana.Restore(this.character.mana.max);
+		this.character.restorePaladinResources();
 		long seed = Rng.random().nextLong();
 		Dungeon dungeon = Dungeon.generate(seed, 1);
+		com.rohzek.rpg.game.npc.NpcRegistry.adoptDungeon(dungeon, this.character.name,
+				Rng.random());
 		Typewriter.Type("\nYou descend into the dark. The entrance seals behind you -- "
 				+ "the only way out is through the boss. Death is permanent.", Style.WARNING);
 		if (!pauseAndClear())
@@ -1065,8 +1168,11 @@ public class Game
 
 	private void talkToNpc(TownNpc npc)
 	{
-		Typewriter.Type(TownDialogue.line(npc, TownDialogue.Situation.TALK, town(),
-				this.character.name), Style.NPC);
+		TownDialogue.Situation situation = npc == TownNpc.ERIKA
+				&& this.character.isFallenPaladin() ? TownDialogue.Situation.FALLEN_PALADIN
+						: TownDialogue.Situation.TALK;
+		Typewriter.Type(TownDialogue.line(npc, situation, town(), this.character.name),
+				Style.NPC);
 		Typewriter.Type("\n" + npc.sheet(town().state(npc).currentHp, town().opinion(npc)),
 				Style.NPC);
 	}
@@ -1201,7 +1307,10 @@ public class Game
 	private void npcCombat(TownNpc npc)
 	{
 		Town.NpcState state = town().state(npc);
-		com.rohzek.rpg.game.enemies.Enemy enemy = npc.toEnemy(state.currentHp);
+		com.rohzek.rpg.game.enemies.Enemy enemy = npc.toEnemy(state.currentHp,
+				state.layOnHandsPool < 0 ? npc.layOnHandsMax() : state.layOnHandsPool,
+				state.smiteUses < 0 ? npc.smiteMax() : state.smiteUses,
+				state.greaterSmiteUses < 0 ? npc.greaterSmiteMax() : state.greaterSmiteUses);
 		Combat combat = new Combat(io, this.character);
 		int[] attempts = { 0 };
 		combat.setDefuseHandler((fight, foe) ->
@@ -1226,6 +1335,10 @@ public class Game
 			return false;
 		});
 		Combat.Outcome outcome = combat.Encounter(enemy);
+		// Erika's spent pool/smites persist until she rests.
+		state.layOnHandsPool = enemy.layOnHandsPool;
+		state.smiteUses = enemy.smitesLeft;
+		state.greaterSmiteUses = enemy.greaterSmitesLeft;
 		switch (outcome)
 		{
 		case VICTORY:
@@ -1296,7 +1409,9 @@ public class Game
 			town().innTill.clear();
 			break;
 		}
-		pool.items.add(npc.weaponName);
+		// Everything they wore and carried -- weapon, armor, shield,
+		// holy symbol, potions -- joins the pool. The major reward.
+		pool.items.addAll(npc.gearNames());
 		Typewriter.Type("\n" + npc.fullName() + " is dead. Permanently. The town has no "
 				+ (npc == TownNpc.ROSE ? "merchant" : npc == TownNpc.ELIOR ? "banker" : "innkeeper")
 				+ " anymore, " + this.character.name + ".", Style.ENEMY);
@@ -1827,8 +1942,9 @@ public class Game
 			return;
 		}
 		Typewriter.Type("\n" + TownDialogue.line(TownNpc.ERIKA,
-				TownDialogue.greeting(TownNpc.ERIKA, town(), this.knownFace), town(),
-				this.character.name), Style.NPC);
+				this.character.isFallenPaladin() ? TownDialogue.Situation.FALLEN_PALADIN
+						: TownDialogue.greeting(TownNpc.ERIKA, town(), this.knownFace),
+				town(), this.character.name), Style.NPC);
 		while (true)
 		{
 			if (!town().alive(TownNpc.ERIKA) || this.character.health.current < 1)
@@ -2015,8 +2131,7 @@ public class Game
 							Style.WARNING);
 				} else
 				{
-					String message = offHand ? this.character.inventory.EquipOffHand(match.item)
-							: this.character.inventory.equip(match.item);
+					String message = this.character.equipItem(match.item, offHand);
 					Typewriter.Type(message + " (AC " + this.character.recalculateAC() + ")",
 							Style.ITEM);
 				}
@@ -2178,6 +2293,14 @@ public class Game
 				return false;
 			}
 			this.character.setAlignment(alignment);
+			if (this.character.isFallenPaladin())
+			{
+				// House rule, allowed but named: 5e has no alignment
+				// restrictions, but this paladin's oath is broken.
+				Typewriter.Type("\nWarning: a Paladin who is not Lawful Good or Lawful "
+						+ "Neutral is a Fallen Paladin -- an Oathbreaker. You may proceed; "
+						+ "the title, and Erika at the inn, will know.", Style.WARNING);
+			}
 
 			RPGGame.clrscr();
 			Typewriter.Type("\nCharacter Information:");

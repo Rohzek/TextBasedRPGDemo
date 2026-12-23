@@ -16,6 +16,7 @@ import com.rohzek.rpg.game.enemies.Enemy;
 import com.rohzek.rpg.game.enemies.EnemyFactory;
 import com.rohzek.rpg.game.dungeon.Room.Kind;
 import com.rohzek.rpg.game.enemies.actions.EAction;
+import com.rohzek.rpg.game.npc.NpcSheet;
 
 /**
  * A generated dungeon floor. Replaces the recovered 2018 generator,
@@ -440,7 +441,12 @@ public class Dungeon
 			{ "a wandering pilgrim", "pilgrim" },
 			{ "the ghost of an old adventurer", "ghost" },
 			{ "a rival adventurer, resting", "rival" },
+			{ "a wounded adventurer", "wounded" },
+			{ "a wounded adventurer", "wounded" },
 	};
+
+	private static final String[] WOUNDED_NAMES =
+	{ "Bram", "Sella", "Tomas", "Ivy", "Corin", "Maren", "Joss", "Alba" };
 
 	private static void assignContents(Dungeon dungeon, Random random)
 	{
@@ -501,10 +507,37 @@ public class Dungeon
 				}
 				break;
 			case NPC:
+			{
 				String[] npc = NPCS[random.nextInt(NPCS.length)];
-				room.npcName = npc[0];
 				room.npcKind = npc[1];
+				// Every dungeon NPC is a real character: seeded class
+				// from the five, level scaled to floor, class-legal
+				// gear, one weapon (NpcSheet). Registry adoption at
+				// run start may swap in a returning NPC instead.
+				NpcSheet sheet = NpcSheet.generate(dungeon.floor, random);
+				room.applyNpcSheet(sheet);
+				room.npcCoins = rollCurrency(dungeon.floor, random);
+				room.npcHp = room.npcMaxHp;
+				String descriptor = switch (room.npcKind)
+				{
+				case "wounded" -> "the wounded adventurer";
+				case "prisoner" -> "a shackled prisoner";
+				case "pilgrim" -> "a wandering pilgrim";
+				case "ghost" -> "an old adventurer's ghost";
+				case "rival" -> "a rival adventurer";
+				default -> "an adventurer";
+				};
+				room.npcName = sheet.name + ", " + descriptor;
+				if (room.npcKind.equals("wounded"))
+				{
+					// Injury to heal, seeded gratitude reward.
+					room.npcHp = Math.max(1, room.npcMaxHp - (6 + random.nextInt(9)));
+					room.npcRewardCoins = rollCurrency(dungeon.floor, random);
+					room.npcRewardItem = random.nextInt(100) < 60
+							? rollLootItem(dungeon.floor, random, true) : null;
+				}
 				break;
+			}
 			default:
 				break;
 			}

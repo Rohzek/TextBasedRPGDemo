@@ -1,4 +1,4 @@
-# The town (0.2.0-alpha)
+# The town (0.2.1-alpha)
 
 The town is a persistent mini-dungeon of eleven tiles, saved in
 `town.json` next to the jar. It survives characters, runs, and deaths.
@@ -89,10 +89,74 @@ who rents the room inherits whatever the last one left.
 
 ## The NPCs
 
-Each has a real character sheet (`talk` / `examine` shows it): Rose,
-level 5 Half-Elf Rogue, shortsword; Elior, level 6 Dwarf Fighter, mace;
-Erika, level 5 Human Barbarian, quarterstaff. One weapon each, like
-every enemy.
+Each has a real character sheet (`talk` / `examine` shows it), wears
+decent gear, and fights like it -- major challenge, major reward
+(gear lands in the tile loot pool on death). AC/attack/damage derive
+from gear + stats + level, player formulas. One weapon each.
+
+| NPC | Sheet | Gear | AC/Atk/Dmg | Gear value |
+|---|---|---|---|---|
+| Rose | L5 Half-Elf Rogue, Chaotic Neutral, HP 42 | Shortsword+1, studded leather breastplate/greaves/boots, small potion. **No shield -- rogues don't use them** | 18 / +5 / 1d6+1+3, sneak +3d6 first hit | 52 gp |
+| Elior | L6 Dwarf Fighter, Lawful Neutral, HP 52 | Mace+1, iron breastplate/greaves, leather heater shield, potion | 18 / +6 / 1d6+1+3, Second Wind 1d10+6 | 85 gp |
+| Erika | L5 Human **Paladin**, Lawful Good, HP 44 | Longsword+1, iron breastplate/greaves, leather kite shield, holy symbol, potion | 18 / +5 / 1d8+1+3, smite +2d8, Lay on Hands pool 25 | 128 gp |
+
+Erika uses the same paladin rules as player paladins at level 5
+(pool 25, 4 smites + 2 greater); her AI spends at most one smite and
+10 pool per fight, remainders persist in town.json until she rests
+(run ends / character death also restores NPC HP). Chip damage and
+resource drain persist within a town stay. A Fallen Paladin player
+gets specific dialogue from Erika and -5 opinion on first sight.
+
+Town saves migrate: v1 (0.2.0) town.json loads without reset --
+stock/opinions/deaths/loot pools untouched, dead stay dead, living
+NPCs get the new sheet/gear, current HP clamped to the new max.
+
+## NPC registry (npcs/)
+
+Every generated NPC gets a human-readable JSON sheet in `npcs/`
+(`town-rose.npc`, `town-elior.npc`, `town-erika.npc`, `npc-<id>.npc`
+for dungeon NPCs): stable ID, race/class/level/alignment/stats/HP/
+gear/coins/opinion, history flags (helped/healed/robbed/attacked/
+harmed), alive/deceased, last seen, last character met. `town.json`
+remains authoritative for town services/state; town sheets are
+synced mirrors on load/save. Dungeon NPC sheets are authoritative
+for identity/memory between runs (see below). Manage saves ->
+**clear npc registry** deletes all sheets (warned/confirmed): dungeon
+NPCs are forgotten forever; town sheets recreate from town.json;
+the town itself is not reset. Resetting the town revives town NPCs
+and rewrites their sheets but keeps dungeon NPC memory.
+
+## Dungeon NPCs: same rules
+
+Dungeon NPCs (prisoner, pilgrim, ghost, rival, wounded adventurer)
+each get a seeded class from the five, level scaled to floor, stats,
+alignment, class-legal gear (rogue/monk no shield, monk unarmored),
+one weapon, purse, opinion, and class abilities in combat:
+Barbarian rage at half HP (+2 damage, weapon damage halved),
+Fighter Second Wind, Monk Flurry of Blows, Paladin Lay on Hands/
+Divine Smite parity (fallen = necrotic), Rogue sneak attack scaling
+with level. `talk`/`look around` shows the sheet. Unlisted `steal`
+and `attack` work exactly as in town; defuse in combat costs
+opinion; opinion gates their help/rewards/dialogue. Death puts gear
++ purse (+ wounded reward) in the room loot pool, never auto-taken,
+and marks the registry sheet deceased -- dead NPCs never return.
+
+On floor generation each NPC room has a 35% chance to draw a
+returning living dungeon NPC from the registry instead of someone
+new: helped/healed NPCs are weighted likelier and friendly,
+robbed/attacked ones return wary. They remember opinion and
+history, are fourth-wall aware, and address the character by name.
+State persists in the .run during the run and writes back to the
+sheet file as it changes.
+
+**Wounded adventurers** are a weighted NPC-room variant (never
+start/boss): talk reveals the injury; `heal` (paladin Lay on Hands,
+choose amount; fallen flavor differs), `give potion` (weakest
+healing potion), or leave them and return later in the run. Full
+heal: seeded reward (individual coins, often an item, boss hint),
++25 XP/floor, NPC departs and may return in a later run. Partial
+heal stabilizes: half the coins + hint, they remain for more help.
+Steal/attack/defuse apply as for any NPC.
 
 They know. Their dialogue remembers prior characters' deaths, debts,
 and habits — but they only ever address the current character by the

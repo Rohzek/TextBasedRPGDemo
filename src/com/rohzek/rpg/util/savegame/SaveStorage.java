@@ -49,6 +49,12 @@ public interface SaveStorage
 	/** Reset the persistent town (deletes town.json). */
 	boolean resetTown();
 
+	/** NPC sheets in the registry (npcs/*.npc). */
+	int npcRegistryCount();
+
+	/** Clear the NPC registry. Returns sheets deleted. Town itself unaffected. */
+	int clearNpcRegistry();
+
 	/** The downloadable game's file-backed storage. */
 	static SaveStorage files()
 	{
@@ -136,6 +142,18 @@ public interface SaveStorage
 		public boolean townExists()
 		{
 			return Files.exists(Town.townFile());
+		}
+
+		@Override
+		public int npcRegistryCount()
+		{
+			return com.rohzek.rpg.game.npc.NpcRegistry.count();
+		}
+
+		@Override
+		public int clearNpcRegistry()
+		{
+			return com.rohzek.rpg.game.npc.NpcRegistry.clear();
 		}
 
 		@Override

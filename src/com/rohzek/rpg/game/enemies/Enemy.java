@@ -18,6 +18,7 @@ public class Enemy
 	public EnemyType type;
 	Alignment alignment;
 	public int hp = 0;
+	public int maxHp = 0;
 	public String hitDie = "";
 	public int ac = 0;
 	public int xp = 0;
@@ -29,6 +30,33 @@ public class Enemy
 	 * defusing or fleeing never duplicates anything.
 	 */
 	public boolean fixedLoot = false;
+	/** Ability modifier added to weapon damage (town NPCs; dungeon enemies 0). */
+	public int damageBonus = 0;
+	/** Rogue sneak attack: bonus dice on the first landed hit, then spent. */
+	public String sneakAttackDice = null;
+	/** Paladin divine smite: bonus radiant dice, {@link #smitesLeft} times. */
+	public String smiteDice = null;
+	public int smitesLeft = 0;
+	/**
+	 * Paladin lay on hands pool remaining (same 5 x level rule as
+	 * players). Erika spends at most 10 of it per fight -- merciful
+	 * AI, documented in docs/BALANCE.md -- and the pool persists in
+	 * the town save across fights until she rests.
+	 */
+	public int layOnHandsPool = 0;
+	public boolean layOnHandsUsed = false;
+	public int greaterSmitesLeft = 0;
+	/** NPC AI restraint: at most one smite per fight, pool persists. */
+	public boolean smiteUsedThisFight = false;
+	/** NPC class abilities (see game.npc.NpcSheet); null/false for monsters. */
+	public String npcClass = null;
+	public boolean smiteNecrotic = false;
+	public boolean canRage = false;
+	public boolean rageActive = false;
+	public String secondWindDice = null;
+	public boolean secondWindUsed = false;
+	public boolean canFlurry = false;
+	public boolean flurryUsed = false;
 	public Core stats;
 	public int speed = 30;
 	public List<EAction> actions;
@@ -66,7 +94,21 @@ public class Enemy
 				this.stats.copy(), this.speed, this.inventory.copy(), this.actions);
 		copied.baseName = this.baseName;
 		copied.hp = this.hp;
+		copied.maxHp = this.maxHp;
 		copied.attackBonus = this.attackBonus;
+		copied.damageBonus = this.damageBonus;
+		copied.fixedLoot = this.fixedLoot;
+		copied.sneakAttackDice = this.sneakAttackDice;
+		copied.smiteDice = this.smiteDice;
+		copied.smitesLeft = this.smitesLeft;
+		copied.greaterSmitesLeft = this.greaterSmitesLeft;
+		copied.layOnHandsPool = this.layOnHandsPool;
+		copied.npcClass = this.npcClass;
+		copied.smiteNecrotic = this.smiteNecrotic;
+		copied.canRage = this.canRage;
+		copied.secondWindDice = this.secondWindDice;
+		copied.secondWindUsed = this.secondWindUsed;
+		copied.canFlurry = this.canFlurry;
 		return copied;
 	}
 

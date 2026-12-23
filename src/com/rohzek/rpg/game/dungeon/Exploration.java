@@ -16,6 +16,8 @@ import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.ItemPotion;
 import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.game.items.Weapon;
+import com.rohzek.rpg.game.npc.NpcRegistry;
+import com.rohzek.rpg.game.npc.NpcSheet;
 import com.rohzek.rpg.util.GameIO;
 import com.rohzek.rpg.util.Style;
 import com.rohzek.rpg.util.Rng;
@@ -197,6 +199,22 @@ public class Exploration
 			this.character.recalculateAC();
 			autosave();
 			return null;
+		case LAY_ON_HANDS:
+			layOnHands(command.argument);
+			autosave();
+			return null;
+		case STEAL:
+			Result stealResult = stealFromNpc(room);
+			autosave();
+			return stealResult;
+		case GIVE:
+			givePotion(room, command.argument);
+			autosave();
+			return null;
+		case HEAL:
+			healWounded(room, command.argument);
+			autosave();
+			return null;
 		case HELP:
 			printHelp();
 			return null;
@@ -243,9 +261,17 @@ public class Exploration
 					: "A " + room.enemyName.toLowerCase(Locale.ROOT) + " lurks here, watching you." + weapon,
 					Style.ENEMY);
 		}
-		if (room.npcName != null)
+		if (room.npcPresent())
 		{
-			Typewriter.Type("Here you see " + room.npcName + ".", Style.NPC);
+			Typewriter.Type("Here you see " + room.npcName + " (level " + room.npcLevel + " "
+					+ room.npcSheet().classTitle() + ")"
+					+ (room.npcReturning ? " -- you have met before." : "") + ".", Style.NPC);
+			if ("wounded".equals(room.npcKind))
+			{
+				Typewriter.Type("They are hurt: " + room.npcHp + "/" + room.npcMaxHp
+						+ " HP. Talk to them, heal them, give a potion, or leave them be.",
+						Style.WARNING);
+			}
 		}
 		if (!room.lootItems.isEmpty() || !room.lootCoins.isEmpty())
 		{
@@ -296,11 +322,12 @@ public class Exploration
 					+ weapon + " -- only that, but it looks practiced. ("
 					+ room.enemyHp + " HP)", Style.ENEMY);
 		}
-		if (room.npcName != null)
+		if (room.npcPresent())
 		{
 			Typewriter.Type("Up close: " + room.npcName
 					+ (room.npcTalked ? ", already spoken with." : ", waiting to see what you'll do."),
 					Style.NPC);
+			Typewriter.Type(room.npcSheet().sheet(room.npcHp, room.npcOpinion), Style.NPC);
 		}
 		boolean hiddenHere = !room.hiddenItems.isEmpty() || !room.hiddenCoins.isEmpty();
 		if (hiddenHere && !(room.feature != null && room.feature.equals("chest")))
@@ -339,9 +366,14 @@ public class Exploration
 		{
 			actions.add(room.feature.equals("chest") ? "open chest" : "use <item> on " + room.feature);
 		}
-		if (room.npcName != null)
+		if (room.npcPresent())
 		{
 			actions.add("talk");
+			if ("wounded".equals(room.npcKind))
+			{
+				actions.add("heal");
+				actions.add("give potion");
+			}
 		}
 		if (!room.lootItems.isEmpty() || !room.lootCoins.isEmpty())
 		{
@@ -361,11 +393,55 @@ public class Exploration
 			actions.add("descend");
 			actions.add("leave");
 		}
+		if (this.character.isPaladin() && this.character.layOnHandsRemaining() > 0)
+		{
+			actions.add("lay on hands");
+		}
 		actions.add("inventory");
 		actions.add("help");
 		actions.add("save");
 		actions.add("quit");
 		return String.join(", ", actions);
+	}
+
+	/** Paladin Lay on Hands out of combat. Blank amount = as much as helps. */
+	private void layOnHands(String argument)
+	{
+		Room room = current();
+		if (room.npcPresent() && "wounded".equals(room.npcKind))
+		{
+			healWounded(room, argument);
+			return;
+		}
+		if (!this.character.isPaladin())
+		{
+			Typewriter.Type("Only paladins can lay on hands.", Style.WARNING);
+			return;
+		}
+		int missing = this.character.health.max - this.character.health.current;
+		int amount = Math.min(this.character.layOnHandsRemaining(), missing);
+		if (argument != null && !argument.isBlank())
+		{
+			try
+			{
+				amount = Integer.parseInt(argument.trim());
+			} catch (NumberFormatException e)
+			{
+				Typewriter.Type("Heal how much? lay on hands <amount>", Style.WARNING);
+				return;
+			}
+		}
+		int healed = this.character.layOnHands(amount);
+		if (healed <= 0)
+		{
+			Typewriter.Type(this.character.layOnHandsRemaining() <= 0
+					? "Your lay on hands pool is empty. Rest in town to restore it."
+					: "You're already at full health.", Style.WARNING);
+			return;
+		}
+		Typewriter.Type("You lay a " + (this.character.isFallenPaladin() ? "cold, dark" : "glowing")
+				+ " hand on your wounds and recover " + healed + " HP. (Pool left: "
+				+ this.character.layOnHandsRemaining() + ")", Style.HEALING);
 	}
 
 	private void printHelp()
@@ -378,11 +454,13 @@ public class Exploration
 		Typewriter.Type("  use <item>             drink a potion, etc.");
 		Typewriter.Type("  use <item> on <thing>  interact with a room feature");
 		Typewriter.Type("  open chest             ...carefully. Some chests bite.");
-		Typewriter.Type("  talk                   speak with whoever is here");
+		Typewriter.Type("  talk                   speak with whoever is here (shows their sheet)");
+		Typewriter.Type("  heal / give potion     help a wounded adventurer");
 		Typewriter.Type("  fight                  start combat with the room's enemy");
 		Typewriter.Type("  inventory / character  your pack, purse, and stats");
 		Typewriter.Type("  equip <item>           wield/wear something from your pack");
 		Typewriter.Type("  unequip <item>         put it back in your pack");
+		Typewriter.Type("  lay on hands [amount]  paladin healing pool (restores in town)");
 		Typewriter.Type("  descend / leave        after the boss: go deeper, or bank your loot");
 		Typewriter.Type("  save / quit            save the run and stop; resume later");
 		Typewriter.Type("\nDeath is permanent. Leaving is only possible after the boss.");
@@ -429,12 +507,22 @@ public class Exploration
 
 	private Result fight(Room room)
 	{
-		if (!room.hasLiveEnemy() || room.mimic)
+		if (room.hasLiveEnemy() && !room.mimic)
 		{
-			Typewriter.Type("There's nothing here to fight.");
-			return null;
+			return combat(room);
 		}
-		return combat(room);
+		if (room.npcPresent())
+		{
+			// Unlisted attack, same hidden rule as town NPCs.
+			room.npcAttacked = true;
+			room.npcHarmed = true;
+			room.npcOpinion = Math.max(-100, room.npcOpinion - 30);
+			Typewriter.Type("You draw on " + room.npcName + ". They remember faces, "
+					+ this.character.name + " -- and the hand behind them.", Style.ENEMY);
+			return npcCombat(room);
+		}
+		Typewriter.Type("There's nothing here to fight.");
+		return null;
 	}
 
 	private Result combat(Room room)
@@ -597,6 +685,7 @@ public class Exploration
 				+ nextFloor + ".");
 		long nextSeed = this.dungeon.seed * 31L + nextFloor * 1000003L;
 		this.dungeon = Dungeon.generate(nextSeed, nextFloor);
+		NpcRegistry.adoptDungeon(this.dungeon, this.character.name, Rng.random());
 		this.currentRoomId = this.dungeon.startId;
 		this.previousRoomId = this.dungeon.startId;
 		this.enteredFrom = null;
@@ -1019,59 +1108,400 @@ public class Exploration
 
 	private void talk(Room room)
 	{
-		if (room.npcName == null)
+		if (!room.npcPresent())
 		{
 			Typewriter.Type("There's no one here to talk to.");
 			return;
 		}
-		Room boss = this.dungeon.bossRoom();
-		String hint = bossHint(room, boss);
-		switch (room.npcKind)
+		String name = room.npcPersonalName;
+		String hint = bossHint(room, this.dungeon.bossRoom());
+		boolean hostile = room.npcOpinion <= -30;
+		boolean cold = room.npcOpinion < -10;
+		if (room.npcReturning && !room.npcTalked)
 		{
-		case "prisoner":
-			Typewriter.Type("The prisoner rattles their chains. \"Please... the boss keeps the keys. "
-					+ hint + " Take this, I hid it from them.\"");
-			if (!room.npcTalked)
+			// Fourth-wall aware, like the town: they know the player,
+			// address only the character by name.
+			if (room.npcHealedFlag || room.npcHelped)
 			{
-				this.character.inventory.items.add(Items.LESSER_POTION_OF_HEALING.copy());
-				Typewriter.Type("Received: Lesser Potion of Healing.");
-			}
-			break;
-		case "pilgrim":
-			Typewriter.Type("The pilgrim bows. \"The deep places test us all. " + hint + "\"");
-			if (!room.npcTalked)
+				Typewriter.Type(name + " lights up. \"You again -- well, " + this.character.name
+						+ ", this time. You helped me once. I don't forget that.\"", Style.NPC);
+			} else if (room.npcRobbed || room.npcAttacked || room.npcHarmed)
 			{
-				int before = this.character.health.current;
-				this.character.health.Restore(Rng.roll("1d6+2"));
-				Typewriter.Type("They share blessed water; you recover "
-						+ (this.character.health.current - before) + " HP.");
-			}
-			break;
-		case "ghost":
-			Typewriter.Type("The ghost drifts closer. \"I died down here, you know. " + hint
-					+ " Don't make my mistake: potions, friend. Always potions.\"");
-			if (!room.npcTalked)
+				Typewriter.Type(name + " steps back, hand near their " + room.npcWeapon
+						+ ". \"I remember you, whatever name you're wearing, "
+						+ this.character.name + ". Keep your hands where I can see them.\"",
+						Style.NPC);
+			} else
 			{
-				this.character.GainEXP(10 * this.dungeon.floor);
-				Typewriter.Type("Their story teaches you something. (+" + (10 * this.dungeon.floor) + " XP)");
+				Typewriter.Type(name + " nods. \"We keep meeting down here, "
+						+ this.character.name + ". Funny, that.\"", Style.NPC);
 			}
-			break;
-		case "rival":
-			Typewriter.Type("The rival adventurer grins. \"Race you to the boss. " + hint
-					+ " Here, for luck.\"");
-			if (!room.npcTalked)
+		}
+		if (hostile)
+		{
+			Typewriter.Type(name + " wants nothing to do with you. \"Walk away, "
+					+ this.character.name + ".\"", Style.NPC);
+		} else
+		{
+			switch (room.npcKind)
 			{
-				com.rohzek.rpg.game.character.Coins gift = new com.rohzek.rpg.game.character.Coins(
-						Rng.nextInt(20), 5 + Rng.nextInt(10), 1 + Rng.nextInt(3), 0, 0);
-				this.character.inventory.addCoins(gift);
-				Typewriter.Type("Received: " + gift.describe() + ".");
+			case "wounded":
+				Typewriter.Type(name + " is clutching a wound (" + room.npcHp + "/"
+						+ room.npcMaxHp + " HP). \""
+						+ ("Paladin".equals(room.npcClass)
+								? "An oath doesn't stop bleeding, apparently. My own hands are "
+										+ "spent -- yours aren't."
+								: "Bit off more than I could chew. Heal me, spare a potion, "
+										+ "or leave me -- I'll still be here if you come back.")
+						+ " " + hint + "\"", Style.NPC);
+				Typewriter.Type("Options: heal (paladin Lay on Hands), give potion, "
+						+ "or walk away and return later.", Style.COMMAND);
+				break;
+			case "prisoner":
+				Typewriter.Type(name + " rattles their chains. \"Please... the boss keeps "
+						+ "the keys. " + hint + " Take this, I hid it from them.\"", Style.NPC);
+				if (!room.npcTalked && !cold)
+				{
+					this.character.inventory.items.add(Items.LESSER_POTION_OF_HEALING.copy());
+					Typewriter.Type("Received: Lesser Potion of Healing.");
+					markHelped(room);
+				}
+				break;
+			case "pilgrim":
+				Typewriter.Type(name + " bows. \"The deep places test us all. " + hint + "\"",
+						Style.NPC);
+				if (!room.npcTalked && !cold)
+				{
+					int before = this.character.health.current;
+					this.character.health.Restore(Rng.roll("1d6+2"));
+					Typewriter.Type("They share blessed water; you recover "
+							+ (this.character.health.current - before) + " HP.");
+					markHelped(room);
+				}
+				break;
+			case "ghost":
+				Typewriter.Type(name + "'s ghost drifts closer. \"I died down here, you know. "
+						+ hint + " Don't make my mistake: potions, friend. Always potions.\"",
+						Style.NPC);
+				if (!room.npcTalked && !cold)
+				{
+					this.character.GainEXP(10 * this.dungeon.floor);
+					Typewriter.Type("Their story teaches you something. (+"
+							+ (10 * this.dungeon.floor) + " XP)");
+					markHelped(room);
+				}
+				break;
+			case "rival":
+				Typewriter.Type(name + " grins. \"Race you to the boss. " + hint
+						+ " Here, for luck.\"", Style.NPC);
+				if (!room.npcTalked && !cold && !room.npcCoins.isEmpty())
+				{
+					com.rohzek.rpg.game.character.Coins gift = room.npcCoins.copy();
+					room.npcCoins.clear();
+					this.character.inventory.addCoins(gift);
+					Typewriter.Type("Received: " + gift.describe() + ".");
+					markHelped(room);
+				}
+				break;
+			default:
+				Typewriter.Type(name + " nods at you. \"" + hint + "\"", Style.NPC);
+				break;
 			}
-			break;
-		default:
-			Typewriter.Type("They nod at you. \"" + hint + "\"");
-			break;
+			if (cold && !room.npcTalked)
+			{
+				Typewriter.Type(name + " helps no further. Opinion matters, even down here.",
+						Style.WARNING);
+			}
 		}
 		room.npcTalked = true;
+		Typewriter.Type("\n" + room.npcSheet().sheet(room.npcHp, room.npcOpinion), Style.NPC);
+		NpcRegistry.updateFromRoom(room, this.character.name);
+	}
+
+	private void markHelped(Room room)
+	{
+		room.npcHelped = true;
+		room.npcOpinion = Math.min(100, room.npcOpinion + 5);
+	}
+
+	/** Heal the wounded NPC with Lay on Hands (paladins only). */
+	private void healWounded(Room room, String argument)
+	{
+		if (!room.npcPresent() || !"wounded".equals(room.npcKind))
+		{
+			Typewriter.Type("No wounded adventurer here to heal.", Style.WARNING);
+			return;
+		}
+		if (!this.character.isPaladin())
+		{
+			Typewriter.Type("Only paladins can lay on hands. You could give a potion instead.",
+					Style.WARNING);
+			return;
+		}
+		int missing = room.npcMaxHp - room.npcHp;
+		int amount = Math.min(this.character.layOnHandsRemaining(), missing);
+		if (argument != null && !argument.isBlank())
+		{
+			try
+			{
+				amount = Integer.parseInt(argument.trim());
+			} catch (NumberFormatException e)
+			{
+				Typewriter.Type("Heal how much? heal <amount>", Style.WARNING);
+				return;
+			}
+		}
+		// Spend from the pool without healing the player: layOnHands()
+		// heals self, so spend via a temporary full-health trick is
+		// wrong -- use the pool directly through healAmount below.
+		int healed = spendLayOnHandsForOther(amount, missing);
+		if (healed <= 0)
+		{
+			Typewriter.Type(this.character.layOnHandsRemaining() <= 0
+					? "Your lay on hands pool is empty. Rest in town to restore it."
+					: "They don't need healing.", Style.WARNING);
+			return;
+		}
+		boolean fallen = this.character.isFallenPaladin();
+		Typewriter.Type("You lay a " + (fallen ? "cold, dark" : "glowing") + " hand on "
+				+ room.npcPersonalName + "'s wound. +" + healed + " HP. (Pool left: "
+				+ this.character.layOnHandsRemaining() + ")", Style.HEALING);
+		if ("Paladin".equals(room.npcClass))
+		{
+			Typewriter.Type(room.npcPersonalName + " stares at "
+					+ (fallen ? "the dark light. \"...An oathbreaker with mercy. Huh.\""
+							: "the light. \"An oath kept. Thank you.\""), Style.NPC);
+		}
+		afterWoundedHealed(room, healed);
+	}
+
+	/** Spend Lay on Hands pool on someone else; returns HP restored. */
+	private int spendLayOnHandsForOther(int amount, int missing)
+	{
+		int healed = Math.max(0, Math.min(amount,
+				Math.min(this.character.layOnHandsRemaining(), missing)));
+		if (healed > 0)
+		{
+			this.character.spendLayOnHands(healed);
+		}
+		return healed;
+	}
+
+	/** Give the wounded NPC your weakest healing potion. */
+	private void givePotion(Room room, String argument)
+	{
+		if (!room.npcPresent() || !"wounded".equals(room.npcKind))
+		{
+			Typewriter.Type("No wounded adventurer here to give a potion to.", Style.WARNING);
+			return;
+		}
+		ItemPotion weakest = null;
+		for (Item item : this.character.inventory.items)
+		{
+			if (item instanceof ItemPotion potion
+					&& potion.type == ItemPotion.PotionType.HEALTH_POTION)
+			{
+				if (weakest == null || potion.level.ordinal() < weakest.level.ordinal())
+				{
+					weakest = potion;
+				}
+			}
+		}
+		if (weakest == null)
+		{
+			Typewriter.Type("You have no healing potion to give.", Style.WARNING);
+			return;
+		}
+		this.character.inventory.items.remove(weakest);
+		int healed = Math.min(room.npcMaxHp - room.npcHp, Rng.roll(weakest.level.getValue()));
+		Typewriter.Type("You give " + room.npcPersonalName + " your " + weakest.name + ". +"
+				+ healed + " HP.", Style.HEALING);
+		afterWoundedHealed(room, healed);
+	}
+
+	/** Shared wounded resolution: partial stabilizes, full heals + reward + departs. */
+	private void afterWoundedHealed(Room room, int healed)
+	{
+		room.npcHp += healed;
+		room.npcHealedFlag = true;
+		room.npcHelped = true;
+		room.npcOpinion = Math.min(100, room.npcOpinion + (room.npcHp >= room.npcMaxHp ? 25 : 10));
+		String hint = bossHint(room, this.dungeon.bossRoom());
+		if (room.npcHp >= room.npcMaxHp)
+		{
+			room.npcResolved = true;
+			Typewriter.Type(room.npcPersonalName + " stands, steadier. \"I owe you, "
+					+ this.character.name + ". " + hint + "\"", Style.NPC);
+			if (!room.npcRewardCoins.isEmpty())
+			{
+				this.character.inventory.addCoins(room.npcRewardCoins);
+				Typewriter.Type("Received: " + room.npcRewardCoins.describe() + " in coins.",
+						Style.CURRENCY);
+				room.npcRewardCoins.clear();
+			}
+			if (room.npcRewardItem != null)
+			{
+				this.character.inventory.items.add(Items.byName(room.npcRewardItem).copy());
+				Typewriter.Type("Received: " + room.npcRewardItem + ".", Style.ITEM);
+				room.npcRewardItem = null;
+			}
+			int xp = 25 * this.dungeon.floor;
+			this.character.GainEXP(xp);
+			Typewriter.Type("Kindness teaches something too. (+" + xp + " XP) "
+					+ room.npcPersonalName + " limps off toward the entrance -- "
+					+ "you may meet again.", Style.XP);
+		} else
+		{
+			Typewriter.Type(room.npcPersonalName + " breathes easier (" + room.npcHp + "/"
+					+ room.npcMaxHp + " HP). \"Stabilized, at least. " + hint + "\"", Style.NPC);
+			if (!room.npcPartialReward && !room.npcRewardCoins.isEmpty())
+			{
+				// Lesser reward: half the coins (exact coins, smallest first).
+				int half = Math.max(1, room.npcRewardCoins.totalCopper() / 2);
+				com.rohzek.rpg.game.character.Coins part =
+						com.rohzek.rpg.game.character.Coins.exactFrom(room.npcRewardCoins, half, true);
+				if (part != null)
+				{
+					room.npcRewardCoins.subtractAll(part);
+					this.character.inventory.addCoins(part);
+					Typewriter.Type("Received: " + part.describe() + " in coins.", Style.CURRENCY);
+				}
+				room.npcPartialReward = true;
+			}
+			Typewriter.Type("They remain here. Heal them fully, or come back later.",
+					Style.COMMAND);
+		}
+		NpcRegistry.updateFromRoom(room, this.character.name);
+	}
+
+	/** Unlisted steal, same hidden rule as town. Caught = combat. */
+	private Result stealFromNpc(Room room)
+	{
+		if (!room.npcPresent())
+		{
+			Typewriter.Type("No one here to steal from.", Style.WARNING);
+			return null;
+		}
+		int dc = room.npcStealDc + Math.max(0, -room.npcOpinion / 10);
+		int bonus = this.character.stats.core.GetDexterityMod()
+				+ (this.character.className().equalsIgnoreCase("rogue")
+						? this.character.CalculateProficiency() : 0);
+		int roll = Rng.roll("d20") + bonus;
+		Typewriter.Type("You try to steal from " + room.npcName + "... (stealth " + roll
+				+ " vs DC " + dc + ")");
+		if (roll < dc)
+		{
+			room.npcRobbed = true;
+			room.npcHarmed = true;
+			room.npcOpinion = Math.max(-100, room.npcOpinion - 20);
+			Typewriter.Type(room.npcPersonalName + " catches your wrist. \"Really, "
+					+ this.character.name + "?\"", Style.ENEMY);
+			return npcCombat(room);
+		}
+		room.npcRobbed = true;
+		room.npcOpinion = Math.max(-100, room.npcOpinion - 10);
+		String loot = null;
+		if (!room.npcCarried.isEmpty() && Rng.nextInt(100) < 50)
+		{
+			String name = room.npcCarried.remove(Rng.nextInt(room.npcCarried.size()));
+			this.character.inventory.items.add(Items.byName(name).copy());
+			loot = "the " + name;
+		} else if (!room.npcCoins.isEmpty())
+		{
+			int take = Math.min(room.npcCoins.totalCopper(), 50 + Rng.nextInt(150));
+			com.rohzek.rpg.game.character.Coins exact =
+					com.rohzek.rpg.game.character.Coins.exactFrom(room.npcCoins, take, true);
+			if (exact != null)
+			{
+				room.npcCoins.subtractAll(exact);
+				this.character.inventory.addCoins(exact);
+				loot = exact.describe() + " in coins";
+			}
+		}
+		Typewriter.Type("You get away with " + (loot == null ? "nothing but a racing heart" : loot)
+				+ ". " + room.npcPersonalName + " will notice. They always notice.", Style.ITEM);
+		NpcRegistry.updateFromRoom(room, this.character.name);
+		return null;
+	}
+
+	/** Combat with a dungeon NPC: defuse allowed, death -> room loot pool. */
+	private Result npcCombat(Room room)
+	{
+		NpcSheet sheet = room.npcSheet();
+		Enemy enemy = sheet.toEnemy(room.npcHp,
+				room.npcLayPool < 0 ? sheet.layOnHandsMax() : room.npcLayPool,
+				room.npcSmites < 0 ? sheet.smiteMax() : room.npcSmites,
+				room.npcGreaterSmites < 0 ? sheet.greaterSmiteMax() : room.npcGreaterSmites,
+				room.npcSecondWindUsed);
+		Combat combat = new Combat(io, this.character);
+		int[] attempts = { 0 };
+		combat.setDefuseHandler((fight, foe) ->
+		{
+			int dc = 12 + Math.max(0, -room.npcOpinion / 10) + fight.damageDealt / 10
+					+ attempts[0] * 2;
+			attempts[0]++;
+			int roll = Rng.roll("d20") + this.character.stats.core.GetCharismaMod()
+					+ this.character.CalculateProficiency();
+			Typewriter.Type("\nYou lower your weapon and talk fast. (persuasion " + roll
+					+ " vs DC " + dc + ")");
+			if (roll >= dc)
+			{
+				room.npcOpinion = Math.max(-100, room.npcOpinion - 15);
+				Typewriter.Type(room.npcPersonalName + " lowers their " + room.npcWeapon
+						+ ". \"Fine. Walk away, " + this.character.name
+						+ ". We're not done, you and I.\"", Style.NPC);
+				return true;
+			}
+			room.npcOpinion = Math.max(-100, room.npcOpinion - 2);
+			Typewriter.Type(room.npcPersonalName + " is not listening, "
+					+ this.character.name + ".", Style.ENEMY);
+			return false;
+		});
+		Combat.Outcome outcome = combat.Encounter(enemy);
+		room.npcHp = Math.max(0, enemy.hp);
+		room.npcLayPool = enemy.layOnHandsPool;
+		room.npcSmites = enemy.smitesLeft;
+		room.npcGreaterSmites = enemy.greaterSmitesLeft;
+		room.npcSecondWindUsed = enemy.secondWindUsed;
+		switch (outcome)
+		{
+		case VICTORY:
+			room.npcDead = true;
+			room.npcHp = 0;
+			// Nothing auto-taken: gear, purse, and any wounded reward
+			// land in the room loot pool, piece by piece.
+			room.lootItems.addAll(sheet.gearNames());
+			if (room.npcRewardItem != null)
+			{
+				room.lootItems.add(room.npcRewardItem);
+				room.npcRewardItem = null;
+			}
+			room.lootCoins.addAll(room.npcCoins);
+			room.lootCoins.addAll(room.npcRewardCoins);
+			room.npcCoins.clear();
+			room.npcRewardCoins.clear();
+			Typewriter.Type("\n" + room.npcName + " is dead. Their gear and coins lie here, "
+					+ "unclaimed -- take what you choose.", Style.ITEM);
+			break;
+		case DEFEAT:
+			NpcRegistry.updateFromRoom(room, this.character.name);
+			autosave();
+			return Result.DIED;
+		case FLED:
+			room.npcOpinion = Math.max(-100, room.npcOpinion - 10);
+			Typewriter.Type(room.npcPersonalName + " lets you run, " + this.character.name
+					+ ". They will remember.", Style.WARNING);
+			break;
+		case DEFUSED:
+			break;
+		default:
+			NpcRegistry.updateFromRoom(room, this.character.name);
+			autosave();
+			return Result.QUIT_SAVED;
+		}
+		NpcRegistry.updateFromRoom(room, this.character.name);
+		autosave();
+		return null;
 	}
 
 	private String bossHint(Room from, Room boss)
@@ -1163,8 +1593,7 @@ public class Exploration
 			}
 			return;
 		}
-		String message = offHand ? this.character.inventory.EquipOffHand(item)
-				: this.character.inventory.equip(item);
+		String message = this.character.equipItem(item, offHand);
 		Typewriter.Type(message + " (AC " + this.character.recalculateAC() + ")");
 	}
 }
