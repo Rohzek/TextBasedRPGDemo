@@ -2,6 +2,10 @@ import type {
 	CharacterSnapshot,
 	ItemSnapshot,
 } from "../game/CharacterSnapshot.js";
+import { figureSvg } from "./FigureArt.js";
+
+export { figureGear } from "./FigureArt.js";
+export type { FigureGear } from "./FigureArt.js";
 
 /**
  * Paper character sheet + inventory cut-out panel (web only).
@@ -155,29 +159,7 @@ export function formatModifier(modifier: number): string {
 	return modifier >= 0 ? `+${modifier}` : `${modifier}`;
 }
 
-/** Which drawn gear the paper figure wears (from equipped items). */
-export interface FigureGear {
-	sword: boolean;
-	shield: boolean;
-	helm: boolean;
-	chest: boolean;
-	boots: boolean;
-}
 
-export function figureGear(snapshot: CharacterSnapshot): FigureGear {
-	const worn = new Set(
-		snapshot.equipped.armor
-			.map((item) => item.slot)
-			.filter((slot): slot is string => slot !== null),
-	);
-	return {
-		sword: snapshot.equipped.mainHand?.kind === "weapon",
-		shield: snapshot.equipped.offHand?.kind === "shield",
-		helm: worn.has("HEAD"),
-		chest: worn.has("CHEST"),
-		boots: worn.has("FEET"),
-	};
-}
 
 // -- DOM builders -------------------------------------------------------
 
@@ -208,38 +190,15 @@ function tape(): HTMLElement {
 }
 
 /**
- * The paper cut-out figure: a hand-drawn-stroke SVG person inside a
- * dashed "cut here" outline, with sword/shield/helm/chest/boots
- * drawn when those slots are filled. Static markup only -- no
- * snapshot text is interpolated into it.
+ * The paper cut-out figure (see FigureArt.ts): gender hairstyle,
+ * class outfit, race traits, and equipped gear inside a dashed
+ * "cut here" outline. Static markup only -- no snapshot text is
+ * interpolated into it.
  */
 export function buildFigure(snapshot: CharacterSnapshot): HTMLElement {
-	const gear = figureGear(snapshot);
 	const wrap = el("div", "sheet-figure");
 	wrap.setAttribute("aria-hidden", "true");
-	wrap.innerHTML = `
-<svg viewBox="0 0 160 220" role="img" aria-label="">
-	<path class="cut-line" d="M18 14 C60 6 104 8 142 13 C148 70 147 150 141 206 C100 213 58 212 19 207 C12 145 13 72 18 14 Z"/>
-	<circle class="fig-skin" cx="80" cy="42" r="17"/>
-	<path class="fig-hair" d="M63 40 C62 24 74 18 81 19 C94 20 99 29 97 42 C92 33 86 30 79 31 C71 32 66 35 63 40 Z"/>
-	${gear.helm ? '<path class="fig-gear" d="M61 38 C63 22 74 15 80 15 C89 15 98 23 99 38 L92 34 C86 30 74 30 68 34 Z"/>' : ""}
-	<circle class="fig-eye" cx="74" cy="43" r="1.6"/>
-	<circle class="fig-eye" cx="87" cy="43" r="1.6"/>
-	<path class="fig-line" d="M75 52 C78 54 83 54 86 52"/>
-	<path class="${gear.chest ? "fig-gear" : "fig-cloth"}" d="M64 62 C72 58 89 58 97 62 L100 108 C88 113 73 113 61 108 Z"/>
-	<path class="fig-line" d="M80 62 L80 110"/>
-	<path class="fig-line" d="M64 66 C52 76 44 90 40 104"/>
-	<path class="fig-line" d="M97 66 C108 75 116 88 121 101"/>
-	<circle class="fig-skin" cx="39" cy="107" r="5"/>
-	<circle class="fig-skin" cx="122" cy="104" r="5"/>
-	${gear.shield ? '<path class="fig-gear" d="M24 88 C32 84 44 84 51 88 L50 116 C44 126 36 131 37 131 C33 128 26 121 25 114 Z"/><path class="fig-line" d="M37 90 L37 126"/>' : ""}
-	${gear.sword ? '<path class="fig-blade" d="M124 100 L142 58 L147 52 L146 66 L131 104 Z"/><path class="fig-line" d="M116 108 L130 98"/>' : ""}
-	<path class="fig-cloth" d="M63 110 L60 152 L74 152 L79 122 L84 152 L99 152 L97 110 C86 114 74 114 63 110 Z"/>
-	<path class="fig-line" d="M66 152 L65 182"/>
-	<path class="fig-line" d="M93 152 L94 182"/>
-	<path class="${gear.boots ? "fig-gear" : "fig-line"}" d="M56 184 C64 181 72 182 74 186 L74 191 L55 191 Z"/>
-	<path class="${gear.boots ? "fig-gear" : "fig-line"}" d="M86 186 C88 182 97 181 104 184 L105 191 L86 191 Z"/>
-</svg>`;
+	wrap.innerHTML = figureSvg(snapshot);
 	return wrap;
 }
 

@@ -15,6 +15,7 @@ import {
 	isSheetCommand,
 	sheetSlots,
 } from "../src/ui/CharacterSheet.js";
+import { figureSvg, figureVariant } from "../src/ui/FigureArt.js";
 
 /**
  * Paper sheet / combined inventory-equip button (web only): the
@@ -214,4 +215,97 @@ test("typed inventory/equip <item> behavior is unchanged", async () => {
 	]);
 	assert.deepEqual(io.inventoryPanel, []);
 	assert.match(io.transcript(), /Purse:/);
+});
+
+describe("figure variants", () => {
+	function snap(gender: string, race: string, cls: string) {
+		Rng.seed(11);
+		const character = new Character();
+		character.ChooseGender(gender);
+		character.ChooseName("Fig");
+		character.ChooseRace(race);
+		character.ChooseClass(cls);
+		character.GenerateStats();
+		return characterSnapshot(character);
+	}
+
+	test("gender maps to hairstyle", () => {
+		assert.equal(figureVariant(snap("female", "Human", "Fighter")).hair, "long");
+		assert.equal(figureVariant(snap("male", "Human", "Fighter")).hair, "short");
+		assert.equal(figureVariant(snap("non-binary", "Human", "Fighter")).hair, "mid");
+		const blank = snap("female", "Human", "Fighter");
+		blank.gender = "";
+		assert.equal(figureVariant(blank).hair, "mid");
+	});
+
+	test("gender maps to subtle silhouette; composes with race build", () => {
+		const f = figureVariant(snap("female", "Human", "Fighter"));
+		const m = figureVariant(snap("male", "Human", "Fighter"));
+		const n = figureVariant(snap("non-binary", "Human", "Fighter"));
+		assert.equal(f.silhouette, "female");
+		assert.equal(m.silhouette, "male");
+		assert.equal(n.silhouette, "neutral");
+		// Female: narrower shoulders, defined waist, wider hips.
+		assert.ok(f.dims.shoulder < n.dims.shoulder);
+		assert.ok(n.dims.shoulder < m.dims.shoulder);
+		assert.ok(f.dims.waist < n.dims.waist);
+		assert.ok(n.dims.waist < m.dims.waist);
+		assert.ok(f.dims.hip > m.dims.hip);
+		assert.ok(f.dims.hip - f.dims.waist > m.dims.hip - m.dims.waist);
+		const blank = snap("female", "Human", "Fighter");
+		blank.gender = "";
+		assert.equal(figureVariant(blank).silhouette, "neutral");
+		// Race build scaling still applies on top of silhouette.
+		const dwarfF = figureVariant(snap("female", "Dwarf", "Fighter"));
+		assert.equal(dwarfF.build, "broad");
+		assert.equal(dwarfF.silhouette, "female");
+		assert.ok(figureSvg(snap("female", "Dwarf", "Fighter"))
+			.includes("scale(1.1 0.95)"));
+		const halflingF = figureVariant(snap("female", "Halfling", "Rogue"));
+		assert.equal(halflingF.build, "small");
+		assert.equal(halflingF.silhouette, "female");
+		assert.ok(figureSvg(snap("female", "Halfling", "Rogue"))
+			.includes("scale(0.84)"));
+		// Same hair forced equal, silhouette alone changes the drawing.
+		const a = snap("female", "Dragonborn", "Paladin");
+		const b = snap("male", "Dragonborn", "Paladin");
+		assert.notEqual(figureSvg(a), figureSvg(b));
+	});
+
+	test("every race and class is recognized; builds scale", () => {
+		for (const race of ["Dragonborn", "Dwarf", "Elf", "Gnome", "Half-Elf",
+			"Halfling", "Half-Orc", "Human", "Tiefling"]) {
+			assert.equal(figureVariant(snap("female", race, "Wizard")).race,
+				race.toLowerCase(), race);
+		}
+		for (const cls of ["Barbarian", "Bard", "Cleric", "Druid", "Fighter",
+			"Monk", "Paladin", "Ranger", "Rogue", "Sorcerer", "Warlock", "Wizard"]) {
+			assert.equal(figureVariant(snap("male", "Human", cls)).className,
+				cls.toLowerCase(), cls);
+		}
+		assert.equal(figureVariant(snap("female", "Halfling", "Rogue")).build, "small");
+		assert.equal(figureVariant(snap("male", "Dwarf", "Fighter")).build, "broad");
+		assert.equal(figureVariant(snap("male", "Human", "Fighter")).build, "normal");
+	});
+
+	test("svg differs by gender, class, and race; no name interpolated", () => {
+		const base = figureSvg(snap("female", "Elf", "Wizard"));
+		assert.notEqual(base, figureSvg(snap("male", "Elf", "Wizard")));
+		assert.notEqual(base, figureSvg(snap("female", "Elf", "Paladin")));
+		assert.notEqual(base, figureSvg(snap("female", "Tiefling", "Wizard")));
+		assert.ok(!base.includes("Fig"));
+		assert.ok(base.includes("cut-line"));
+	});
+
+	test("weapon type follows equipped main hand", () => {
+		const character = new Character();
+		character.ChooseGender("female");
+		character.ChooseName("Fig");
+		character.ChooseRace("Human");
+		character.ChooseClass("Ranger");
+		character.GenerateStats();
+		character.inventory.main_hand = Items.DAGGER.copy();
+		const variant = figureVariant(characterSnapshot(character));
+		assert.ok(["dagger"].includes(variant.weapon));
+	});
 });
