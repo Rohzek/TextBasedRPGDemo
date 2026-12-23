@@ -53,6 +53,12 @@ public class Character
 	/** Where in town this character is standing (TownMap tile id). */
 	public String townTile = "gate";
 	/**
+	 * Town tiles this character has looked around: entry then shows
+	 * the expanded description (dynamic bits still update). Per
+	 * character -- a new character sees the town fresh.
+	 */
+	public java.util.List<String> lookedTiles = new java.util.ArrayList<>();
+	/**
 	 * One-time notices from loading this save (e.g. gear unequipped
 	 * by class-proficiency migration). Shown once, never saved.
 	 */
@@ -111,6 +117,7 @@ public class Character
 		copied.bossesBeaten = this.bossesBeaten;
 		copied.innRoomAccess = this.innRoomAccess;
 		copied.townTile = this.townTile;
+		copied.lookedTiles = new java.util.ArrayList<>(this.lookedTiles);
 		copied.layOnHandsPool = this.layOnHandsPool;
 		copied.smiteUses = this.smiteUses;
 		copied.greaterSmiteUses = this.greaterSmiteUses;

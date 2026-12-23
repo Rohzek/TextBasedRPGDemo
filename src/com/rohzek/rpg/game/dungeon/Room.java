@@ -104,6 +104,8 @@ public class Room
 
 	// Exploration state.
 	public boolean visited;
+	/** Looked around: entry then shows the expanded description. */
+	public boolean lookedAround;
 	public boolean searched;
 	public boolean featureResolved;
 	public boolean npcTalked;

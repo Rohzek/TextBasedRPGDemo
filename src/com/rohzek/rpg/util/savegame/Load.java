@@ -93,6 +93,13 @@ public class Load
 					&& json.get("inn_room_access").getAsBoolean();
 			// Town position; old saves start at the gate.
 			character.townTile = json.has("town_tile") ? getString(json, "town_tile") : "gate";
+			if (json.has("looked_tiles") && json.get("looked_tiles").isJsonArray())
+			{
+				for (com.google.gson.JsonElement element : json.getAsJsonArray("looked_tiles"))
+				{
+					character.lookedTiles.add(element.getAsString());
+				}
+			}
 			// Paladin resources; absent (old save) means full.
 			character.layOnHandsPool = json.has("lay_on_hands_pool")
 					? getInt(json, "lay_on_hands_pool") : -1;
