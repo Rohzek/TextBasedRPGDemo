@@ -17,6 +17,7 @@ import com.rohzek.rpg.game.character.stats.Stats;
 import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.util.Rng;
 import com.rohzek.rpg.util.Settings;
+import com.rohzek.rpg.util.Style;
 import com.rohzek.rpg.util.Typewriter;
 
 public class Character
@@ -36,6 +37,8 @@ public class Character
 	public int battles = 0;
 	/** Deepest dungeon floor reached (0 = never entered). */
 	public int deepestFloor = 0;
+	/** Bosses beaten, ever. Marta's stock improves as this grows. */
+	public int bossesBeaten = 0;
 
 	public Character()
 	{
@@ -70,13 +73,14 @@ public class Character
 				this.level, this.experience, this.stats, this.race, this.character_class, this.magicks,
 				this.inventory.copy(), this.battles);
 		copied.deepestFloor = this.deepestFloor;
+		copied.bossesBeaten = this.bossesBeaten;
 		return copied;
 	}
 
 	/**
-	 * AC is 10 + Dexterity modifier, plus every equipped armor piece and an
-	 * off-hand shield (the original summed the whole leather set the same
-	 * way in the combat test). Called whenever equipment changes.
+	 * AC is 10 + Dexterity modifier plus equipped armor/shield, with
+	 * diminishing stacking (see Inventory.armorClassBonus). Called
+	 * whenever equipment changes.
 	 */
 	public int recalculateAC()
 	{
@@ -124,8 +128,8 @@ public class Character
 		int increase = Rng.roll(this.character_class.getHitDice());
 		this.health.max += increase;
 		this.health.Restore(increase);
-		Typewriter.Type(this.name + " has leveled up!");
-		Typewriter.Type(this.name + " is now level " + this.level);
+		Typewriter.Type(this.name + " has leveled up!", Style.XP);
+		Typewriter.Type(this.name + " is now level " + this.level, Style.XP);
 	}
 
 	public int CalculateProficiency()

@@ -19,4 +19,16 @@ public class Typewriter
 	{
 		RPGGame.io().print(message);
 	}
+
+	/** Print with a semantic color style (see {@link Style}). */
+	public static void Type(String message, Style style)
+	{
+		RPGGame.io().print(message, style);
+	}
+
+	/** Print at once, no typewriter delay (lists, stock screens). */
+	public static void TypeInstant(String message, Style style)
+	{
+		RPGGame.io().printInstant(message, style);
+	}
 }

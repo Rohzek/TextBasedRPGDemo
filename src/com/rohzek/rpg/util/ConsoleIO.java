@@ -46,22 +46,42 @@ public class ConsoleIO implements GameIO
 	private final PrintStream out;
 	private final Mode mode;
 	private final BiConsumer<List<String>, Map<String, String>> commandRunner;
+	/** NO_COLOR present in the environment: never emit color codes. */
+	private final boolean noColorEnv;
 	private String lastTitle;
 
 	public ConsoleIO()
 	{
 		this(new Scanner(System.in), System.out,
 				detectMode(System.console() != null, System.getProperty("os.name", ""), System.getenv()),
-				ConsoleIO::runCommand);
+				ConsoleIO::runCommand, System.getenv().containsKey("NO_COLOR"));
 	}
 
 	ConsoleIO(Scanner scanner, PrintStream out, Mode mode,
 			BiConsumer<List<String>, Map<String, String>> commandRunner)
 	{
+		this(scanner, out, mode, commandRunner, false);
+	}
+
+	ConsoleIO(Scanner scanner, PrintStream out, Mode mode,
+			BiConsumer<List<String>, Map<String, String>> commandRunner, boolean noColorEnv)
+	{
 		this.scanner = scanner;
 		this.out = out;
 		this.mode = mode;
 		this.commandRunner = commandRunner;
+		this.noColorEnv = noColorEnv;
+	}
+
+	/**
+	 * Color only where escape sequences are safe: VT-capable terminals
+	 * (ANSI mode), unless NO_COLOR is set or the player turned color
+	 * off in settings. Legacy cmd.exe and piped output stay plain --
+	 * zero escape bytes, same rule as clear/title.
+	 */
+	boolean colorEnabled()
+	{
+		return mode == Mode.ANSI && !noColorEnv && Settings.color;
 	}
 
 	/**
@@ -149,7 +169,8 @@ public class ConsoleIO implements GameIO
 		return cleaned.toString().replaceAll("\\s+", " ").trim();
 	}
 
-	private boolean interactive()
+	@Override
+	public boolean interactive()
 	{
 		return mode != Mode.NON_INTERACTIVE;
 	}
@@ -157,27 +178,59 @@ public class ConsoleIO implements GameIO
 	@Override
 	public void print(String message)
 	{
-		if (!interactive() || Settings.typeSpeed <= 0)
-		{
-			out.println(message);
-			return;
-		}
+		print(message, Style.DEFAULT);
+	}
 
-		for (int i = 0; i < message.length(); i++)
+	@Override
+	public void print(String message, Style style)
+	{
+		printStyled(message, style, false);
+	}
+
+	@Override
+	public void printInstant(String message, Style style)
+	{
+		printStyled(message, style, true);
+	}
+
+	/**
+	 * The color code wraps the whole message -- emitted once before the
+	 * first character, reset once after the last -- so the typewriter
+	 * effect never breaks or resets color mid-line.
+	 */
+	private void printStyled(String message, Style style, boolean instant)
+	{
+		boolean colored = colorEnabled() && style != Style.DEFAULT && !style.ansi.isEmpty();
+		if (colored)
 		{
-			out.print(message.charAt(i));
-			out.flush();
-			try
+			out.print("\033[" + style.ansi + "m");
+		}
+		if (instant || !interactive() || Settings.typeSpeed <= 0)
+		{
+			out.print(message);
+		} else
+		{
+			for (int i = 0; i < message.length(); i++)
 			{
-				Thread.sleep(Settings.typeSpeed);
-			} catch (InterruptedException e)
-			{
-				Thread.currentThread().interrupt();
-				out.print(message.substring(i + 1));
-				break;
+				out.print(message.charAt(i));
+				out.flush();
+				try
+				{
+					Thread.sleep(Settings.typeSpeed);
+				} catch (InterruptedException e)
+				{
+					Thread.currentThread().interrupt();
+					out.print(message.substring(i + 1));
+					break;
+				}
 			}
 		}
+		if (colored)
+		{
+			out.print("\033[0m");
+		}
 		out.println();
+		out.flush();
 	}
 
 	@Override

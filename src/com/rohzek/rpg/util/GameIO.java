@@ -14,6 +14,21 @@ public interface GameIO
 	/** Print one message (a line, possibly containing newlines). */
 	void print(String message);
 
+	/** Print one message with a semantic {@link Style}. */
+	default void print(String message, Style style)
+	{
+		print(message);
+	}
+
+	/**
+	 * Print immediately, skipping any typewriter effect. For lists the
+	 * player scans (merchant stock), where per-character delay is pain.
+	 */
+	default void printInstant(String message, Style style)
+	{
+		print(message, style);
+	}
+
 	/** Read one line of input, or return null on end-of-input. */
 	String readLine();
 
@@ -22,4 +37,14 @@ public interface GameIO
 
 	/** Set the window/tab title, if the front end supports it. */
 	void setTitle(String title);
+
+	/**
+	 * True when a human is at a terminal. Scene pauses ("press Enter")
+	 * are skipped for piped/scripted input so scripts don't need blank
+	 * lines; interactive players always get them.
+	 */
+	default boolean interactive()
+	{
+		return true;
+	}
 }

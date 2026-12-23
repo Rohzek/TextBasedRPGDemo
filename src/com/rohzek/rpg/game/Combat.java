@@ -9,23 +9,36 @@ import com.rohzek.rpg.game.items.ItemPotion;
 import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.game.items.Weapon;
 import com.rohzek.rpg.util.GameIO;
+import com.rohzek.rpg.util.Style;
 import com.rohzek.rpg.util.Rng;
 import com.rohzek.rpg.util.Typewriter;
 import com.rohzek.rpg.util.savegame.Save;
 
 /**
- * Turn-based combat encounters. The mechanics are the original tested
- * ones -- same initiative, same attack roll against AC, same enemy hit
- * dice rolled against the character's AC for damage, same narration.
- * What changed for the dungeon is only the wiring: attacks use the
- * equipped weapon instead of a hardcoded longsword, AC comes from
- * equipped armor/shield, Heal consumes a real potion, fleeing leaves
- * the enemy alive, and {@link #Encounter} reports an {@link Outcome}
- * so exploration can react (victory, defeat/permadeath, fled, EOF).
+ * Turn-based combat encounters.
  *
- * In combat-test mode ({@code --combat-test}) the old behavior is kept:
- * test loadout longsword, endless lesser-potion healing, save on victory
- * and on run, so the tested loop still exists exactly as before.
+ * Playtest balance change (Erika: combat should be HARD, with
+ * headroom for stronger gear and magic later -- docs/BALANCE.md has
+ * the simulations). Two formula changes, both mirroring how the
+ * player already worked:
+ * <ul>
+ * <li>Enemies roll d20 + attackBonus against the character's AC,
+ * then deal their action die as damage. The original rolled the
+ * damage die against AC and dealt the roll, so armor stacked past
+ * the die's maximum (AC 18+ vs 1d8+3) could never be hit at all.</li>
+ * <li>Player weapon damage adds the Strength modifier (minimum 1),
+ * as in the tabletop rules this is modeled on. Without it, boss
+ * fights were unwinnable slogs at modest gear.</li>
+ * </ul>
+ * Initiative, player attack roll, flow, and narration are otherwise
+ * the original tested ones. Attacks use the equipped weapon, AC
+ * comes from equipped armor/shield (diminishing stacking), Heal
+ * consumes a real potion, fleeing leaves the enemy alive, and
+ * {@link #Encounter} reports an {@link Outcome}.
+ *
+ * Combat-test mode ({@code --combat-test}) keeps the old loop and
+ * test loadout, but uses the same enemy attack/damage formulas --
+ * the old enemy model is gone everywhere, since it was the bug.
  */
 public class Combat
 {
@@ -77,6 +90,25 @@ public class Combat
 		return this.character.health.current < 1 ? Outcome.DEFEAT : Outcome.VICTORY;
 	}
 
+	/**
+	 * "Press Enter" scene pause + clear. Skipped when input isn't a
+	 * terminal so scripted runs don't need blank lines. False on EOF.
+	 */
+	private boolean pauseAndClear(String prompt)
+	{
+		if (!io.interactive())
+		{
+			return true;
+		}
+		Typewriter.Type(prompt);
+		if (io.readLine() == null)
+		{
+			return false;
+		}
+		RPGGame.clrscr();
+		return true;
+	}
+
 	private boolean InitiativePhase()
 	{
 		Typewriter.Type("\nRolling for " + this.character.name + "'s initiative.");
@@ -85,13 +117,7 @@ public class Combat
 		Typewriter.Type("Rolling for " + this.enemy.name + "'s initiative.");
 		this.enemy.stats.initiative = this.enemy.stats.GetInitiative();
 		Typewriter.Type("Got: " + this.enemy.stats.initiative + "\n");
-		Typewriter.Type("\n\nPress Enter to start...");
-		if (io.readLine() == null)
-		{
-			return false;
-		}
-		RPGGame.clrscr();
-		return true;
+		return pauseAndClear("\n\nPress Enter to start...");
 	}
 
 	/** Returns INPUT_ENDED, or null when the fight resolved normally. */
@@ -108,12 +134,10 @@ public class Combat
 			if (this.enemy.hp > 0 && !this.fled)
 			{
 				EnemyTurn();
-				Typewriter.Type("\n\nPress Enter to continue...");
-				if (io.readLine() == null)
+				if (!pauseAndClear("\n\nPress Enter to continue..."))
 				{
 					return Outcome.INPUT_ENDED;
 				}
-				RPGGame.clrscr();
 			}
 		}
 		return null;
@@ -133,14 +157,10 @@ public class Combat
 				{
 					return Outcome.INPUT_ENDED;
 				}
-				if (!this.fled && this.enemy.hp > 0)
+				if (!this.fled && this.enemy.hp > 0
+						&& !pauseAndClear("\n\nPress Enter to continue..."))
 				{
-					Typewriter.Type("\n\nPress Enter to continue...");
-					if (io.readLine() == null)
-					{
-						return Outcome.INPUT_ENDED;
-					}
-					RPGGame.clrscr();
+					return Outcome.INPUT_ENDED;
 				}
 			}
 		}
@@ -198,13 +218,13 @@ public class Combat
 		{
 			Typewriter.Type("\nAttacking " + this.enemy.name + " with " + weaponName);
 			Typewriter.Type("Rolling for damage");
-			roll = Rng.roll(damageDice);
-			Typewriter.Type("Hit " + this.enemy.name + " for " + roll + " damage");
+			roll = Math.max(1, Rng.roll(damageDice) + this.character.stats.core.GetStrengthMod());
+			Typewriter.Type("Hit " + this.enemy.name + " for " + roll + " damage", Style.DAMAGE_DEALT);
 			this.enemy.hp -= roll;
 			CheckEnemyHP();
 		} else
 		{
-			Typewriter.Type("\nYou missed with " + weaponName);
+			Typewriter.Type("\nYou missed with " + weaponName, Style.WARNING);
 		}
 	}
 
@@ -220,14 +240,14 @@ public class Combat
 		ItemPotion potion = weakestHealingPotion();
 		if (potion == null)
 		{
-			Typewriter.Type("\nYou have no healing potion to drink!");
+			Typewriter.Type("\nYou have no healing potion to drink!", Style.WARNING);
 			return false;
 		}
 		this.character.inventory.items.remove(potion);
 		int before = this.character.health.current;
 		potion.onUse(this.character);
 		Typewriter.Type("\nYou drink the " + potion.name + " and recover "
-				+ (this.character.health.current - before) + " HP.");
+				+ (this.character.health.current - before) + " HP.", Style.HEALING);
 		Typewriter.Type("You have " + this.character.health.current + " HP left.");
 		return true;
 	}
@@ -266,15 +286,16 @@ public class Combat
 	{
 		UpdateTitleWindow();
 		EAction act = this.enemy.actions.get(Rng.nextInt(this.enemy.actions.size()));
-		Typewriter.Type("\n" + this.enemy.name + " readies to use " + act.name);
+		Typewriter.Type("\n" + this.enemy.name + " readies to use " + act.name, Style.ENEMY);
 		Typewriter.Type("\nRolling for attack.");
-		int roll = Rng.roll(act.hit);
+		int roll = Rng.roll("d20") + this.enemy.attackBonus;
 		Typewriter.Type("Got: " + roll);
 		if (roll >= this.character.ac)
 		{
-			Typewriter.Type("\n" + this.enemy.name + " attacks with " + act.name);
-			this.character.health.Remove(roll);
-			Typewriter.Type("Hits you for " + roll);
+			Typewriter.Type("\n" + this.enemy.name + " attacks with " + act.name, Style.ENEMY);
+			int damage = Math.max(1, Rng.roll(act.hit));
+			this.character.health.Remove(damage);
+			Typewriter.Type("Hits you for " + damage, Style.DAMAGE_TAKEN);
 			CheckPlayerHP();
 		} else
 		{
@@ -286,7 +307,7 @@ public class Combat
 	{
 		if (this.character.health.current < 1)
 		{
-			Typewriter.Type("\nYou have died.");
+			Typewriter.Type("\nYou have died.", Style.ENEMY);
 		} else
 		{
 			Typewriter.Type("\nYou have " + this.character.health.current + " HP left.");
@@ -298,7 +319,8 @@ public class Combat
 		if (this.enemy.hp < 1)
 		{
 			this.enemy.hp = 0;
-			Typewriter.Type("\nEnemy has died.");
+			Typewriter.Type("\nEnemy has died.", Style.XP);
+			Typewriter.Type("Gained " + this.enemy.xp + " XP.", Style.XP);
 			this.character.GainEXP(this.enemy.xp);
 			LootDrops();
 			this.character.battles++;
@@ -321,35 +343,33 @@ public class Combat
 		for (Item item : this.enemy.inventory.items)
 		{
 			this.character.inventory.items.add(item.copy());
-			Typewriter.Type("Found " + item.name);
+			Typewriter.Type("Found " + item.name, Style.ITEM);
 		}
 
 		if (this.enemy.inventory.platinum > 0)
 		{
 			this.character.inventory.platinum += this.enemy.inventory.platinum;
-			Typewriter.Type("Found " + this.enemy.inventory.platinum + " platinum!");
+			Typewriter.Type("Found " + this.enemy.inventory.platinum + " platinum!", Style.CURRENCY);
 		}
 
 		if (this.enemy.inventory.gold > 0)
 		{
 			this.character.inventory.gold += this.enemy.inventory.gold;
-			Typewriter.Type("Found " + this.enemy.inventory.gold + " gold!");
+			Typewriter.Type("Found " + this.enemy.inventory.gold + " gold!", Style.CURRENCY);
 		}
 
 		if (this.enemy.inventory.silver > 0)
 		{
 			this.character.inventory.silver += this.enemy.inventory.silver;
-			Typewriter.Type("Found " + this.enemy.inventory.silver + " silver!");
+			Typewriter.Type("Found " + this.enemy.inventory.silver + " silver!", Style.CURRENCY);
 		}
 
 		if (this.enemy.inventory.copper > 0)
 		{
 			this.character.inventory.copper += this.enemy.inventory.copper;
-			Typewriter.Type("Found " + this.enemy.inventory.copper + " copper!");
+			Typewriter.Type("Found " + this.enemy.inventory.copper + " copper!", Style.CURRENCY);
 		}
 
-		Typewriter.Type("\nPress Enter to continue...\n");
-		io.readLine();
 	}
 
 	private void UpdateTitleWindow()

@@ -87,6 +87,7 @@ public class Load
 					characterClass, magicks, inventory, battles);
 			// Older saves predate dungeon floors; absent means never entered.
 			character.deepestFloor = json.has("deepest_floor") ? getInt(json, "deepest_floor") : 0;
+		character.bossesBeaten = json.has("bosses_beaten") ? getInt(json, "bosses_beaten") : 0;
 			character.recalculateAC();
 			return character;
 		} catch (RuntimeException e)

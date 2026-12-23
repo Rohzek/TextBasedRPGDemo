@@ -9,32 +9,62 @@ import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.Items;
 
 /**
- * The merchant outside the dungeon. Basic phase-1 stock: potions,
- * dagger/shortsword/longsword tiers, leather and studded armor pieces,
- * bucklers and kite shields -- a sensible subset of the existing item
- * tables at their existing values. She buys loot at 50% of value.
- * Stock tiers/rotation by deepest floor are phase 2.
+ * Marta, the merchant outside the dungeon. Her stock is small --
+ * eight or nine listings, never the whole catalog -- and it improves
+ * as the character proves themselves: each boss beaten unlocks the
+ * next tier (persisted as {@code bosses_beaten} in the .char). A
+ * fresh character sees only basics: no longsword, no kite shield,
+ * no studded leather, no better potions. She buys loot at 50%.
  */
 public class Merchant
 {
 	public static final String NAME = "Marta the Merchant";
+	public static final int MAX_TIER = 4;
 
-	private static final String[] STOCK_NAMES =
+	/** Stock by tier (index 0 = tier 1, a brand-new character). */
+	private static final String[][] STOCK_BY_TIER =
 	{
-			"Lesser Potion of Healing", "Small Potion of Healing", "Potion of Healing",
-			"Lesser Potion of Mana", "Small Potion of Mana",
-			"Dagger", "Shortsword", "Longsword", "Mace", "Light Hammer", "Quarterstaff",
-			"Leather Helmet", "Leather Pauldrons", "Leather Breastplate", "Leather Couter",
-			"Leather Bracers", "Leather Gloves", "Leather Greaves", "Leather Boots",
-			"Studded Leather Helmet", "Studded Leather Breastplate", "Studded Leather Greaves",
-			"Wooden Buckler", "Leather Buckler", "Iron Buckler",
-			"Wooden Kite Shield", "Leather Kite Shield", "Iron Kite Shield",
+			// Tier 1: basics only.
+			{ "Lesser Potion of Healing", "Lesser Potion of Mana", "Dagger", "Shortsword",
+					"Leather Breastplate", "Leather Greaves", "Leather Helmet", "Wooden Buckler" },
+			// Tier 2: after the first boss.
+			{ "Small Potion of Healing", "Lesser Potion of Healing", "Small Potion of Mana",
+					"Longsword", "Mace", "Leather Pauldrons", "Leather Gloves", "Leather Boots",
+					"Leather Buckler" },
+			// Tier 3: after the second boss.
+			{ "Potion of Healing", "Small Potion of Healing", "Studded Leather Breastplate",
+					"Studded Leather Greaves", "Studded Leather Helmet", "Iron Buckler",
+					"Wooden Kite Shield", "Light Hammer", "Quarterstaff" },
+			// Tier 4: after the third boss. Still not endgame -- iron
+			// and a +1 sword leave room for steel, mithril, and magic.
+			{ "Large Potion of Healing", "Potion of Healing", "Longsword+1", "Iron Breastplate",
+					"Iron Greaves", "Iron Helmet", "Leather Kite Shield", "Studded Leather Boots" },
 	};
 
-	public List<Item> stock()
+	private static final String[] TIER_HINTS =
+	{
+			"\"That's the lot for now. Bring me proof you can survive down there -- "
+					+ "a dead boss, say -- and I'll dig out the good stock.\"",
+			"\"Better, eh? Kill another boss and I'll show you what I keep in the back.\"",
+			"\"One more boss and you get the top shelf. Mind you don't die first.\"",
+			"\"Top shelf, love. Anything finer than this, you'll have to pry off something dead.\"",
+	};
+
+	/** Merchant tier for a character: 1 + bosses beaten, capped. */
+	public static int tierFor(Character character)
+	{
+		return Math.min(MAX_TIER, 1 + Math.max(0, character.bossesBeaten));
+	}
+
+	public List<Item> stock(Character character)
+	{
+		return stockForTier(tierFor(character));
+	}
+
+	public List<Item> stockForTier(int tier)
 	{
 		List<Item> stock = new ArrayList<>();
-		for (String name : STOCK_NAMES)
+		for (String name : STOCK_BY_TIER[Math.max(1, Math.min(MAX_TIER, tier)) - 1])
 		{
 			Item item = Items.byName(name);
 			if (item != null)
@@ -43,6 +73,12 @@ public class Merchant
 			}
 		}
 		return stock;
+	}
+
+	/** Marta's line about stock improving (or not) at this tier. */
+	public String tierHint(Character character)
+	{
+		return TIER_HINTS[tierFor(character) - 1];
 	}
 
 	/** Buy a stock item into the backpack. Returns a message for the player. */

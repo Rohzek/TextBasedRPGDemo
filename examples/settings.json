@@ -1,4 +1,5 @@
 {
   "measurements": "imperial",
-  "type_speed": 20
+  "type_speed": 20,
+  "color": true
 }

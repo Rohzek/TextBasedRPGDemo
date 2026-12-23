@@ -17,11 +17,11 @@ import com.rohzek.rpg.game.dungeon.Dungeon;
 import com.rohzek.rpg.game.dungeon.Exploration;
 import com.rohzek.rpg.game.enemies.Enemies;
 import com.rohzek.rpg.game.enemies.Enemy;
-import com.rohzek.rpg.game.items.Armor;
 import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.game.town.Merchant;
 import com.rohzek.rpg.util.GameIO;
+import com.rohzek.rpg.util.Style;
 import com.rohzek.rpg.util.Rng;
 import com.rohzek.rpg.util.Typewriter;
 import com.rohzek.rpg.util.savegame.Load;
@@ -62,6 +62,25 @@ public class Game
 		return io.readLine();
 	}
 
+	/**
+	 * Scene flow: result stays readable until Enter, then clear.
+	 * Skipped entirely for piped/scripted input. False on EOF.
+	 */
+	private boolean pauseAndClear()
+	{
+		if (!io.interactive())
+		{
+			return true;
+		}
+		Typewriter.Type("\nPress Enter to continue...", Style.COMMAND);
+		if (readLine() == null)
+		{
+			return false;
+		}
+		io.clearScreen();
+		return true;
+	}
+
 	public void StartGame()
 	{
 		Typewriter.Type("Hello, and welcome to " + RPGGame.GAME_NAME);
@@ -92,13 +111,14 @@ public class Game
 	/** True when a character is ready; false to exit. */
 	private boolean titleScreen()
 	{
+		io.clearScreen();
 		io.setTitle("RPG " + RPGGame.VERSION);
-		Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===");
+		Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
 		if (!this.saves.isEmpty())
 		{
 			Typewriter.Type("Saved characters: " + saveNames());
 		}
-		Typewriter.Type("[new / load / quit]");
+		Typewriter.Type("[new / load / quit]", Style.COMMAND);
 		while (true)
 		{
 			String input = readLine();
@@ -223,7 +243,7 @@ public class Game
 			{
 				this.character = run.character;
 				Exploration.Result result = new Exploration(io, this.character, run.dungeon,
-						run.currentRoomId, run.previousRoomId, run.bossDefeated).run();
+						run.currentRoomId, run.previousRoomId, run.bossDefeated, run.enteredFrom).run();
 				return afterRun(result);
 			}
 			if (choice.startsWith("abandon"))
@@ -252,7 +272,7 @@ public class Game
 			saveCharacter();
 			RunSave.deleteRun(this.character.name);
 			Typewriter.Type("\nYou emerge into daylight, loot banked and character saved. "
-					+ "Marta is already eyeing your pack.");
+					+ "Marta is already eyeing your pack.", Style.XP);
 			return true;
 		case DIED:
 			permadeath(" has died in the dungeon.");
@@ -269,7 +289,7 @@ public class Game
 		RunSave.deleteCharacterAndRun(name);
 		this.saves.removeIf(save -> save.getFileName().toString()
 				.equals(RunSave.charFile(name).getFileName().toString()));
-		Typewriter.Type("\n*** GAME OVER ***");
+		Typewriter.Type("\n*** GAME OVER ***", Style.ENEMY);
 		Typewriter.Type(name + fate + " Death is permanent: the character and everything "
 				+ "they carried are gone.");
 	}
@@ -282,13 +302,15 @@ public class Game
 	{
 		while (true)
 		{
+			io.clearScreen();
 			io.setTitle("RPG " + RPGGame.VERSION + " -- Town -- " + this.character.name
 					+ " HP: " + this.character.health.current + "/" + this.character.health.max);
-			Typewriter.Type("\n=== Town ===");
+			Typewriter.Type("\n=== Town ===", Style.TITLE);
 			Typewriter.Type(this.character.name + " -- HP " + this.character.health.current + "/"
 					+ this.character.health.max + ", AC " + this.character.recalculateAC()
 					+ ", purse " + Money.describe(this.character.inventory));
-			Typewriter.Type("[merchant / equip / inventory / character / dungeon / save and quit]");
+			Typewriter.Type("[merchant / equip / inventory / character / dungeon / save and quit]",
+					Style.COMMAND);
 			String input = readLine();
 			if (input == null)
 			{
@@ -312,18 +334,26 @@ public class Game
 					{
 						wanted = wanted.replaceAll(" off ?hand$", "").trim();
 					}
-					Item item = Items.findIn(this.character.inventory.items, wanted);
-					if (item == null)
+					Items.Match match = Items.matchIn(this.character.inventory.items, wanted);
+					if (match.item == null)
 					{
-						Typewriter.Type("You don't have \"" + wanted + "\" in your pack.");
+						Typewriter.Type(match.ambiguous.isEmpty()
+								? "You don't have \"" + wanted + "\" in your pack."
+								: "Which one? " + namesOf(match.ambiguous) + " -- be more specific.",
+								Style.WARNING);
 					} else
 					{
-						String message = offHand ? this.character.inventory.EquipOffHand(item)
-								: this.character.inventory.equip(item);
-						Typewriter.Type(message + " (AC " + this.character.recalculateAC() + ")");
+						String message = offHand ? this.character.inventory.EquipOffHand(match.item)
+								: this.character.inventory.equip(match.item);
+						Typewriter.Type(message + " (AC " + this.character.recalculateAC() + ")",
+								Style.ITEM);
 					}
 				}
 				saveCharacter();
+				if (!pauseAndClear())
+				{
+					return;
+				}
 				continue;
 			}
 			switch (choice)
@@ -365,10 +395,26 @@ public class Game
 				Typewriter.Type("Saved. See you next time, " + this.character.name + ".");
 				return;
 			default:
-				Typewriter.Type("Commands: merchant, equip, inventory, character, dungeon, save and quit.");
+				Typewriter.Type("Commands: merchant, equip, inventory, character, dungeon, save and quit.",
+						Style.WARNING);
 				break;
 			}
+			if (!pauseAndClear())
+			{
+				saveCharacter();
+				return;
+			}
 		}
+	}
+
+	private static String namesOf(List<Item> items)
+	{
+		List<String> names = new ArrayList<>();
+		for (Item item : items)
+		{
+			names.add(item.name);
+		}
+		return String.join(", ", names);
 	}
 
 	/** True = back to town, false = leave town loop (death/quit mid-run). */
@@ -380,7 +426,12 @@ public class Game
 		long seed = Rng.random().nextLong();
 		Dungeon dungeon = Dungeon.generate(seed, 1);
 		Typewriter.Type("\nYou descend into the dark. The entrance seals behind you -- "
-				+ "the only way out is through the boss. Death is permanent.");
+				+ "the only way out is through the boss. Death is permanent.", Style.WARNING);
+		if (!pauseAndClear())
+		{
+			saveCharacter();
+			return false;
+		}
 		Exploration.Result result = new Exploration(io, this.character, dungeon).run();
 		return afterRun(result);
 	}
@@ -392,17 +443,22 @@ public class Game
 	private void merchantScreen()
 	{
 		Merchant merchant = new Merchant();
+		io.clearScreen();
 		Typewriter.Type("\n" + Merchant.NAME + " grins. \"Going down again? "
-				+ "Buy something sharp. I pay half value for loot.\"");
+				+ "Buy something sharp. I pay half value for loot.\"", Style.NPC);
+		Typewriter.Type(merchant.tierHint(this.character), Style.NPC);
 		while (true)
 		{
-			List<Item> stock = merchant.stock();
-			Typewriter.Type("\nYour purse: " + Money.describe(this.character.inventory));
+			List<Item> stock = merchant.stock(this.character);
+			// The stock list prints instantly -- no typewriter crawl
+			// over a list the player is scanning.
+			Typewriter.TypeInstant("\nYour purse: " + Money.describe(this.character.inventory),
+					Style.CURRENCY);
 			for (int i = 0; i < stock.size(); i++)
 			{
 				Item item = stock.get(i);
-				Typewriter.Type("  " + (i + 1) + ". " + item.name + " -- "
-						+ Money.describeCopper(Money.priceCopper(item)));
+				Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name + " -- "
+						+ Money.describeCopper(Money.priceCopper(item)), Style.PRICE);
 			}
 			if (!this.character.inventory.items.isEmpty())
 			{
@@ -411,9 +467,10 @@ public class Game
 				{
 					sellable.add(item.name + " (" + Money.describeCopper(Money.sellPriceCopper(item)) + ")");
 				}
-				Typewriter.Type("In your pack (sell at half): " + String.join(", ", sellable));
+				Typewriter.TypeInstant("In your pack (sell at half): " + String.join(", ", sellable),
+						Style.ITEM);
 			}
-			Typewriter.Type("[buy <name or number> / sell <name> / leave]");
+			Typewriter.Type("[buy <name or number> / sell <name> / leave]", Style.COMMAND);
 			String input = readLine();
 			if (input == null)
 			{
@@ -428,8 +485,9 @@ public class Game
 			}
 			if (text.startsWith("buy "))
 			{
-				String wanted = text.substring(4).trim();
+				String wanted = text.substring(4).replaceFirst("^the ", "").trim();
 				Item item = null;
+				Items.Match match = null;
 				try
 				{
 					int index = Integer.parseInt(wanted) - 1;
@@ -439,31 +497,62 @@ public class Game
 					}
 				} catch (NumberFormatException notANumber)
 				{
-					item = Items.findIn(stock, wanted);
+					match = Items.matchIn(stock, wanted);
+					item = match.item;
 				}
-				Typewriter.Type(item == null ? "\"I don't stock that.\""
-						: merchant.buy(this.character, item));
-				continue;
-			}
-			if (text.startsWith("sell "))
+				if (item != null)
+				{
+					Typewriter.Type(merchant.buy(this.character, item), Style.ITEM);
+				} else if (match != null && !match.ambiguous.isEmpty())
+				{
+					List<String> options = new ArrayList<>();
+					for (Item candidate : match.ambiguous)
+					{
+						options.add((stock.indexOf(candidate) + 1) + ". " + candidate.name);
+					}
+					Typewriter.Type("\"Which one, love? " + String.join(", ", options)
+							+ " -- buy the number.\"", Style.WARNING);
+				} else
+				{
+					Typewriter.Type("\"I don't stock that.\"", Style.WARNING);
+				}
+			} else if (text.startsWith("sell "))
 			{
-				String wanted = text.substring(5).trim();
-				Item item = Items.findIn(this.character.inventory.items, wanted);
-				Typewriter.Type(item == null
-						? "\"Nothing by that name in your pack. Unequip it first if you're wearing it.\""
-						: merchant.sell(this.character, item));
-				continue;
+				String wanted = text.substring(5).replaceFirst("^the ", "").trim();
+				Items.Match match = Items.matchIn(this.character.inventory.items, wanted);
+				if (match.item != null)
+				{
+					Typewriter.Type(merchant.sell(this.character, match.item), Style.CURRENCY);
+				} else if (!match.ambiguous.isEmpty())
+				{
+					Typewriter.Type("\"Which one? " + namesOf(match.ambiguous)
+							+ " -- be more specific.\"", Style.WARNING);
+				} else
+				{
+					Typewriter.Type("\"Nothing by that name in your pack. "
+							+ "Unequip it first if you're wearing it.\"", Style.WARNING);
+				}
+			} else
+			{
+				Typewriter.Type("Try: buy leather breastplate, buy 3, sell dagger, or leave.",
+						Style.WARNING);
 			}
-			Typewriter.Type("Try: buy longsword, buy 3, sell dagger, or leave.");
+			saveCharacter();
+			if (!pauseAndClear())
+			{
+				return;
+			}
 		}
 	}
 
 	private void equipScreen()
 	{
+		io.clearScreen();
 		while (true)
 		{
 			Exploration.printInventory(this.character);
-			Typewriter.Type("[equip <item> / equip <item> off hand / unequip <item> / back]");
+			Typewriter.Type("[equip <item> / equip <item> off hand / unequip <item> / back]",
+					Style.COMMAND);
 			String input = readLine();
 			if (input == null)
 			{
@@ -484,26 +573,82 @@ public class Game
 				{
 					wanted = wanted.replaceAll(" off ?hand$", "").trim();
 				}
-				Item item = Items.findIn(this.character.inventory.items, wanted);
-				if (item == null)
+				Items.Match match = Items.matchIn(this.character.inventory.items, wanted);
+				if (match.item == null)
 				{
-					Typewriter.Type("You don't have \"" + wanted + "\" in your pack.");
+					Typewriter.Type(match.ambiguous.isEmpty()
+							? "You don't have \"" + wanted + "\" in your pack."
+							: "Which one? " + namesOf(match.ambiguous) + " -- be more specific.",
+							Style.WARNING);
 				} else
 				{
-					String message = offHand ? this.character.inventory.EquipOffHand(item)
-							: this.character.inventory.equip(item);
-					Typewriter.Type(message + " (AC " + this.character.recalculateAC() + ")");
+					String message = offHand ? this.character.inventory.EquipOffHand(match.item)
+							: this.character.inventory.equip(match.item);
+					Typewriter.Type(message + " (AC " + this.character.recalculateAC() + ")",
+							Style.ITEM);
 				}
-				continue;
 			}
-			if (text.startsWith("unequip "))
+			else if (text.startsWith("unequip "))
 			{
 				String wanted = text.substring(8).trim();
-				Typewriter.Type(this.character.inventory.unequip(wanted));
+				Typewriter.Type(this.character.inventory.unequip(wanted), Style.ITEM);
 				this.character.recalculateAC();
-				continue;
+			} else
+			{
+				Typewriter.Type("Try: equip shortsword, equip wooden buckler off hand, unequip dagger, back.",
+						Style.WARNING);
 			}
-			Typewriter.Type("Try: equip longsword, equip wooden buckler off hand, unequip dagger, back.");
+			saveCharacter();
+			if (!pauseAndClear())
+			{
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Age choice: type an age in the race's range, or blank/"random"
+	 * to keep the rolled age. Out-of-range and non-numeric answers
+	 * reprompt with the range shown. False on EOF.
+	 */
+	private boolean chooseAge()
+	{
+		int[] range = Races.ageRange(this.character.race.name);
+		while (true)
+		{
+			Typewriter.Type("\nHow old is your character? " + this.character.race.name
+					+ "s here are " + range[0] + " to " + range[1]
+					+ " years old. (Leave blank for random age: "
+					+ this.character.race.age + ")");
+			String input = readLine();
+			if (input == null)
+			{
+				return false;
+			}
+			String text = input.trim().toLowerCase(Locale.ROOT);
+			if (text.isEmpty() || text.equals("random"))
+			{
+				if (this.character.race.age < range[0] || this.character.race.age > range[1])
+				{
+					this.character.race.age = Races.rollAge(this.character.race.name);
+				}
+				return true;
+			}
+			try
+			{
+				int age = Integer.parseInt(text);
+				if (age >= range[0] && age <= range[1])
+				{
+					this.character.race.age = age;
+					return true;
+				}
+				Typewriter.Type("Age must be between " + range[0] + " and " + range[1]
+						+ " for a " + this.character.race.name + ".", Style.WARNING);
+			} catch (NumberFormatException notANumber)
+			{
+				Typewriter.Type("Please type an age between " + range[0] + " and " + range[1]
+						+ ", or leave blank for random.", Style.WARNING);
+			}
 		}
 	}
 
@@ -539,6 +684,10 @@ public class Game
 			}
 			this.character.ChooseRace(race);
 			this.character.AddRacialStats(this.character.race);
+			if (!chooseAge())
+			{
+				return false;
+			}
 
 			String raceName = this.character.race.name.toLowerCase();
 			if (raceName.equals("human") || raceName.equals("half-elf") || raceName.equals("half elf"))
@@ -667,16 +816,18 @@ public class Game
 				if (candidate.name.toLowerCase(Locale.ROOT).equals(enemyName))
 				{
 					enemy = candidate.copy();
-					enemy.hp = Rng.roll(candidate.hitDie);
+					enemy.hp = Math.max(1, Rng.roll(candidate.hitDie));
+					// One weapon per enemy, here too.
+					enemy.actions = new ArrayList<>(List.of(
+							candidate.actions.get(Rng.nextInt(candidate.actions.size())).copy()));
 				}
 			}
 
-			int ac = 0;
-			for (Armor armor : Items.LEATHER_SET)
-			{
-				ac += armor.armorClass;
-			}
-			ac += Items.IRON_KITE.armorClass;
+			// Test loadout AC under the current armor formula:
+			// 10 + Dex + full leather set + iron kite shield.
+			int ac = 10 + this.character.stats.core.GetDexterityMod()
+					+ com.rohzek.rpg.game.character.Inventory.armorClassBonusOf(
+							Items.LEATHER_SET, Items.IRON_KITE);
 
 			RPGGame.clrscr();
 			this.character.ac = ac;
@@ -692,8 +843,7 @@ public class Game
 			Typewriter.Type("HP: " + enemy.hp);
 			Typewriter.Type("AC: " + enemy.ac);
 			Typewriter.Type("Actions: " + enemy.actions + "\n");
-			Typewriter.Type("\nPress Enter to continue...\n");
-			if (readLine() == null)
+			if (!pauseAndClear())
 			{
 				return;
 			}

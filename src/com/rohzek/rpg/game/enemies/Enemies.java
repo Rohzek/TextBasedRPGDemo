@@ -36,6 +36,13 @@ public class Enemies
 				new int[]
 				{ 17, 12, 15, 5, 13, 8 }, 15, new Inventory(), new EAction[]
 				{ EActions.BITE, EActions.PSEUDOPOD });
+		// Attack bonuses for the d20-vs-AC roll (damage is the action
+		// die). Tuned hard; see docs/BALANCE.md for the simulations.
+		KOBOLD.attackBonus = 2;
+		GOBLIN.attackBonus = 3;
+		HOBGOBLIN.attackBonus = 3;
+		GNOLL.attackBonus = 4;
+		MIMIC.attackBonus = 4;
 		ENEMIES = Arrays.asList(KOBOLD, GOBLIN, HOBGOBLIN, GNOLL, MIMIC);
 	}
 }

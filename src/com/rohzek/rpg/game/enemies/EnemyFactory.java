@@ -11,15 +11,20 @@ import com.rohzek.rpg.game.items.Items;
 /**
  * Which enemies live on which floor, and how they scale with depth.
  * Base stats in {@link Enemies} never change; scaling is applied to a
- * copy: more hit points, a little more AC, more XP, and (deeper down)
- * a bonus on their action hit dice. Bosses are named, much tougher
- * variants with guaranteed loot.
+ * copy: more hit points, a little more AC, more XP, a growing attack
+ * bonus, and (deeper down) a bonus on damage dice. Bosses are named,
+ * tougher variants with guaranteed loot.
  *
- * Balance context: enemy hit dice are rolled against the character's AC
- * and the roll is also the damage, so a floor-1 kobold (1d4+2, max 6)
- * can essentially never hit even an unarmored character (AC 10+Dex).
- * Danger ramps through hit points, AC (harder for the player to hit),
- * and boss action dice that can actually reach a geared character's AC.
+ * Every enemy instance carries exactly ONE weapon, picked from its
+ * roster actions at spawn: a kobold has a sling or a dagger, never
+ * both. Its attacks, the room description, and its loot all agree.
+ *
+ * Balance (Erika's playtest call: combat should be HARD, with
+ * headroom for stronger gear/magic later -- see docs/BALANCE.md):
+ * enemies roll d20 + attackBonus against AC and deal their action
+ * die as damage, mirroring the player's attack. The old model
+ * (damage die rolled against AC, roll = damage) made stacked armor
+ * literally unhittable.
  */
 public final class EnemyFactory
 {
@@ -109,13 +114,18 @@ public final class EnemyFactory
 	}
 
 	/**
-	 * A floor-scaled copy. Hit points are rolled with the caller's Random
-	 * so dungeon generation stays reproducible from its seed.
+	 * A floor-scaled copy with exactly one weapon. Hit points and the
+	 * weapon pick use the caller's Random so dungeon generation stays
+	 * reproducible from its seed.
 	 */
 	public static Enemy scaled(Enemy base, int floor, boolean boss, Random random)
 	{
 		Enemy enemy = base.copy();
 		Dice dice = new Dice(random);
+		// One weapon per enemy.
+		EAction weapon = base.actions.get(random.nextInt(base.actions.size())).copy();
+		enemy.actions = new ArrayList<>(List.of(weapon));
+		enemy.attackBonus = base.attackBonus + (floor - 1) / 2 + (boss ? 1 : 0);
 		int hp = 0;
 		while (hp < 1)
 		{
@@ -123,23 +133,40 @@ public final class EnemyFactory
 		}
 		if (boss)
 		{
-			// Beatable with basic gear + potions on floor 1, tankier deeper.
-			hp = hp + 10 + floor * 4;
-			enemy.ac = Math.min(base.ac + 1, 14 + floor);
+			// Hard but beatable with modest gear + potions on floor 1
+			// (simulated ~55%); deeper bosses grow HP/AC/attack.
+			hp = 10 + floor * 3 + dice.Roll("1d6");
+			enemy.ac = Math.min(base.ac, 13 + floor);
 			enemy.xp = base.xp * 3;
-			enemy.actions = scaledActions(base.actions, 2 + floor / 2);
+			int damageBonus = (floor - 1) / 2;
+			if (damageBonus > 0)
+			{
+				weapon.hit = addBonus(weapon.hit, damageBonus);
+			}
 			// Guaranteed good loot on top of the usual random drops.
 			enemy.inventory.gold += 15 + random.nextInt(16) + floor * 5;
 			enemy.inventory.items.add(guaranteedBossLoot(floor, random).copy());
+		} else if (base == Enemies.MIMIC)
+		{
+			// The roster mimic (9d8+18) is a chest-shaped death
+			// sentence; in the dungeon it's a scary surprise, not a
+			// guaranteed kill. Still the toughest regular on a floor.
+			hp = 10 + floor * 2 + dice.Roll("1d8");
+			enemy.xp = base.xp;
+			int damageBonus = (floor - 1) / 3;
+			if (damageBonus > 0)
+			{
+				weapon.hit = addBonus(weapon.hit, damageBonus);
+			}
 		} else
 		{
 			hp = hp + (floor - 1) * 3;
-			enemy.ac = base.ac + Math.min(3, (floor - 1) / 2);
+			enemy.ac = base.ac + Math.min(2, (floor - 1) / 2);
 			enemy.xp = (int) Math.round(base.xp * (1.0 + 0.5 * (floor - 1)));
-			int actionBonus = (floor - 1) / 2;
-			if (actionBonus > 0)
+			int damageBonus = (floor - 1) / 3;
+			if (damageBonus > 0)
 			{
-				enemy.actions = scaledActions(base.actions, actionBonus);
+				weapon.hit = addBonus(weapon.hit, damageBonus);
 			}
 		}
 		enemy.hp = hp;
@@ -159,19 +186,7 @@ public final class EnemyFactory
 		return random.nextBoolean() ? Items.SHORTSWORD : Items.LEATHER_BREASTPLATE;
 	}
 
-	/** Add a flat bonus to each action's hit dice, e.g. 1d8+1 -> 1d8+3. */
-	static List<EAction> scaledActions(List<EAction> actions, int bonus)
-	{
-		List<EAction> scaled = new ArrayList<>();
-		for (EAction action : actions)
-		{
-			EAction copy = action.copy();
-			copy.hit = addBonus(action.hit, bonus);
-			scaled.add(copy);
-		}
-		return scaled;
-	}
-
+	/** Add a flat bonus to a damage die, e.g. 1d8+1 -> 1d8+3. */
 	static String addBonus(String notation, int bonus)
 	{
 		java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("^(.*?)([+-]\\d+)?$")
