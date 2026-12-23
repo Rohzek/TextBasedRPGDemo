@@ -242,6 +242,10 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	private mapState: MapState | null = null;
 	private mapViewport: HTMLElement | null = null;
 	private mapGrid: HTMLElement | null = null;
+	/** Player-dragged map pan; null = camera centered on player. */
+	private mapPan: { x: number; y: number } | null = null;
+	/** Identity of the tile the camera last centered on. */
+	private mapCameraKey = "";
 	private mapResizeObserver: ResizeObserver | null = null;
 	/** Latest character snapshot; null at title/creation. */
 	private snapshot: CharacterSnapshot | null = null;
@@ -1407,6 +1411,16 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		panel.appendChild(viewport);
 		this.mapViewport = viewport;
 		this.mapGrid = grid;
+		// Auto-recenter whenever the player moves (or the world
+		// changes): any manual pan is forgotten, camera back on
+		// the player's tile.
+		const cameraKey = `${state.kind}|${state.title}|`
+			+ `${grid.dataset.currentCol ?? ""},${grid.dataset.currentRow ?? ""}`;
+		if (cameraKey !== this.mapCameraKey) {
+			this.mapCameraKey = cameraKey;
+			this.mapPan = null;
+		}
+		this.attachMapDrag(viewport);
 		this.fitMap();
 		if (this.mapResizeObserver === null
 				&& typeof ResizeObserver !== "undefined") {
@@ -1425,11 +1439,10 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	}
 
 	/**
-	 * Zoom the fixed-size map grid out (never stretch it) until
-	 * every discovered tile fits the panel. Cells/icons are one
-	 * natural size at every zoom; only the uniform scale changes
-	 * as discovery grows the bounds. Labels collapse first when
-	 * the fit gets tight, current place last.
+	 * Map camera: zoom out to fit discovered bounds, but never
+	 * below MAP_MIN_SCALE (readable floor) -- on a big floor the
+	 * map instead centers on the player's tile and far tiles
+	 * slide offscreen. Dragging pans (clamped); moving recenters.
 	 */
 	private fitMap(): void {
 		const viewport = this.mapViewport;
@@ -1452,12 +1465,60 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 			availH = Math.min(availH > 0 ? availH : Infinity,
 				window.innerHeight * 0.24 - 52);
 		}
-		const fit = mapFit(cols, rows, viewport.clientWidth,
-			availH > 40 ? availH : 0);
-		grid.style.setProperty("--map-scale", String(fit.scale));
-		grid.classList.toggle("map-labels-compact", fit.labels === "compact");
-		grid.classList.toggle("map-labels-icons", fit.labels === "icons");
-		viewport.style.height = fit.height + "px";
+		const cam = mapCamera(cols, rows,
+			Number(grid.dataset.currentCol ?? "0"),
+			Number(grid.dataset.currentRow ?? "0"),
+			viewport.clientWidth, availH > 40 ? availH : 0,
+			this.mapPan);
+		grid.style.setProperty("--map-scale", String(cam.scale));
+		grid.style.setProperty("--map-x", cam.x + "px");
+		grid.style.setProperty("--map-y", cam.y + "px");
+		grid.classList.toggle("map-labels-compact", cam.labels === "compact");
+		grid.classList.toggle("map-labels-icons", cam.labels === "icons");
+		viewport.style.height = cam.viewHeight + "px";
+		viewport.classList.toggle("map-pannable", cam.pannable);
+		viewport.title = cam.pannable ? "Drag to pan the map" : "";
+	}
+
+	/** Drag/touch pan on the map viewport; clamped by mapCamera. */
+	private attachMapDrag(viewport: HTMLElement): void {
+		let startX = 0;
+		let startY = 0;
+		let baseX = 0;
+		let baseY = 0;
+		let dragging = false;
+		viewport.addEventListener("pointerdown", (event) => {
+			if (!viewport.classList.contains("map-pannable")) return;
+			dragging = true;
+			startX = event.clientX;
+			startY = event.clientY;
+			const grid = this.mapGrid;
+			baseX = this.mapPan?.x
+				?? parseFloat(grid?.style.getPropertyValue("--map-x") ?? "0");
+			baseY = this.mapPan?.y
+				?? parseFloat(grid?.style.getPropertyValue("--map-y") ?? "0");
+			viewport.setPointerCapture(event.pointerId);
+			viewport.classList.add("map-dragging");
+		});
+		viewport.addEventListener("pointermove", (event) => {
+			if (!dragging) return;
+			this.mapPan = {
+				x: baseX + event.clientX - startX,
+				y: baseY + event.clientY - startY,
+			};
+			this.fitMap();
+		});
+		const end = () => {
+			dragging = false;
+			viewport.classList.remove("map-dragging");
+		};
+		viewport.addEventListener("pointerup", end);
+		viewport.addEventListener("pointercancel", end);
+		// Double-click/tap snaps back to the player's tile.
+		viewport.addEventListener("dblclick", () => {
+			this.mapPan = null;
+			this.fitMap();
+		});
 	}
 
 	/**
@@ -1701,24 +1762,78 @@ export interface MapFit {
 }
 
 /**
- * Uniform zoom-out fit: scale <= 1, aspect preserved, whole
- * discovered bounds inside the available box. Few tiles show
- * at natural size centered; many tiles shrink together.
+ * Readable zoom floor: cells never render smaller than
+ * 54 * 0.58 ~= 31px. Bigger maps pan instead of shrinking.
  */
-export function mapFit(cols: number, rows: number,
-	availW: number, availH: number): MapFit {
+export const MAP_MIN_SCALE = 0.58;
+
+export interface MapCamera extends MapFit {
+	/** Grid translate offsets inside the viewport, px. */
+	x: number;
+	y: number;
+	/** Viewport height to reserve, px. */
+	viewHeight: number;
+	/** True when scaled bounds overflow the viewport. */
+	pannable: boolean;
+}
+
+function clampPan(offset: number, scaled: number, avail: number): number {
+	if (avail <= 0 || scaled <= avail) {
+		// Whole axis fits: center it, ignore pan on that axis.
+		return avail > 0 ? (avail - scaled) / 2 : 0;
+	}
+	// Overflow: never pan past either edge (no blank gutters
+	// bigger than the overflow itself).
+	return Math.min(0, Math.max(avail - scaled, offset));
+}
+
+/**
+ * Camera for the fixed-cell map: uniform zoom-out fit with a
+ * readable floor. When bounds fit, they center; when they do
+ * not, scale stops at MAP_MIN_SCALE and the view centers on
+ * the player's tile (currentCol/currentRow, 0-based in bounds),
+ * clamped to the map edges. An explicit pan offset (drag)
+ * overrides centering, still clamped.
+ */
+export function mapCamera(cols: number, rows: number,
+	currentCol: number, currentRow: number,
+	availW: number, availH: number,
+	pan?: { x: number; y: number } | null): MapCamera {
 	const naturalW = cols * MAP_CELL_PX + (cols - 1) * MAP_GAP_PX;
 	const naturalH = rows * MAP_CELL_PX + (rows - 1) * MAP_GAP_PX;
 	let scale = 1;
 	if (availW > 0) scale = Math.min(scale, availW / naturalW);
 	if (availH > 0) scale = Math.min(scale, availH / naturalH);
-	scale = Math.max(0.2, scale);
+	scale = Math.max(MAP_MIN_SCALE, scale);
+	const width = naturalW * scale;
+	const height = naturalH * scale;
+	const viewHeight = availH > 0 ? Math.min(availH, height) : height;
+	// Player tile center in scaled grid coordinates.
+	const cell = (MAP_CELL_PX + MAP_GAP_PX) * scale;
+	const playerCx = currentCol * cell + MAP_CELL_PX * scale / 2;
+	const playerCy = currentRow * cell + MAP_CELL_PX * scale / 2;
+	const x = clampPan(pan?.x ?? availW / 2 - playerCx, width, availW);
+	const y = clampPan(pan?.y ?? viewHeight / 2 - playerCy,
+		height, viewHeight);
 	return {
 		scale,
-		width: naturalW * scale,
-		height: naturalH * scale,
+		width,
+		height,
+		x,
+		y,
+		viewHeight,
+		pannable: width > availW + 0.5 || height > viewHeight + 0.5,
 		labels: scale >= 0.72 ? "full" : scale >= 0.5 ? "compact" : "icons",
 	};
+}
+
+/** Back-compat fit summary (camera centered on bounds). */
+export function mapFit(cols: number, rows: number,
+	availW: number, availH: number): MapFit {
+	const cam = mapCamera(cols, rows, (cols - 1) / 2, (rows - 1) / 2,
+		availW, availH);
+	return { scale: cam.scale, width: cam.width, height: cam.height,
+		labels: cam.labels };
 }
 
 function buildMapGrid(state: MapState): HTMLElement {
@@ -1753,6 +1868,10 @@ function buildMapGrid(state: MapState): HTMLElement {
 	grid.style.setProperty("--map-cols", String(maxX - minX + 1));
 	grid.dataset.cols = String(maxX - minX + 1);
 	grid.dataset.rows = String(maxY - minY + 1);
+	if (current !== undefined) {
+		grid.dataset.currentCol = String(current.x - minX);
+		grid.dataset.currentRow = String(current.y - minY);
+	}
 
 	for (let y = minY; y <= maxY; y++) {
 		for (let x = minX; x <= maxX; x++) {
