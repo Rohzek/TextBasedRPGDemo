@@ -22,6 +22,16 @@ import { TownNpc } from "./TownNpc.js";
  *                      |               |
  *                   Town Gate ----- Elior's Bank
  *
+ * Rooftops: Rose's shop, Erika's inn, Elior's bank, Ali's spell
+ * shop, and the market awnings can be climbed ('climb up' /
+ * 'climb down', buttons included). A roof tile shares its
+ * building's grid square -- the map marks it with a ^ and an
+ * "up" exit instead of a second cell. The church roof is too
+ * steep (and too holy) to climb; trying earns a flavor refusal.
+ * Roofs are never walked to, wandered into by Lamp, or spawned
+ * in by accident: town_tile persists e.g. "shop-roof" while up
+ * there, exactly like "inn-room".
+ *
  * Player position persists on the character save (town_tile);
  * a new character, an old save, or a character who would spawn in a
  * dead NPC's building starts at the gate instead.
@@ -40,6 +50,8 @@ export class Tile {
   readonly dungeonEntrance: boolean;
   /** Flavor interaction key ("notice board", "well", ...), or null. */
   readonly feature: string | null;
+  /** Building tile id this is the rooftop of, or null at street level. */
+  readonly roofOf: string | null;
   private readonly entry: string | null;
   private readonly look: string | null;
   private readonly deadEntry: string | null;
@@ -47,7 +59,8 @@ export class Tile {
 
   constructor(id: string, name: string, x: number, y: number, npc: TownNpc | null,
     dungeonEntrance: boolean, feature: string | null, entry: string | null,
-    look: string | null, deadEntry: string | null, deadLook: string | null) {
+    look: string | null, deadEntry: string | null, deadLook: string | null,
+    roofOf: string | null = null) {
     this.id = id;
     this.name = name;
     this.x = x;
@@ -55,6 +68,7 @@ export class Tile {
     this.npc = npc;
     this.dungeonEntrance = dungeonEntrance;
     this.feature = feature;
+    this.roofOf = roofOf;
     this.entry = entry;
     this.look = look;
     this.deadEntry = deadEntry;
@@ -124,7 +138,7 @@ export class TownMap {
   static readonly ALLEY = new Tile("alley", "The Alley", 0, 1, null, false, null,
     "A narrow alley between leaning buildings. It smells of rain and secrets. "
     + "Rose's shop is south, the square east.",
-    "Crates, a rain barrel, and a cat that watches you with professional interest. "
+    "Crates, a rain barrel, and -- usually -- Major the alley cat, who watches you with professional interest. "
     + "The walls are scratched with tallies -- someone counting something, "
     + "or someone.",
     null, null);
@@ -209,8 +223,80 @@ export class TownMap {
       + "murmurs without you.",
     null, null);
 
+  /**
+   * Rooftops, one per climbable building (market = the stall
+   * awnings and their plank walkway). Same grid square as the
+   * building below; exits() gives them no walking exits, Game
+   * handles climb up/down, and MapView folds them into the
+   * building's cell with a ^ marker.
+   */
+  static readonly SHOP_ROOF = new Tile("shop-roof", "Rose's Shop Rooftop", 0, 2,
+    null, false, null,
+    "Rose's rooftop: warm shingles, a chimney breathing woodsmoke, and a "
+    + "view straight down South Street to the gate. Pigeons own the ridge; "
+    + "they are letting you visit. 'climb down' returns to the shop door, "
+    + "'search' checks the gutters.",
+    "From up here the whole town is roofline and chimney smoke: the inn's "
+    + "sign creaking east, laundry flags over South Street, the church "
+    + "spire too steep and holy to even consider. Someone small has "
+    + "scratched their initials into a shingle and drawn a very confident "
+    + "arrow pointing at the dungeon stairs. The gutters collect what "
+    + "birds drop and children forget.",
+    null, null, "shop");
+  static readonly INN_ROOF = new Tile("inn-roof", "Erika's Inn Rooftop", 2, 0,
+    null, false, null,
+    "The inn roof: broad, gentle shingles above the common room's murmur, "
+    + "chimney warm as a cat's favorite chair. North Street unrolls below, "
+    + "flower boxes and all. 'climb down' to the inn door, 'search' the "
+    + "gutters and eaves.",
+    "Stew-smell and woodsmoke rise through the chimney in a column you "
+    + "could follow home from anywhere. Someone has left a row of smooth "
+    + "pebbles along the ridge, smallest to largest, like a tiny staircase "
+    + "for birds. The town looks kind from here -- which, Erika would say, "
+    + "is because it mostly is.",
+    null, null, "inn");
+  static readonly BANK_ROOF = new Tile("bank-roof", "Elior's Bank Rooftop", 2, 3,
+    null, false, null,
+    "The bank roof: flat stone slabs, iron railings, and not one loose "
+    + "thing Elior has not accounted for twice. The gate and its dungeon "
+    + "stairs brood below. 'climb down' to the bank door, 'search' anyway -- "
+    + "birds do not respect ledgers.",
+    "Every slab is numbered in faded paint, because of course it is. A "
+    + "pigeon has nevertheless built a nest in the one corner the numbers "
+    + "miss, lined with what looks suspiciously like ledger ribbon. From "
+    + "here you can see Skye's blanket, the notice board, and every delver "
+    + "who ever hesitated at the stairs.",
+    null, null, "bank");
+  static readonly SPELL_SHOP_ROOF = new Tile("spell-shop-roof",
+    "Ali's Spell Shop Rooftop", -1, 1, null, false, null,
+    "Ali's rooftop: narrow, tall, and faintly humming. Chalk runes ring "
+    + "the chimney in Ali's precise hand; ozone tickles your nose. "
+    + "'climb down' to the spell shop door, 'search' between the shingles "
+    + "-- carefully.",
+    "The runes are weather wards, mostly, with one that just says NO in "
+    + "three alphabets. A weather vane shaped like an open book turns "
+    + "pages in the wind. From this height the alley below is a green "
+    + "crack of shadow, and the square's fountain throws back the sky.",
+    null, null, "spell-shop");
+  static readonly MARKET_ROOF = new Tile("market-roof", "Market Awnings", 2, 1,
+    null, false, null,
+    "Up on the market awnings: canvas drum-tight under your boots, plank "
+    + "walkways between the stall frames, and the whole square laid out "
+    + "like a map of itself. 'climb down' to the stalls, 'search' the "
+    + "canvas folds.",
+    "Between market days the awnings hold rainwater in bright pockets and "
+    + "whatever the wind and the town's children have lost up here. Price "
+    + "tags from seasons past flutter from the frame, still advertising "
+    + "peaches. The church roof looms east, steep as a sermon.",
+    null, null, "market");
+
   static readonly TILES: Tile[] = [TownMap.GRAVEYARD, TownMap.NORTH_STREET, TownMap.INN, TownMap.SPELL_SHOP,
-    TownMap.ALLEY, TownMap.SQUARE, TownMap.MARKET, TownMap.CHURCH, TownMap.SHOP, TownMap.SOUTH_STREET, TownMap.WELL, TownMap.GATE, TownMap.BANK, TownMap.INN_ROOM];
+    TownMap.ALLEY, TownMap.SQUARE, TownMap.MARKET, TownMap.CHURCH, TownMap.SHOP, TownMap.SOUTH_STREET, TownMap.WELL, TownMap.GATE, TownMap.BANK, TownMap.INN_ROOM,
+    TownMap.SHOP_ROOF, TownMap.INN_ROOF, TownMap.BANK_ROOF, TownMap.SPELL_SHOP_ROOF, TownMap.MARKET_ROOF];
+
+  /** Every rooftop tile, in building order. */
+  static readonly ROOFS: Tile[] = [TownMap.SHOP_ROOF, TownMap.INN_ROOF,
+    TownMap.BANK_ROOF, TownMap.SPELL_SHOP_ROOF, TownMap.MARKET_ROOF];
 
   private constructor() {
   }
@@ -233,6 +319,48 @@ export class TownMap {
     return null;
   }
 
+  static isRoof(tile: Tile): boolean {
+    return tile.roofOf != null;
+  }
+
+  /** The rooftop of a building tile, or null (church, streets, ...). */
+  static roofFor(building: Tile): Tile | null {
+    for (const roof of TownMap.ROOFS) {
+      if (roof.roofOf === building.id) {
+        return roof;
+      }
+    }
+    return null;
+  }
+
+  /** The building under a rooftop tile, or null at street level. */
+  static buildingFor(roof: Tile): Tile | null {
+    return roof.roofOf == null ? null : TownMap.byId(roof.roofOf);
+  }
+
+  /**
+   * Neighbors for clues and animal drift: walking exits plus the
+   * roof<->building pair (a cat on the shop roof is "near" the
+   * shop, and pawprints below the eaves mean something).
+   */
+  static neighbors(tile: Tile): Tile[] {
+    const out: Tile[] = [...TownMap.exits(tile).values()];
+    const roof = TownMap.roofFor(tile);
+    if (roof != null) {
+      out.push(roof);
+    }
+    const building = TownMap.buildingFor(tile);
+    if (building != null) {
+      out.push(building);
+      for (const next of TownMap.exits(building).values()) {
+        if (!out.includes(next)) {
+          out.push(next);
+        }
+      }
+    }
+    return out;
+  }
+
   /**
    * Exits from a tile: direction -> neighboring tile (grid adjacency).
    * Iteration order matches Java's EnumMap (Direction declaration
@@ -247,6 +375,11 @@ export class TownMap {
       exits.set(Direction.SOUTH, TownMap.CHURCH);
       return exits;
     }
+    // Rooftops are reached by climbing, never by walking; the
+    // only way off is 'climb down' (Game), so no walking exits.
+    if (TownMap.isRoof(from)) {
+      return exits;
+    }
     // The inn room is reached by its door from the inn tile
     // ("enter room"), not by walking; south/downstairs returns.
     if (from === TownMap.INN_ROOM) {
@@ -256,7 +389,8 @@ export class TownMap {
     for (const direction of [Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST]) {
       for (const tile of TownMap.TILES) {
         if (tile.x === from.x + direction.dx && tile.y === from.y + direction.dy
-          && tile !== TownMap.GRAVEYARD && tile !== TownMap.INN_ROOM) {
+          && tile !== TownMap.GRAVEYARD && tile !== TownMap.INN_ROOM
+          && !TownMap.isRoof(tile)) {
           exits.set(direction, tile);
         }
       }
@@ -276,8 +410,9 @@ export class TownMap {
 
   /**
    * Every tile reachable from the gate by walking (map sanity,
-   * tested). The inn room is door-only, so it is excluded here;
-   * Game reaches it from the inn tile.
+   * tested). The inn room is door-only and rooftops are
+   * climb-only, so both are excluded here; Game reaches them
+   * from their buildings.
    */
   static allReachable(): boolean {
     const seen: Tile[] = [];
@@ -293,7 +428,9 @@ export class TownMap {
         }
       }
     }
-    return seen.length === TownMap.TILES.length - 1 && !seen.includes(TownMap.INN_ROOM);
+    return seen.length === TownMap.TILES.length - 1 - TownMap.ROOFS.length
+      && !seen.includes(TownMap.INN_ROOM)
+      && TownMap.ROOFS.every((roof) => !seen.includes(roof));
   }
 }
 

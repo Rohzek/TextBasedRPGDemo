@@ -20,6 +20,7 @@ import { Gear } from "./items/Gear.js";
 import { Item } from "./items/Item.js";
 import { ItemPotion } from "./items/ItemPotion.js";
 import { Items } from "./items/Items.js";
+import { groupItems, groupNames, itemListText, nameListText } from "./items/ItemGroups.js";
 import { Spells } from "./magic/Spells.js";
 import { Dialogue, Topic, Tone } from "./npc/Dialogue.js";
 import { NpcRegistry } from "./npc/NpcRegistry.js";
@@ -157,9 +158,10 @@ export class Game {
 		}
 		const pool = this.town().lootPools.get(tile.id) ?? null;
 		if (pool != null) {
-			for (const item of pool.items) {
-				choices.push({ kind: "item", label: item,
-					command: "take " + item.toLowerCase(), detail: "unclaimed here" });
+			for (const group of groupNames(pool.items)) {
+				choices.push({ kind: "item", label: group.label,
+					command: "take " + group.name.toLowerCase(),
+					detail: "unclaimed here" });
 			}
 			if (!pool.coins.isEmpty()) {
 				choices.push({ kind: "item", label: "coins", command: "take coins",
@@ -224,6 +226,23 @@ export class Game {
 		}
 		choices.push({ kind: "quest", label: "Quest log", command: "quests",
 			detail: this.town().activeQuests.length + " active" });
+		// Animals here are pettable; rooftops are climbable.
+		for (const { def } of this.town().animalsHere(tile.id)) {
+			choices.push({ kind: "animal",
+				label: "Pet " + def.name + " the " + def.species,
+				command: "pet " + def.name.toLowerCase(),
+				detail: def.personality });
+		}
+		if (TownMap.isRoof(tile)) {
+			choices.push({ kind: "climb", label: "Climb down",
+				command: "climb down", detail: "back to street level" });
+			choices.push({ kind: "climb", label: "Search the rooftop",
+				command: "search", detail: "gutters, nests, forgotten things" });
+		} else if (TownMap.roofFor(tile) != null) {
+			choices.push({ kind: "climb",
+				label: "Climb up to the rooftop", command: "climb up",
+				detail: TownMap.roofFor(tile)!.name });
+		}
 		this.io.setContextChoices?.(choices);
 	}
 
@@ -827,7 +846,8 @@ export class Game {
 					await this.pauseAndClear();
 				}
 				const exploration = new Exploration(this.io, this.character, run.dungeon,
-						run.currentRoomId, run.previousRoomId, run.bossDefeated, run.enteredFrom);
+						run.currentRoomId, run.previousRoomId, run.bossDefeated, run.enteredFrom,
+						run.committed);
 				exploration.setTown(this.town());
 				let result: Exploration.Result = await exploration.run();
 				return await this.afterRun(result);
@@ -885,6 +905,15 @@ export class Game {
 			await this.printQuestMessages(Quests.refreshProgress(this.town(), this.character));
 			await this.printBankInterestNotice();
 			// Emerge text stays readable before the town tile clears it.
+			await this.pauseAndClear();
+			return true;
+		case Exploration.Result.BACKED_OUT:
+			// Never committed: discard the run, no restock tick,
+			// no loot banking. Whatever you bought from Skye in
+			// the entrance room stays bought.
+			await this.saveCharacter();
+			await RunSave.deleteRun(this.character.name);
+			await this.town().save();
 			await this.pauseAndClear();
 			return true;
 		case Exploration.Result.DIED:
@@ -1069,20 +1098,16 @@ export class Game {
 		{
 			await Typewriter.Type(catLine, Style.NPC);
 		}
+		for (const { def } of this.town().animalsHere(tile.id))
+		{
+			await Typewriter.Type(this.town().animalPresenceLine(def,
+					this.character.name), Style.NPC);
+		}
 		let pool: Town.LootPool | null = (this.town().lootPools.get(tile.id) ?? null);
 		if (pool !== null && !pool.isEmpty())
 		{
-			let visible: string[] = [];
-			let counts: Map<string, number> = new Map();
-			for (const name of pool.items)
-			{
-				counts.set(name, (counts.get(name) ?? 0) + (1));
-			}
-			for (const entry of counts.entries())
-			{
-				visible.push(entry[1] > 1
-						? entry[1] + "x " + entry[0] : entry[0]);
-			}
+			let visible: string[] = groupNames(pool.items)
+					.map((group) => group.label);
 			if (!pool.coins.isEmpty())
 			{
 				visible.push(pool.coins.describe() + " in coins");
@@ -1099,6 +1124,13 @@ export class Game {
 		}
 		// Exits in chat only when the map is hidden; the map panel
 		// carries them otherwise.
+		if (TownMap.isRoof(tile))
+		{
+			exits.push("climb down to " + TownMap.buildingFor(tile)!.name);
+		} else if (TownMap.roofFor(tile) != null)
+		{
+			exits.push("climb up to " + TownMap.roofFor(tile)!.name);
+		}
 		if (!Settings.showMap) {
 			await Typewriter.Type("Exits: " + exits.join(", ") + ".", Style.EXIT);
 		}
@@ -1108,13 +1140,28 @@ export class Game {
 					+ ", purse " + Money.describe(this.character.inventory));
 		}
 		let actions: string[] = [];
-		actions.push("walk <direction>");
+		if (TownMap.exits(tile).size > 0)
+		{
+			actions.push("walk <direction>");
+		}
 		if (enteredFrom !== null)
 		{
 			actions.push("back");
 		}
 		actions.push("look around");
 		actions.push("examine <thing>");
+		if (TownMap.isRoof(tile))
+		{
+			actions.push("climb down");
+			actions.push("search");
+		} else if (TownMap.roofFor(tile) != null)
+		{
+			actions.push("climb up");
+		}
+		for (const { def } of this.town().animalsHere(tile.id))
+		{
+			actions.push("pet " + def.name.toLowerCase());
+		}
 		if (tile.npc === TownNpc.ROSE && this.town().alive(TownNpc.ROSE))
 		{
 			actions.push("shop");
@@ -1251,14 +1298,10 @@ export class Game {
 		}
 		await Typewriter.TypeInstant("Stored in the chest: "
 				+ (this.town().innStorage.length === 0 ? "nothing yet"
-						: this.town().innStorage.join(", ")) + ".", Style.ITEM);
-		let pack: string[] = [];
-		for (const item of this.character.inventory.items)
-		{
-			pack.push(item.name);
-		}
+						: nameListText(this.town().innStorage)) + ".", Style.ITEM);
 		await Typewriter.TypeInstant("In your pack: "
-				+ (pack.length === 0 ? "nothing" : pack.join(", ")) + ".",
+				+ (this.character.inventory.items.length === 0 ? "nothing"
+						: itemListText(this.character.inventory.items)) + ".",
 				Style.ITEM);
 		if (!Settings.showMap) {
 			await Typewriter.Type("Exits: south to Erika's Inn (downstairs, the way back).",
@@ -1275,15 +1318,15 @@ export class Game {
 		this.setActions(["back", "look around", "inventory", "equip", "rest",
 			"save and quit"]);
 		let items: ClickableItem[] = [];
-		for (const name of this.town().innStorage)
+		for (const group of groupNames(this.town().innStorage))
 		{
-			items.push({ label: "Retrieve " + name, detail: "in the chest",
-				command: "retrieve " + name.toLowerCase() });
+			items.push({ label: "Retrieve " + group.label, detail: "in the chest",
+				command: "retrieve " + group.name.toLowerCase() });
 		}
-		for (const item of this.character.inventory.items)
+		for (const group of groupItems(this.character.inventory.items))
 		{
-			items.push({ label: "Store " + item.name, detail: "in your pack",
-				command: "store " + item.name.toLowerCase() });
+			items.push({ label: "Store " + group.label, detail: "in your pack",
+				command: "store " + group.item.name.toLowerCase() });
 		}
 		this.setClickable("Your room -- chest and pack", items);
 		this.emitTownMap();
@@ -1379,7 +1422,7 @@ export class Game {
 					["storage", "stored items", "trunk"],
 					"The storage chest. Stored there: "
 					+ (this.town().innStorage.length === 0 ? "nothing yet"
-							: this.town().innStorage.join(", "))
+							: nameListText(this.town().innStorage))
 					+ ". 'store <item>' and 'retrieve <item>' move things "
 					+ "between chest and pack. What stays here outlives you."));
 			targets.push(new Examine.Target("door", ["stairs", "downstairs"],
@@ -1501,6 +1544,10 @@ export class Game {
 					+ "torch mandatory."));
 			targets.push(new Examine.Target("sign", ["church sign"],
 					"A small sign: HEALING INSIDE. SMALL SUM. NO JUDGMENT."));
+			targets.push(new Examine.Target("church roof", ["roof", "spire"],
+					"Steep slate, a spire, and pigeons with altitude sickness. "
+					+ "Nobody climbs the church roof. Mousey would have words, "
+					+ "and gravity would have the last one."));
 			targets.push(new Examine.Target("side gate", ["gate", "graveyard gate"],
 					"An iron side gate north into the church graveyard, where "
 					+ this.town().name + " buries its delvers. 'walk north' through it."));
@@ -1578,15 +1625,43 @@ export class Game {
 		case "alley": {
 			targets.push(new Examine.Target("crates", ["crate", "barrel", "rain barrel"],
 					"Crates and a rain barrel. The walls are scratched with tallies -- "
-					+ "someone counting something, or someone."));
-			targets.push(new Examine.Target("cat", [],
-					"A cat that watches you with professional interest. It has seen "
-					+ "characters come and go. It remains."));
+					+ "someone counting something, or someone. The crates also "
+					+ "make a staircase of sorts, if a cat is showing the way."));
+			targets.push(new Examine.Target("Major", ["cat", "alley cat"],
+					"Major the alley cat: scar-eared, grey, professional. He has "
+					+ "three names, four feeders, and a territory. He is not "
+					+ "anybody's lost cat -- he is the town's cat, and he remains. "
+					+ "'pet major' if he allows it."));
 		}
 			break;
-		case "north-street": targets.push(new Examine.Target("dog", [],
-				"A dog asleep in the exact middle of the street, traffic be damned. "
-				+ "Flower boxes and crooked chimneys keep watch over it."));
+		case "shop-roof":
+		case "inn-roof":
+		case "bank-roof":
+		case "spell-shop-roof":
+		case "market-roof": {
+			let building = TownMap.buildingFor(tile)!;
+			targets.push(new Examine.Target("rooftop",
+					["roof", "shingles", "ridge", "gutters", "gutter"],
+					"The roof of " + building.name + ": shingles, gutters, and "
+					+ "whatever birds drop and children forget. 'search' to "
+					+ "check; 'climb down' to return to " + building.name + "."));
+			targets.push(new Examine.Target("chimney", ["chimneys", "smoke"],
+					"A chimney breathing woodsmoke, warm as a cat's favorite "
+					+ "chair. Cats know. Kids hiding treasure know too."));
+			targets.push(new Examine.Target("view", ["town", "roofline"],
+					"The whole town from above: roofline and chimney smoke, "
+					+ "the gate and its stairs, the church spire steep as a "
+					+ "sermon. Everyone looks smaller and kinder from here."));
+			targets.push(new Examine.Target("pigeons", ["pigeon", "birds", "nest"],
+					"Pigeons own the ridge and collect small bright things in "
+					+ "the gutters. Their savings account is coins, mostly."));
+		}
+			break;
+		case "north-street": targets.push(new Examine.Target("dog hollow",
+				["hollow", "dog"],
+				"A worn hollow in the dust mid-street, shaped exactly like a "
+				+ "sleeping dog. Whoever's turn it is to escape, this is "
+				+ "their spot. Flower boxes keep watch over it."));
 			break;
 		case "south-street": targets.push(new Examine.Target("hopscotch",
 				["chalk", "grid", "laundry"],
@@ -1612,14 +1687,34 @@ export class Game {
 					TownNpc.LAMP.sheet(this.town().state(TownNpc.LAMP).currentHp,
 							this.town().opinion(TownNpc.LAMP))));
 		}
+		for (const { def } of this.town().animalsHere(tile.id))
+		{
+			targets.push(new Examine.Target(def.name,
+					[def.species, "animal"],
+					def.name + " the " + def.species + ", " + def.look + ". "
+					+ def.personality.charAt(0).toUpperCase()
+					+ def.personality.slice(1) + ". Owner: " + def.owner
+					+ ". Favorite spots: "
+					+ def.favorites.map((spot) => TownMap.byId(spot).name)
+						.join(", ")
+					+ ". 'pet " + def.name.toLowerCase() + "'."));
+		}
+		if (Quests.catQuest(this.town(), this.character) !== null)
+		{
+			targets.push(new Examine.Target("pawprints",
+					["pawprint", "prints", "tracks"],
+					"Small prints in the dust. 'search' reads the trail -- "
+					+ "fresh near the hiding place, faint in the right "
+					+ "region, and in the alley, mostly Major's."));
+		}
 		let pool: Town.LootPool | null = (this.town().lootPools.get(tile.id) ?? null);
 		if (pool !== null)
 		{
-			for (const item of pool.items)
+			for (const group of groupNames(pool.items))
 			{
-				targets.push(new Examine.Target(item, ["loot"],
-						item + ", lying here unclaimed. 'take " + item.toLowerCase()
-						+ "' to claim it."));
+				targets.push(new Examine.Target(group.name, ["loot"],
+						group.label + ", lying here unclaimed. 'take "
+						+ group.name.toLowerCase() + "' to claim one."));
 			}
 			if (!pool.coins.isEmpty())
 			{
@@ -1723,9 +1818,21 @@ export class Game {
 				this.currentTile() === TownMap.INN_ROOM ? Direction.SOUTH : null;
 		while (true)
 		{
+			// Animal rotation news rides along with the tile
+			// description -- no extra pause eating an input.
+			let animalNotice: string = this.town().pendingAnimalNotice;
+			if (animalNotice !== "")
+			{
+				this.town().pendingAnimalNotice = "";
+				await this.town().save();
+			}
 			let tile: TownMap.Tile = this.currentTile();
 			this.io.clearScreen();
 			await this.describeTile(tile, enteredFrom, false);
+			if (animalNotice !== "")
+			{
+				await Typewriter.Type("\n" + animalNotice, Style.NPC);
+			}
 			let input: string | null = await this.readLine();
 			if (input === null)
 			{
@@ -1774,6 +1881,185 @@ export class Game {
 				continue;
 			}
 
+			// Rooftops: climb up/down (buttons submit these exact
+			// commands). The church roof refuses, in flavor.
+			if (choice === "climb" || choice === "climb up"
+					|| choice === "climb roof" || choice === "climb rooftop"
+					|| choice === "roof" || choice === "rooftop"
+					|| choice === "go up" || choice === "up")
+			{
+				if (TownMap.isRoof(tile))
+				{
+					await Typewriter.Type("You're already on the roof. The "
+							+ "pigeons are impressed. 'climb down' when ready.",
+							Style.WARNING);
+				} else if (tile === TownMap.CHURCH)
+				{
+					await Typewriter.Type("You look up at the church roof: steep "
+							+ "slate, a spire, and Mousey watching you look. "
+							+ "\"No,\" she says, kindly and completely. Some "
+							+ "roofs are for pigeons and sermons.", Style.NPC);
+				} else if (TownMap.roofFor(tile) !== null)
+				{
+					let roof: TownMap.Tile = TownMap.roofFor(tile)!;
+					this.character.townTile = roof.id;
+					if (!this.character.visitedTiles.includes(roof.id))
+					{
+						this.character.visitedTiles.push(roof.id);
+					}
+					enteredFrom = null;
+					await Typewriter.Type("You climb up -- crates, drainpipe, "
+							+ "shingles -- onto " + roof.name + ".", Style.EXIT);
+					this.town().tickAnimals();
+					await this.saveCharacter();
+					await this.town().save();
+				} else
+				{
+					await Typewriter.Type("Nothing climbable here. Rooftops: "
+							+ "Rose's shop, Erika's inn, Elior's bank, Ali's "
+							+ "spell shop, and the market awnings. Not the church.",
+							Style.WARNING);
+				}
+				if (!await this.pauseAndClear())
+				{
+					await this.saveCharacter();
+					return;
+				}
+				continue;
+			}
+			if (choice === "climb down" || choice === "down from roof"
+					|| (TownMap.isRoof(tile) && (choice === "back"
+						|| choice === "leave" || choice === "down")))
+			{
+				if (TownMap.isRoof(tile))
+				{
+					let building: TownMap.Tile = TownMap.buildingFor(tile)!;
+					this.character.townTile = building.id;
+					enteredFrom = null;
+					await Typewriter.Type("You climb down to " + building.name
+							+ ", street level and ordinary gravity.", Style.EXIT);
+					this.town().tickAnimals();
+					await this.saveCharacter();
+					await this.town().save();
+				} else
+				{
+					await Typewriter.Type("You're already at street level.",
+							Style.WARNING);
+				}
+				if (!await this.pauseAndClear())
+				{
+					await this.saveCharacter();
+					return;
+				}
+				continue;
+			}
+			// Pet the town animals (button: "pet <name>").
+			if (choice === "pet" || choice.startsWith("pet "))
+			{
+				await Typewriter.Type(this.town().petAnimal(this.character.name,
+						choice.substring(3).trim(), tile.id), Style.NPC);
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+			// Search: rooftops yield finite finds; anywhere, a
+			// missing-cat trail can be read in the pawprints.
+			if (choice === "search" || choice === "search rooftop"
+					|| choice === "search roof" || choice === "search gutters")
+			{
+				if (TownMap.isRoof(tile))
+				{
+					await Typewriter.Type(this.town().searchRooftop(tile.id,
+							this.character), Style.ITEM);
+					let pawprints: string | null = Quests.catPawprintClue(
+							this.town(), this.character, tile.id);
+					if (pawprints !== null)
+					{
+						await Typewriter.Type(pawprints, Style.NPC);
+					}
+				} else
+				{
+					let pawprints: string | null = Quests.catPawprintClue(
+							this.town(), this.character, tile.id);
+					await Typewriter.Type(pawprints !== null ? pawprints
+							: "You search " + tile.name + ": dust, cobbles, "
+								+ "town business. Nothing hidden -- rooftops "
+								+ "and dungeons keep the secrets here.",
+							Style.ITEM);
+				}
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+			// Ask about the missing cat: anyone here may know a sign.
+			if ((choice.startsWith("ask") || choice.startsWith("talk"))
+					&& (choice.includes("cat")
+						|| (Quests.catQuest(this.town(), this.character) !== null
+							&& choice.includes(Quests.catQuest(this.town(),
+								this.character)!.target.toLowerCase()))))
+			{
+				let npc: TownNpc | null = null;
+				for (const candidate of TownNpc.values())
+				{
+					if (choice.includes(candidate.name.toLowerCase())
+							&& this.town().alive(candidate))
+					{
+						npc = candidate;
+					}
+				}
+				if (npc !== null && !this.questGiverHere(
+						{ giverNpc: () => npc } as Quests.Quest, tile))
+				{
+					// Named someone who is not here: say so instead
+					// of putting words in a bystander's mouth.
+					await Typewriter.Type(npc.name + " isn't here to ask. "
+							+ "Ask whoever is here, or find Lamp -- he sees "
+							+ "everything from street level.", Style.WARNING);
+					if (!await this.pauseAndClear())
+					{
+						return;
+					}
+					continue;
+				}
+				if (npc === null)
+				{
+					npc = tile.npc !== null && this.town().alive(tile.npc)
+							? tile.npc
+							: this.town().lampHere(tile.id) ? TownNpc.LAMP
+							: this.town().skyeHere(tile.id) ? TownNpc.SKYE
+							: null;
+				}
+				if (npc === null)
+				{
+					await Typewriter.Type("Nobody here to ask. Lamp sees "
+							+ "everything from street level; Mousey knows the cat.",
+							Style.WARNING);
+				} else
+				{
+					let clue: string | null = Quests.catClueFromNpc(this.town(),
+							this.character, npc.name, tile.id);
+					await Typewriter.Type(clue !== null ? clue
+							: npc.name + " has no missing cat to report. Major, "
+								+ "in the alley, is accounted for and smug about it.",
+							Style.NPC);
+				}
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+
 			// Movement: walk/go/move <dir>, a bare direction, or
 			// back/go back/return/leave for the way you came.
 			// (Service menus keep their own leave/back = exit menu;
@@ -1805,8 +2091,10 @@ export class Game {
 				{
 					this.character.townTile = next.id;
 					enteredFrom = move.opposite();
-					// Lamp drifts as you do.
+					// Lamp drifts as you do; animals too, and
+					// time passing rotates the guest eventually.
 					this.town().wanderLamp();
+					this.town().tickAnimals();
 					await this.saveCharacter();
 					await this.town().save();
 				}
@@ -2372,7 +2660,12 @@ export class Game {
 						+ "quests ('read notice board', 'accept 1', 'quests', 'turn in <quest>'); "
 						+ "Skye at the gate buys back what the dead carried ('buyback'); "
 						+ "'map' shows discovered places "
-						+ "('map off' hides it).",
+						+ "('map off' swaps it for your paper sheet). 'climb up' at the shop/inn/bank/"
+						+ "spell shop/market reaches the rooftop ('search' there, "
+						+ "'climb down' back; the church roof is too steep). "
+						+ "Town animals rotate as owners reclaim escapees -- "
+						+ "'pet <name>' when you meet one; Major the alley cat "
+						+ "is a regular, never the lost cat.",
 						Style.COMMAND);
 				await Typewriter.Type(Proficiencies
 						.describe(this.character.className())
@@ -2884,12 +3177,7 @@ export class Game {
 	}
 
 	private static namesOf(items: Item[]): string {
-		let names: string[] = [];
-		for (const item of items)
-		{
-			names.push(item.name);
-		}
-		return names.join(", ");
+		return itemListText(items);
 	}
 
 	/** True = back to town, false = leave town loop (death/quit mid-run). */
@@ -2909,8 +3197,11 @@ export class Game {
 		let dungeon: Dungeon = Dungeon.generate(seed, 1);
 		NpcRegistry.adoptDungeon(dungeon, this.character.name,
 				Rng.random());
-		await Typewriter.Type("\nYou descend into the dark. The entrance seals behind you -- "
-				+ "the only way out is through the boss. Death is permanent.", Style.WARNING);
+		await Typewriter.Type("\nYou descend to the entrance room. Skye keeps "
+				+ "their blanket by the stairs. The way back up is still open -- "
+				+ "'back' or 'leave' returns to town. Step deeper and the "
+				+ "entrance door slams: then only the boss lets you out, and "
+				+ "death is permanent.", Style.WARNING);
 		if (!await this.pauseAndClear())
 		{
 			await this.saveCharacter();
@@ -3769,7 +4060,10 @@ export class Game {
 			for (const name of pool.items)
 			{
 				this.character.inventory.items.push(Items.byName(name)!.copy());
-				await Typewriter.Type("Taken: " + name, Style.ITEM);
+			}
+			for (const group of groupNames(pool.items))
+			{
+				await Typewriter.Type("Taken: " + group.label, Style.ITEM);
 			}
 			pool.items.length = 0;
 			if (!pool.coins.isEmpty())
@@ -3962,10 +4256,10 @@ export class Game {
 			if (this.character.inventory.items.length !== 0)
 			{
 				let sellable: string[] = [];
-				for (const item of this.character.inventory.items)
+				for (const group of groupItems(this.character.inventory.items))
 				{
-					sellable.push(item.name + " (" + Money.describeCopper(this.town().sellPriceCopper(item))
-							+ " each)");
+					sellable.push(group.label + " (" + Money.describeCopper(
+							this.town().sellPriceCopper(group.item)) + " each)");
 				}
 				await Typewriter.TypeInstant("In your pack (Rose buys): " + sellable.join(", "),
 						Style.ITEM);
@@ -3990,13 +4284,13 @@ export class Game {
 						: purseCopper < price ? "can't afford it" : undefined,
 				});
 			}
-			for (const item of this.character.inventory.items)
+			for (const group of groupItems(this.character.inventory.items))
 			{
 				shopItems.push({
-					label: "Sell " + item.name,
+					label: "Sell " + group.label,
 					detail: "Rose pays " + Money.describeCopper(
-						this.town().sellPriceCopper(item)),
-					command: "sell " + item.name.toLowerCase(),
+						this.town().sellPriceCopper(group.item)) + " each",
+					command: "sell " + group.item.name.toLowerCase(),
 				});
 			}
 			this.setClickable("Rose's shop -- buy / sell from pack", shopItems);
@@ -4460,7 +4754,7 @@ export class Game {
 				await Typewriter.TypeInstant("\nThe room upstairs is yours, " + this.character.name
 						+ ". Stored there: "
 						+ (this.town().innStorage.length === 0 ? "nothing yet"
-								: this.town().innStorage.join(", "))
+								: nameListText(this.town().innStorage))
 						+ ".", Style.ITEM);
 			} else
 			{
@@ -4514,15 +4808,15 @@ export class Game {
 							: innPurse < price ? "can't afford it" : undefined,
 				});
 			}
-			for (const item of this.character.inventory.items)
+			for (const group of groupItems(this.character.inventory.items))
 			{
-				if (Gear.isFood(item))
+				if (Gear.isFood(group.item))
 				{
 					innItems.push({
-						label: "Eat " + item.name,
+						label: "Eat " + group.label,
 						detail: "in your pack \u00b7 "
-								+ (Gear.def(item.name)?.detail ?? ""),
-						command: "eat " + item.name.toLowerCase(),
+								+ (Gear.def(group.item.name)?.detail ?? ""),
+						command: "eat " + group.item.name.toLowerCase(),
 					});
 				}
 			}
@@ -5341,18 +5635,19 @@ export class Game {
 			await this.printActionOptions("[equip <item> / equip <item> off hand / unequip <item> / use <item> / back]");
 			this.setActions(["back"]);
 			let gearItems: ClickableItem[] = [];
-			for (const item of this.character.inventory.items)
+			for (const group of groupItems(this.character.inventory.items))
 			{
+				let item: Item = group.item;
 				let def: Gear.Def | null = Gear.def(item.name);
 				if (def !== null || item instanceof ItemPotion)
 				{
 					gearItems.push({ label: (def !== null && def.kind === "food"
-							? "Eat " : "Use ") + Gear.displayName(item),
+							? "Eat " : "Use ") + group.label,
 						detail: def === null ? "potion" : def.detail,
 						command: "use " + item.name.toLowerCase() });
 				} else
 				{
-					gearItems.push({ label: "Equip " + item.name,
+					gearItems.push({ label: "Equip " + group.label,
 						detail: "in your pack",
 						command: "equip " + item.name.toLowerCase() });
 				}

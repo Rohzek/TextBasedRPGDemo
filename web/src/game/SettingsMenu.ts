@@ -55,7 +55,7 @@ export class SettingsMenu {
       await Typewriter.Type("Dynamic text: " + (Settings.dynamicText ? "on" : "off")
         + " (known places describe faster; first visits at base speed)");
       await Typewriter.Type("Map: " + (Settings.showMap ? "on" : "off")
-        + " (discovered places only; 'map' shows it, 'map off' hides it)");
+        + " (discovered places only; 'map' shows it, 'map off' swaps it for your paper sheet)");
       if (printsActionOptions(io)) {
         await Typewriter.Type("[speed instant/fast/normal/slow, speed <0-200 ms>, "
           + "dynamic on/off, units imperial/metric, color on/off, "

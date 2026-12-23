@@ -4,6 +4,7 @@ import type { Character } from "../character/Character.js";
 import type { Dungeon } from "../dungeon/Dungeon.js";
 import { Room } from "../dungeon/Room.js";
 import { Items } from "../items/Items.js";
+import { TownMap } from "../town/TownMap.js";
 import { TownNpc } from "../town/TownNpc.js";
 import type { Town } from "../town/Town.js";
 
@@ -36,6 +37,14 @@ export namespace Quests {
     catColor = "";
     catTile = "";
     catCarried = false;
+    /**
+     * CAT clue narrowing (v7): 0 none, 1 region, 2 area,
+     * 3 exact tile/roof. Sources already used (NPC names,
+     * "pawprints") cannot raise it again; a flee resets it.
+     */
+    catClueLevel = 0;
+    catClueSources: string[] = [];
+    catLastClue = "";
 
     giverNpc(): TownNpc | null {
       for (const npc of TownNpc.values()) {
@@ -69,7 +78,9 @@ export namespace Quests {
         case "CAT":
           return this.catCarried
             ? this.target + " in your arms -- return to Mousey"
-            : "find " + this.target + " (" + this.catColor + ")";
+            : "find " + this.target + " (" + this.catColor + ")"
+              + (this.catClueLevel > 0 && this.catLastClue !== ""
+                ? "; last sign: " + this.catLastClue : "");
       }
     }
 
@@ -302,6 +313,9 @@ export namespace Quests {
     if (quest.kind === "CAT") {
       quest.catTile = catHidingTile(quest);
       quest.catCarried = false;
+      quest.catClueLevel = 0;
+      quest.catClueSources = [];
+      quest.catLastClue = "";
     }
     if (quest.kind === "DEPTH" && character.deepestFloor >= quest.goal) {
       quest.goal = character.deepestFloor + 1;
@@ -340,6 +354,9 @@ export namespace Quests {
     quest.baseline = 0;
     quest.catTile = "";
     quest.catCarried = false;
+    quest.catClueLevel = 0;
+    quest.catClueSources = [];
+    quest.catLastClue = "";
     const giver = quest.giverNpc();
     if (giver != null && town.alive(giver)
       && town.questBoard.length < BOARD_MAX
@@ -626,8 +643,13 @@ export namespace Quests {
     "Nimbus", "Pickle", "Sable", "Mochi"];
   const CAT_COLORS = ["orange tabby", "grey", "black",
     "calico", "cream", "tuxedo", "ginger-and-white", "smoke-grey"];
+  // Ground corners and rooftops alike -- cats keep their own
+  // hours, and half of them are vertical. Never the church
+  // (Mousey would have found them) and never its steep roof.
   const CAT_TILES = ["alley", "market", "well", "square",
-    "north-street", "south-street", "graveyard"];
+    "north-street", "south-street", "graveyard",
+    "shop-roof", "inn-roof", "bank-roof", "spell-shop-roof",
+    "market-roof"];
 
   function dressCatQuest(quest: Quest, town: Town): void {
     const random = new Lcg(hash32(town.name + "|cat|" + quest.id));
@@ -672,8 +694,13 @@ export namespace Quests {
         + "Mousey is waiting at the church.";
     }
     if (quest.catTile === tileId) {
+      const majorHere = town.animalsHere(tileId)
+        .some(({ def }) => def.id === "major");
       return "A " + quest.catColor + " cat watches you from the shadows -- "
-        + quest.target + ", surely. ('coax cat' to win them over.)";
+        + quest.target + ", surely. ('coax cat' to win them over.)"
+        + (majorHere
+          ? " Major the alley cat is here too, pointedly not the same cat."
+          : "");
     }
     return null;
   }
@@ -690,7 +717,9 @@ export namespace Quests {
     }
     if (quest.catTile !== tileId) {
       return "No sign of " + quest.target + " here. Cats keep their own hours; "
-        + "check the quiet corners -- alley, market, well, rooftops.";
+        + "check the quiet corners and the rooftops ('climb up' at the "
+        + "shop, inn, bank, spell shop, or market). 'search' for pawprints, "
+        + "or ask around -- Lamp sees everything from street level.";
     }
     const bonus = Math.max(character.stats.core.GetCharismaMod(),
       character.stats.core.GetWisdomMod());
@@ -712,6 +741,12 @@ export namespace Quests {
         next = CAT_TILES[random.nextInt(CAT_TILES.length)];
       }
       quest.catTile = next;
+      // A flee scrambles the trail: region knowledge survives,
+      // exact knowledge does not, and sources can be asked again.
+      quest.catClueLevel = Math.min(quest.catClueLevel, 1);
+      quest.catClueSources = [];
+      quest.catLastClue = quest.catClueLevel > 0
+        ? catClueText(quest, quest.catClueLevel) : "";
       return quest.target + " considers you, unimpressed, and slips away "
         + "over the rooftops. (coax " + total + " vs DC 10) "
         + "They will surface in another quiet corner.";
@@ -720,4 +755,135 @@ export namespace Quests {
       + "(coax " + total + " vs DC 10) Not yet. Try again, slower.";
   }
 
+
+  // ------------------------------------------------------------------
+  // Cat clues: pawprints, asking around, Lamp, quest-log narrowing
+  // ------------------------------------------------------------------
+
+  function catRegion(tileId: string): string {
+    if (tileId.endsWith("-roof")) {
+      return "up high -- rooftops, gutters, and chimneys";
+    }
+    switch (tileId) {
+      case "alley": case "spell-shop": return "the west side, among leaning walls";
+      case "inn": case "north-street": case "graveyard":
+        return "the north end of town";
+      case "market": case "church": case "well": return "the east side";
+      case "gate": case "bank": case "south-street": return "the south end, near the gate";
+      default: return "the middle of town";
+    }
+  }
+
+  function catArea(tileId: string): string {
+    const tile = TownMap.byId(tileId);
+    if (tile.roofOf != null) {
+      return "above " + TownMap.byId(tile.roofOf).name
+        + " -- climb up and look along the ridge";
+    }
+    switch (tileId) {
+      case "alley": return "among the alley crates (Major's territory -- not Major)";
+      case "market": return "under and around the market stalls";
+      case "well": return "around the well and its sunny rim";
+      case "square": return "around the square benches and fountain";
+      case "north-street": return "along North Street's flower boxes";
+      case "south-street": return "along South Street's laundry lines";
+      case "graveyard": return "among the graveyard stones, respectfully";
+      default: return "around " + tile.name;
+    }
+  }
+
+  /** Clue text at a narrowing level (1 region, 2 area, 3 exact). */
+  export function catClueText(quest: Quest, level: number): string {
+    if (level >= 3) {
+      const tile = TownMap.byId(quest.catTile);
+      return quest.target + " is at " + tile.name
+        + (tile.roofOf != null ? " ('climb down' after, arms full)" : "")
+        + " -- coax gently";
+    }
+    if (level === 2) {
+      return quest.target + " has been seen " + catArea(quest.catTile);
+    }
+    return quest.target + " slipped toward " + catRegion(quest.catTile);
+  }
+
+  function grantCatClue(quest: Quest, source: string,
+      minLevel: number): boolean {
+    if (quest.catClueSources.includes(source)) {
+      return false;
+    }
+    quest.catClueSources.push(source);
+    const next = Math.min(3, Math.max(quest.catClueLevel + 1, minLevel));
+    const gained = next > quest.catClueLevel;
+    quest.catClueLevel = next;
+    quest.catLastClue = catClueText(quest, quest.catClueLevel);
+    return gained;
+  }
+
+  /**
+   * Ask a town NPC about the missing cat. Whoever is near the
+   * hiding place knows more; Lamp, who watches the rooftops
+   * from below, knows most; Mousey knows the cat. Each source
+   * narrows the journal clue once (again after a flee).
+   */
+  export function catClueFromNpc(town: Town, character: Character,
+      npcName: string, npcTileId: string): string | null {
+    const quest = catQuest(town, character);
+    if (quest == null || quest.catCarried) {
+      return null;
+    }
+    const catTile = TownMap.byId(quest.catTile);
+    const near = npcTileId === quest.catTile
+      || TownMap.neighbors(TownMap.byId(npcTileId)).includes(catTile);
+    const minLevel = npcName === "Lamp" && catTile.roofOf != null ? 2
+      : near ? 2 : 1;
+    const gained = grantCatClue(quest, "ask:" + npcName, minLevel);
+    const voice: Record<string, string> = {
+      Rose: "\"Cats? Major runs the alley and pays no rent. Yours, though -- \"",
+      Elior: "\"I keep accounts, not cats. Still, the ledger of small things says: \"",
+      Erika: "\"Oh, that cat. Winnie's seen them, which means I've heard about it: \"",
+      Ali: "\"A cat is a small, furry theorem. The evidence suggests: \"",
+      Mousey: "\"Please find them. They slipped out toward -- well. \"",
+      Lamp: "\"I see everything from down here, friend. Everything. \"",
+      Skye: "\"Cats come and go past my blanket like weather. Last I saw: \"",
+    };
+    const prefix = voice[npcName] ?? "\"About that cat: \"";
+    return prefix + quest.catLastClue + ".\""
+      + (gained ? " (Quest log updated: " + quest.progressText() + ".)"
+        : " (No new sign since you last asked " + npcName + ".)");
+  }
+
+  /**
+   * 'search' for pawprints where you stand. On or beside the
+   * hiding tile the trail is fresh (area-level); in the right
+   * region it is faint (region-level); elsewhere, nothing --
+   * except the alley, where Major's prints are a decoy with a
+   * name on them.
+   */
+  export function catPawprintClue(town: Town, character: Character,
+      tileId: string): string | null {
+    const quest = catQuest(town, character);
+    if (quest == null || quest.catCarried) {
+      return null;
+    }
+    const here = TownMap.byId(tileId);
+    const catTile = TownMap.byId(quest.catTile);
+    const fresh = tileId === quest.catTile
+      || TownMap.neighbors(here).includes(catTile);
+    const sameRegion = catRegion(tileId) === catRegion(quest.catTile)
+      || (catTile.roofOf != null && tileId === catTile.roofOf);
+    if (!fresh && !sameRegion) {
+      return tileId === "alley"
+        ? "Pawprints everywhere -- all Major's, each one signed with "
+          + "confidence. None of them are " + quest.target + "'s."
+        : "No pawprints here but the town's usual traffic. "
+          + quest.target + " has not passed this way lately.";
+    }
+    const gained = grantCatClue(quest, "pawprints", fresh ? 2 : 1);
+    return (fresh
+      ? "Fresh pawprints in the dust, " + quest.catColor + " hairs on the "
+        + "edge of things: "
+      : "Faint pawprints, half-swept away: ")
+      + quest.catLastClue + "."
+      + (gained ? " (Quest log updated.)" : "");
+  }
 }

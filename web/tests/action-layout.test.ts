@@ -326,7 +326,7 @@ describe("context popup choices", () => {
 
 	test("combat heal button opens the healing popup in its core slot", () => {
 		const context = actionContextFromEngineChoices([
-			{ kind: "item", label: "Lesser Potion of Healing \u00d72",
+			{ kind: "item", label: "Lesser Potion of Healing x2",
 				command: "heal lesser potion of healing",
 				detail: "heals 1d4+1 HP \u00b7 2 owned" },
 			{ kind: "spell", label: "Lay on Hands", command: "lay on hands",
@@ -390,7 +390,7 @@ describe("context popup choices", () => {
 	});
 });
 
-describe("quest popup + Skye buyback (0.4.0-alpha)", () => {
+describe("quest popup + Skye buyback (0.4.1-alpha)", () => {
 	const GATE = [
 		"north", "back", "look around", "read notice board", "buyback",
 		"talk to Skye", "tip", "quests", "enter dungeon", "equip",

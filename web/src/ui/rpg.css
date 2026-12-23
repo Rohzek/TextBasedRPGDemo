@@ -35,6 +35,15 @@
 	box-sizing: border-box;
 }
 
+html {
+	/* iOS Safari text autosizing inflates fonts in narrow and
+	   landscape blocks (real iPhone: everything enormous, the
+	   terminal squeezed to a line; Chrome emulation never does
+	   this). Pin it off; sizes below are chosen deliberately. */
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
 html,
 body {
 	height: 100%;
@@ -60,12 +69,25 @@ body {
 		"clickable"
 		"actions"
 		"input";
+	/* Fill the screen exactly; the terminal is the only scroller.
+	   svh/dvh track mobile browser chrome; older engines keep vh. */
+	height: 100vh;
+	height: 100svh;
 	height: 100dvh;
+	overflow: hidden;
+	overscroll-behavior: none;
 	max-width: 74rem;
 	margin-inline: auto;
 	padding: max(0.5rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right))
 		max(0.5rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
 	gap: 0.5rem;
+}
+
+/* On-screen keyboard open (ui/PwaUI.ts mirrors visualViewport):
+   shrink the whole layout so the input stays above the keyboard
+   instead of hiding under it, as iOS Safari would leave it. */
+body.keyboard-open {
+	height: var(--app-height, 100dvh);
 }
 
 /* -- Toolbar -------------------------------------------------------- */
@@ -1665,7 +1687,809 @@ body {
 	display: none;
 }
 
+/* Belt and braces for title-only chrome: even if a hidden
+   attribute is lost, export/import/sync/install never show in
+   game and never eat terminal height there. */
+body[data-screen="game"] #export-saves,
+body[data-screen="game"] #import-saves,
+body[data-screen="game"] #sync-area,
+body[data-screen="game"] #install-wrap {
+	display: none !important;
+}
+
+/* -- Fullscreen + install offer (ui/PwaUI.ts) ----------------------- */
+
+#fullscreen-button {
+	flex: 0 0 auto;
+	min-width: 2.75rem;
+	padding-inline: 0.5rem;
+}
+
+#install-wrap {
+	display: inline-flex;
+	gap: 0.25rem;
+	align-items: stretch;
+}
+
+#install-wrap[hidden] {
+	display: none;
+}
+
+#install-button {
+	border-color: rgba(57, 255, 136, 0.55);
+	color: var(--green);
+}
+
+#install-dismiss {
+	min-width: 2.2rem;
+	padding-inline: 0.3rem;
+}
+
+#install-sheet {
+	max-width: min(26rem, calc(100vw - 2rem));
+	background: var(--panel);
+	color: var(--text);
+	border: 1px solid rgba(57, 255, 136, 0.55);
+	border-radius: var(--radius);
+	box-shadow: 0 0 24px rgba(57, 255, 136, 0.2);
+	font: inherit;
+	line-height: 1.55;
+	padding: 1rem 1.1rem;
+}
+
+#install-sheet::backdrop {
+	background: rgba(2, 3, 8, 0.78);
+}
+
+#install-sheet h2 {
+	margin: 0 0 0.6rem;
+	color: var(--green);
+	font-size: 1.1rem;
+}
+
+#install-sheet ol {
+	margin: 0 0 0.9rem;
+	padding-left: 1.4rem;
+}
+
+#install-sheet li {
+	margin: 0.35rem 0;
+}
+
+#install-sheet-close {
+	width: 100%;
+}
+
 .context-placeholder {
 	opacity: 0.25;
 	cursor: default;
+}
+
+/* -- Mobile layout: phones portrait, then short landscape ---------- */
+/* The stack that squeezed the terminal to one line on a real
+   iPhone: a wrapping multi-row toolbar (44px buttons), a full-
+   width 3-row direction pad, a 4x3 core grid, a context strip,
+   Continue, and a 48px input -- all rem-sized, so iOS text
+   autosizing / a larger root font inflated every row at once.
+   Below, layout-critical sizes are px (immune to root-font
+   scaling), the toolbar is one compact row in game, the pad is
+   one row in portrait, the core grid is 6x2, and the terminal
+   (flex/grid 1fr, min-height 0) takes everything left over. */
+
+@media (min-width: 48.01rem) and (pointer: fine) {
+	/* Install offer is mobile-only, whatever the JS decided. */
+	#install-wrap {
+		display: none !important;
+	}
+}
+
+@media (max-width: 48rem) {
+	body {
+		max-width: none;
+		padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+			max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+		gap: 6px;
+	}
+
+	/* Compact top bar: one 36px row in game. At the title, a
+	   second slim row carries install/export/import and a third
+	   the sync line -- all small, none of it in game. */
+	#toolbar {
+		gap: 5px;
+	}
+
+	#toolbar .game-name {
+		font-size: 14px;
+		align-self: center;
+	}
+
+	#game-controls {
+		flex: 1 1 auto;
+		min-width: 0;
+		gap: 4px;
+		margin-right: 0;
+	}
+
+	#game-controls .toolbar-button {
+		flex: 1 1 0;
+		min-width: 0;
+		height: 36px;
+		min-height: 36px;
+		padding: 4px 2px;
+		font-size: 12px;
+		line-height: 1.25;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	#game-controls .inventory-button { flex-grow: 1.35; }
+	#game-controls .save-quit-button { flex-grow: 1.5; }
+
+	#fullscreen-button {
+		min-width: 38px;
+		height: 36px;
+		min-height: 36px;
+		padding: 4px 0;
+		font-size: 15px;
+		line-height: 1.25;
+	}
+
+	#seed-display {
+		order: 4;
+		flex: 1 1 auto;
+		min-width: 0;
+		font-size: 12px;
+		align-self: center;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	#copy-seed-link {
+		order: 4;
+		min-height: 32px;
+		padding: 3px 8px;
+		font-size: 12px;
+	}
+
+	#install-wrap {
+		order: 5;
+		flex: 1.7 1 40%;
+		min-width: 0;
+	}
+
+	#export-saves,
+	#import-saves {
+		order: 6;
+		flex: 1 1 22%;
+		min-width: 0;
+	}
+
+	#install-button,
+	#export-saves,
+	#import-saves {
+		height: 36px;
+		min-height: 36px;
+		padding: 4px 4px;
+		font-size: 12px;
+		line-height: 1.25;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	#install-button {
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+
+	#install-dismiss {
+		min-width: 30px;
+		height: 36px;
+		min-height: 36px;
+		padding: 4px 0;
+		font-size: 14px;
+	}
+
+	#sync-area {
+		gap: 5px;
+		font-size: 12px;
+	}
+
+	#sync-status {
+		font-size: 12px;
+		line-height: 1.35;
+	}
+
+	#toolbar-status {
+		order: 11;
+		font-size: 12px;
+		min-height: 0;
+		line-height: 1.35;
+	}
+
+	/* Stage: terminal dominant, map a collapsible strip under
+	   it, pad one compact row under the strip. */
+	#stage {
+		gap: 6px;
+	}
+
+	#terminal {
+		padding: 10px 11px;
+		font-size: 14px;
+		line-height: 1.45;
+	}
+
+	#map-panel {
+		max-height: 24dvh;
+		padding: 6px 8px;
+	}
+
+	.map-header {
+		gap: 6px;
+		margin-bottom: 5px;
+	}
+
+	.map-title {
+		font-size: 13px;
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.map-toggle {
+		min-height: 32px;
+		padding: 3px 10px;
+		font-size: 12px;
+	}
+
+	#map-panel.map-collapsed {
+		padding: 4px 8px;
+	}
+
+	.map-grid {
+		gap: 3px;
+	}
+
+	.map-cell {
+		min-height: 34px;
+		padding: 2px 1px;
+	}
+
+	.map-cell-icon { font-size: 15px; }
+	.map-cell-current .map-cell-icon { font-size: 17px; }
+	.map-cell-label { font-size: 9px; }
+
+	/* One-row pad: W N @/back S E. Same five buttons, a third
+	   of the height of the 3x3 block it replaces in portrait. */
+	#direction-pad {
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+		gap: 5px;
+		padding: 5px;
+	}
+
+	.pad-spacer {
+		display: none;
+	}
+
+	.pad-west { order: 1; }
+	.pad-north { order: 2; }
+	.pad-back { order: 3; }
+	.pad-south { order: 4; }
+	.pad-east { order: 5; }
+
+	.pad-button {
+		min-height: 40px;
+		padding: 2px 0;
+		font-size: 14px;
+	}
+
+	.pad-back:not(:disabled) {
+		font-size: 12px;
+	}
+
+	/* Core grid 6x2 (was 4x3), context strip capped + scrolls. */
+	#actions {
+		gap: 5px;
+		padding: 0;
+		min-height: 0;
+	}
+
+	.core-actions {
+		grid-template-columns: repeat(6, minmax(0, 1fr));
+		gap: 5px;
+	}
+
+	.core-button {
+		min-height: 38px;
+		padding: 2px 0;
+		font-size: 11.5px;
+		line-height: 1.15;
+		letter-spacing: -0.03em;
+	}
+
+	.context-actions {
+		min-height: 38px;
+		max-height: 84px;
+		gap: 5px;
+		padding: 1px;
+		overflow-y: auto;
+	}
+
+	.context-actions .action-button {
+		flex: 1 1 22%;
+		min-width: 0;
+		min-height: 36px;
+		padding: 4px 6px;
+		font-size: 13px;
+	}
+
+	.context-actions .continue-button {
+		flex-basis: 100%;
+		min-height: 42px;
+		font-size: 15px;
+	}
+
+	#clickable-panel {
+		max-height: 26dvh;
+		padding: 8px;
+	}
+
+	.clickable-row {
+		min-height: 40px;
+		padding: 6px 8px;
+		font-size: 13.5px;
+	}
+
+	/* Input: 44px, 16px text so iOS never zooms on focus. */
+	#input-form {
+		gap: 6px;
+	}
+
+	#input-form .prompt {
+		font-size: 15px;
+	}
+
+	#command-input {
+		min-height: 44px;
+		padding: 8px 10px;
+	}
+
+	#send-button {
+		min-height: 44px;
+		min-width: 58px;
+		padding: 6px 10px;
+		font-size: 14px;
+	}
+
+	/* Overlays in px too, so a large root font cannot blow
+	   the sheet/popup off a phone screen. */
+	.paper { font-size: 20px; }
+	.sheet-name { font-size: 34px; }
+	.sheet-identity { font-size: 22px; }
+	.sheet-details { font-size: 18px; }
+	.inventory-paper { font-size: 18px; }
+	.inventory-name { font-size: 28px; }
+
+	.popup-dialog { padding: 12px; }
+	.popup-title { font-size: 17px; }
+	.popup-choices { max-height: 52dvh; }
+	.popup-choice {
+		min-height: 42px;
+		padding: 7px 10px;
+		font-size: 14px;
+	}
+	.popup-free-input { min-height: 44px; }
+	.popup-free-send,
+	.popup-cancel { min-height: 44px; }
+
+	.sync-conflict-dialog {
+		padding: 14px;
+		font-size: 14px;
+	}
+	.sync-conflict-button { min-height: 44px; }
+
+	#install-sheet {
+		font-size: 15px;
+	}
+}
+
+/* Short landscape (phones on their side): no portrait stack and
+   no desktop layout either -- the old width-only query left
+   844x390 in desktop mode, where toolbar + 6x2 grid + context +
+   input overflowed 390px of height and overlapped. Here: one
+   toolbar row, terminal left with map+pad in a right rail,
+   core verbs in a single row of 12, context, input. */
+@media (orientation: landscape) and (max-height: 500px) {
+	body {
+		max-width: none;
+		padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+			max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+		gap: 6px;
+	}
+
+	#toolbar {
+		flex-wrap: wrap;
+		gap: 5px;
+		min-width: 0;
+	}
+
+	#toolbar > * {
+		min-width: 0;
+	}
+
+	#toolbar .game-name {
+		font-size: 13px;
+		align-self: center;
+	}
+
+	#game-controls {
+		flex: 0 0 auto;
+		gap: 4px;
+		margin-right: 0;
+	}
+
+	#game-controls .toolbar-button {
+		height: 34px;
+		min-height: 34px;
+		padding: 3px 8px;
+		font-size: 12px;
+		line-height: 1.25;
+		white-space: nowrap;
+	}
+
+	#fullscreen-button {
+		min-width: 36px;
+		height: 34px;
+		min-height: 34px;
+		padding: 3px 0;
+		font-size: 14px;
+	}
+
+	#seed-display {
+		max-width: 130px;
+		font-size: 11px;
+		align-self: center;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	#copy-seed-link {
+		min-height: 30px;
+		padding: 2px 7px;
+		font-size: 11px;
+		white-space: nowrap;
+	}
+
+	#install-wrap {
+		flex: 0 1 auto;
+	}
+
+	#install-button,
+	#export-saves,
+	#import-saves {
+		flex: 0 1 auto;
+		min-width: 0;
+		height: 34px;
+		min-height: 34px;
+		padding: 3px 7px;
+		font-size: 11.5px;
+		line-height: 1.25;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	#install-button {
+		flex: 1 1 auto;
+	}
+
+	#install-dismiss {
+		min-width: 28px;
+		height: 34px;
+		min-height: 34px;
+		padding: 3px 0;
+	}
+
+	/* Sync line: a slim second row at the title (guest
+	   sign-up/log-in links stay reachable); hidden in game. */
+	#sync-area {
+		order: 10;
+		flex: 1 1 100%;
+		flex-wrap: nowrap;
+		min-width: 0;
+		gap: 5px;
+	}
+
+	#sync-status {
+		font-size: 11.5px;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	#toolbar-status {
+		flex-basis: auto;
+		font-size: 11.5px;
+		min-height: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	#toolbar-status:empty {
+		display: none;
+	}
+
+	/* Terminal left, map over pad in the right rail. */
+	#stage {
+		grid-template-columns: minmax(0, 1fr) 188px;
+		grid-template-rows: minmax(0, 1fr) auto;
+		grid-template-areas:
+			"terminal map"
+			"terminal pad";
+		gap: 6px;
+	}
+
+	#terminal {
+		padding: 9px 11px;
+		font-size: 14px;
+		line-height: 1.45;
+	}
+
+	#map-panel {
+		max-height: none;
+		padding: 6px 8px;
+	}
+
+	.map-header {
+		gap: 6px;
+		margin-bottom: 5px;
+	}
+
+	.map-title {
+		font-size: 12.5px;
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.map-toggle {
+		min-height: 30px;
+		padding: 2px 8px;
+		font-size: 11.5px;
+	}
+
+	.map-collapsed .map-header {
+		writing-mode: horizontal-tb;
+	}
+
+	.map-cell {
+		min-height: 30px;
+		padding: 2px 1px;
+	}
+
+	.map-cell-icon { font-size: 14px; }
+	.map-cell-current .map-cell-icon { font-size: 16px; }
+	.map-cell-label { font-size: 9px; }
+
+	.map-here {
+		display: none;
+	}
+
+	#direction-pad {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 4px;
+		padding: 5px;
+	}
+
+	.pad-spacer {
+		display: block;
+	}
+
+	.pad-west { order: 0; }
+	.pad-north { order: 0; }
+	.pad-back { order: 0; }
+	.pad-south { order: 0; }
+	.pad-east { order: 0; }
+
+	.pad-button {
+		min-height: 34px;
+		padding: 2px 0;
+		font-size: 13px;
+	}
+
+	#actions {
+		gap: 4px;
+		padding: 0;
+		min-height: 0;
+	}
+
+	.core-actions {
+		grid-template-columns: repeat(12, minmax(0, 1fr));
+		gap: 4px;
+	}
+
+	.core-button {
+		min-height: 34px;
+		padding: 2px 0;
+		font-size: 11.5px;
+		line-height: 1.15;
+		letter-spacing: -0.03em;
+	}
+
+	.context-actions {
+		min-height: 34px;
+		max-height: 68px;
+		gap: 4px;
+		padding: 1px;
+		flex-wrap: wrap;
+		overflow-x: hidden;
+		overflow-y: auto;
+	}
+
+	.context-actions .action-button {
+		flex: 1 1 18%;
+		min-width: 0;
+		min-height: 32px;
+		padding: 3px 6px;
+		font-size: 12.5px;
+	}
+
+	.context-actions .continue-button {
+		flex-basis: 100%;
+		min-height: 36px;
+		font-size: 14px;
+	}
+
+	#clickable-panel {
+		max-height: 32dvh;
+		padding: 7px 8px;
+	}
+
+	.clickable-row {
+		min-height: 38px;
+		padding: 5px 8px;
+		font-size: 13px;
+	}
+
+	#input-form {
+		gap: 6px;
+	}
+
+	#command-input {
+		min-height: 42px;
+		padding: 7px 10px;
+	}
+
+	#send-button {
+		min-height: 42px;
+		min-width: 56px;
+		padding: 5px 10px;
+		font-size: 14px;
+	}
+
+	.popup-choices { max-height: 56dvh; }
+	.popup-choice {
+		min-height: 40px;
+		font-size: 14px;
+	}
+}
+
+@media (max-width: 25rem) {
+	#game-controls .toolbar-button {
+		font-size: 11.5px;
+	}
+
+	#install-button,
+	#export-saves,
+	#import-saves {
+		font-size: 11.5px;
+	}
+}
+
+.map-kind-rooftop .map-cell-icon { color: #7be0ff; }
+
+/* Map hidden (show_map off): the tiny paper sheet takes the map's
+   slot full-time. It inherits #map-panel's grid area, so desktop
+   right rail, mobile portrait strip (22dvh cap above), and
+   landscape rail all apply unchanged; only the paper shrinks.
+   NOTE for CSS merge: mobile worker owns layout tweaks. */
+#map-panel.sheet-panel .map-header {
+	justify-content: flex-end;
+	margin-bottom: 0.3rem;
+}
+
+#map-panel.sheet-panel .inventory-paper {
+	font-size: 1rem;
+	padding: 0.8rem 0.75rem 0.7rem;
+}
+
+#map-panel.sheet-panel .inventory-name {
+	font-size: 1.45rem;
+}
+
+#map-panel.sheet-panel .inventory-identity {
+	font-size: 1rem;
+}
+
+#map-panel.sheet-panel .sheet-figure {
+	width: 4.6rem;
+}
+
+@media (max-width: 48rem) {
+	/* Portrait strip: figure + vitals side by side so the tiny
+	   sheet fits the map strip's height; slots scroll with panel. */
+	#map-panel.sheet-panel .inventory-paper {
+		font-size: 0.92rem;
+		padding: 0.6rem 0.6rem 0.55rem;
+	}
+
+	#map-panel.sheet-panel .sheet-figure {
+		width: 3.4rem;
+		float: right;
+		margin: 0 0 0.3rem 0.6rem;
+	}
+
+	#map-panel.sheet-panel .inventory-name {
+		font-size: 1.2rem;
+		text-align: left;
+	}
+
+	#map-panel.sheet-panel .inventory-identity {
+		text-align: left;
+	}
+}
+
+@media (max-height: 30rem) and (orientation: landscape) {
+	/* Landscape rail: keep the sheet compact and scrollable in
+	   the right column beside the terminal. */
+	#map-panel.sheet-panel .inventory-paper {
+		font-size: 0.92rem;
+		padding: 0.6rem 0.6rem 0.55rem;
+	}
+
+	#map-panel.sheet-panel .sheet-figure {
+		width: 3.6rem;
+	}
+}
+
+/* Map/figure toggle: one button, same top-right spot overlaying
+   the panel in both modes ("Hide map" over the map, "Show map"
+   over the paper sheet), stable on desktop rail and mobile
+   strip/rail alike. The header row stays in flow only to reserve
+   title space; the button itself is absolutely positioned. */
+#map-panel {
+	position: relative;
+}
+
+#map-panel .map-header {
+	min-height: 2.75rem;
+	padding-right: 7.5rem;
+}
+
+#map-panel.sheet-panel .map-header {
+	/* No reserved row over the sheet: the toggle floats on the
+	   paper's top-right corner. */
+	min-height: 0;
+	margin-bottom: 0;
+	padding-right: 0;
+}
+
+#map-panel .map-toggle {
+	position: absolute;
+	top: 0.5rem;
+	right: 0.5rem;
+	z-index: 3;
+	background: var(--panel);
+	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+#map-panel.sheet-panel .inventory-name,
+#map-panel.sheet-panel .inventory-identity {
+	padding-right: 5.5rem;
 }

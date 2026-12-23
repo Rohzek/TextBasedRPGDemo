@@ -32,6 +32,12 @@ export class RunSave
 	public seed = 0;
 	public floor = 0;
 	public bossDefeated = false;
+	/**
+	 * Run committed (left the floor-1 entrance room; door
+	 * slammed). Absent in older run saves: migrated true unless
+	 * still standing uncommitted in the entrance.
+	 */
+	public committed = false;
 	public currentRoomId = 0;
 	public previousRoomId = 0;
 	/** Direction the player entered the current room from, or null. */
@@ -45,7 +51,8 @@ export class RunSave
 
 	public static of(character: Character, dungeon: Dungeon, currentRoomId: number,
 		previousRoomId: number, bossDefeated: boolean,
-		enteredFrom: Direction | null = null): RunSave
+		enteredFrom: Direction | null = null,
+		committed = false): RunSave
 	{
 		const run = new RunSave();
 		run.seed = dungeon.seed;
@@ -54,6 +61,7 @@ export class RunSave
 		run.currentRoomId = currentRoomId;
 		run.previousRoomId = previousRoomId;
 		run.enteredFrom = enteredFrom;
+		run.committed = committed || dungeon.floor > 1;
 		run.character = character;
 		run.dungeon = dungeon;
 		return run;
@@ -110,6 +118,7 @@ export class RunSave
 			seed: this.seed,
 			floor: this.floor,
 			boss_defeated: this.bossDefeated,
+			committed: this.committed,
 			current_room: this.currentRoomId,
 			previous_room: this.previousRoomId,
 			entered_from: this.enteredFrom == null ? null : enumName(this.enteredFrom),
@@ -134,6 +143,11 @@ export class RunSave
 			run.enteredFrom = entered == null ? null : directionValueOf(entered);
 			run.character = Load.fromJson(JSON.stringify(json["character"]))!;
 			run.dungeon = RunSave.dungeonFromJson(asObject(json["dungeon"]));
+			run.committed = has(json, "committed")
+				? asBoolean(json["committed"])
+				: run.floor > 1 || run.currentRoomId !== run.dungeon.startId
+					|| run.dungeon.rooms.some((room) => room.visited
+						&& room.id !== run.dungeon.startId);
 			if (run.character == null || run.dungeon == null
 				|| run.dungeon.room(run.currentRoomId) == null)
 			{

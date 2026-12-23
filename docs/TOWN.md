@@ -1,4 +1,4 @@
-# The town (0.4.0-alpha)
+# The town (0.4.1-alpha)
 
 The town is a persistent mini-dungeon of eleven tiles, saved in
 `town.json` next to the jar. It survives characters, runs, and deaths.
@@ -330,3 +330,44 @@ helping people, not by farming. Full rules and veto points:
 [docs/QUESTS.md](QUESTS.md). Town save is v5; older towns migrate
 in place (fresh board, Skye alive with one potion, everything
 else untouched).
+
+## Rooftops and town animals (town save v7)
+
+Five buildings are climbable -- Rose's Shop, Erika's Inn,
+Elior's Bank, Ali's Spell Shop, and the Market Stalls (their
+awnings) -- via `climb up` / `climb down` typed commands or the
+matching buttons. Each roof is its own tile sharing the
+building's map cell: the map icon gains a `^` and an up/down
+exit once discovered, and standing on a roof labels the cell
+with the rooftop name. The church roof is steep slate under a
+spire and cannot be climbed; trying gets a flavor refusal
+(Mousey: "No."). Lamp stays at street level by design -- he
+watches the rooftops from below and is the best cat-clue
+source for a rooftop hiding spot.
+
+`search` on a roof finds one finite, seeded thing per roof per
+Rose-restock cycle: bird-dropped coins (3-18 cp, 0-2 sp, exact
+denominations), a kid's forgotten small item (cheese, dried
+fruit, chalk, candle, ball bearings, rations), or both.
+Re-searching the same cycle finds pigeons; Rose's restock
+(every 2 completed runs or 2 new characters) refreshes every
+roof. Searched state persists in the town save (v7:
+`rooftop_searched`); older towns migrate in place.
+
+One or two named animals are out in town at a time. Major, the
+grey tabby alley cat, is the permanent regular -- he is the
+decoy alley cat, named, owned by nobody officially, and
+explicitly not anybody's lost quest cat. One guest (Stella,
+Winnie, Lugnut, Simba, Kovu, Biscuit, Captain -- cats and dogs
+with personalities, owners, and favorite spots; cats include
+rooftops, dogs stay street-level) rotates: owners reclaim
+them, another escapes, on every completed run, every genuinely
+new character, and every 18 town steps of passing time. The
+pattern keeps 1-2 animals out and never repeats the same guest
+twice in a row; rotation news rides along with the next tile
+description. `pet <name>` (button or typed; bare `pet` and
+species work too) raises affection at most once per animal per
+character per rotation -- petting is for joy, not farming --
+with lines that warm as affection grows. Animal state and
+per-character affection persist in the town save (v7:
+`animals`).
