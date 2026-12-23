@@ -12,10 +12,14 @@
 <body data-screen="title">
 	<header id="toolbar">
 		<span class="game-name">RPG</span>
-		<!-- Fixed top-bar trio (ui/TerminalIO.ts): always present in
-		     this order/position, disabled when not valid here. -->
+		<!-- Fixed top-bar quartet (ui/TerminalIO.ts): always present
+		     in this order/position, disabled when not valid here, so
+		     no neighbour shifts. Quests is the stable quest slot:
+		     it opens the quest popup (board postings to accept at
+		     the gate, turn-ins at the giver, quest log). -->
 		<span id="game-controls">
 			<button type="button" class="toolbar-button sheet-button" id="sheet-button" disabled>Sheet</button>
+			<button type="button" class="toolbar-button quests-button" id="quests-button" disabled>quests</button>
 			<button type="button" class="toolbar-button inventory-button" id="inventory-button" disabled>inventory</button>
 			<button type="button" class="toolbar-button save-quit-button" id="save-quit-button" disabled>save &amp; quit</button>
 		</span>

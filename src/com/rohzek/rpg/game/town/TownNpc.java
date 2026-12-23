@@ -85,7 +85,20 @@ public enum TownNpc
 			new int[] { 11, 13, 12, 10, 9, 15 }, 9,
 			"Lamp was a bard once, and on good nights still is. The town "
 					+ "keeps him the way it keeps the well: mostly by not "
-					+ "thinking about it.");
+					+ "thinking about it."),
+	// Skye has no building either: they keep a blanket stall at the
+	// town gate, beside the dungeon stairs, and -- mid-run -- at the
+	// dungeon entrance room, where returning to them never ends the
+	// run. They recover what dead characters carried and sell it
+	// back to whoever comes next. They/them, always.
+	SKYE("Skye", "the Recovery Broker", "Half-Elf", "Ranger", 5, 40, 300, "Scimitar",
+			new String[] { "Studded Leather Breastplate", "Studded Leather Greaves",
+					"Studded Leather Boots" },
+			"Leather Buckler", new String[] { "Ledger of the Fallen", "Small Potion of Healing" },
+			new int[] { 13, 17, 14, 13, 16, 14 }, 15,
+			"Skye goes down after the fighting stops and brings back what "
+					+ "the dead were carrying. They keep a ledger of the fallen, "
+					+ "price everything at a markup, and never, ever guess at a name.");
 
 	public final String name;
 	public final String title;
@@ -132,6 +145,17 @@ public enum TownNpc
 		return name + " " + title;
 	}
 
+	/** Pronouns, for sheets and dialogue. Skye is they/them, always. */
+	public String pronouns()
+	{
+		return switch (this)
+		{
+		case ROSE, ERIKA, MOUSEY -> "she/her";
+		case ELIOR, ALI, LAMP -> "he/him";
+		case SKYE -> "they/them";
+		};
+	}
+
 	/** 5e alignment. Erika is Lawful Good -- a paladin whose oath holds. */
 	public String alignment()
 	{
@@ -143,6 +167,7 @@ public enum TownNpc
 		case ALI -> "Neutral Good";
 		case MOUSEY -> "Lawful Good";
 		case LAMP -> "Chaotic Neutral";
+		case SKYE -> "True Neutral";
 		};
 	}
 
@@ -252,6 +277,7 @@ public enum TownNpc
 		}
 		sheet.append("\nWearing: ").append(String.join(", ", gearNames()));
 		sheet.append("\n").append(abilitiesText());
+		sheet.append("\nPronouns: ").append(pronouns());
 		sheet.append("\nOpinion of you: ").append(Town.opinionLabel(opinion));
 		sheet.append("\n").append(blurb);
 		return sheet.toString();
@@ -273,6 +299,7 @@ public enum TownNpc
 		sheet.carriedNames = new ArrayList<>(List.of(carriedNames));
 		sheet.stats = stats.clone();
 		sheet.alignment = alignment();
+		sheet.pronouns = pronouns();
 		sheet.stealDc = stealDc;
 		sheet.blurb = blurb;
 		return sheet;

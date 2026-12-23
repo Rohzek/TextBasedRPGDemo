@@ -35,7 +35,7 @@ import com.rohzek.rpg.util.Typewriter;
 public class RPGGame
 {
 	public static final String GAME_NAME = "RPG";
-	public static final String VERSION = "0.3.0-alpha";
+	public static final String VERSION = "0.4.0-alpha";
 
 	private static GameIO io = new ConsoleIO();
 

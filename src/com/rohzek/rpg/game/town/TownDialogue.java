@@ -179,7 +179,7 @@ public final class TownDialogue
 	{
 		if (npc.ordinal() >= LINES.length)
 		{
-			// Ali and Mousey: fourth-wall aware, character by name.
+			// Ali, Mousey, Lamp, Skye: fourth-wall aware, by name.
 			String text = switch (npc)
 			{
 			case ALI -> switch (situation)
@@ -220,6 +220,22 @@ public final class TownDialogue
 			default -> "\"{name}! Sit, sit. Mind the bottle. I was a bard once, "
 					+ "you know. Still am, on the good nights. Spare a coin, and "
 					+ "I'll tell you something true.\"";
+			};
+			case SKYE -> switch (situation)
+			{
+			case CAUGHT_STEALING -> "\"Hands off the blanket, {name}. I inventory "
+					+ "corpses for a living. I will notice a thief.\"";
+			case DEFUSED -> "\"Fine, {name}. Scimitar down. Prices up. "
+					+ "The ledger records both.\"";
+			case DEAD_PLACE -> "The blanket at the gate is empty. Skye is gone, "
+					+ "and nobody recovers the fallen anymore.";
+			case LOW_OPINION -> "\"{name}. Prices reflect recent events. "
+					+ "Recovery is risky; so is trusting you.\"";
+			case NEW_FACE_AFTER_DEATH -> "\"Well, {name}. {lastDeath} came down "
+					+ "these stairs with a full pack. Some of it came back up. "
+					+ "It's on the blanket, priced.\"";
+			default -> "\"{name}. Skye. I keep the blanket by the stairs -- "
+					+ "what comes back up, and what it costs to have it back.\"";
 			};
 			default -> "\"{name}.\"";
 			};

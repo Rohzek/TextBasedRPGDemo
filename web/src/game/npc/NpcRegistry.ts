@@ -262,6 +262,7 @@ export class NpcRegistry
 		json["class_title"] = sheet.classTitle();
 		json["level"] = sheet.level;
 		json["alignment"] = sheet.alignment;
+		json["pronouns"] = sheet.pronouns;
 		json["stats"] = stats;
 		json["hp"] = record.currentHp;
 		json["max_hp"] = sheet.maxHp;
@@ -320,6 +321,7 @@ export class NpcRegistry
 			sheet.className = NpcRegistry.str(json, "class") as string;
 			sheet.level = NpcRegistry.integer(json, "level", 1);
 			sheet.alignment = NpcRegistry.str(json, "alignment") as string;
+		sheet.pronouns = NpcRegistry.str(json, "pronouns") ?? "";
 			if (typeof json["stats"] === "object" && json["stats"] !== null)
 			{
 				const stats = json["stats"] as Record<string, unknown>;

@@ -10,17 +10,20 @@ homes in mind:
 2. **A web version** — planned as a TypeScript port playable in the browser
    on [rohzek.com](https://rohzek.com). See [docs/WEB_PORT.md](docs/WEB_PORT.md).
 
-As of 0.3.0-alpha the dungeon is playable: character generation (race, age,
+As of 0.4.0-alpha the dungeon is playable: character generation (race, age,
 any of the twelve 5e classes, god, alignment, languages, and ability
 scores you place yourself), a persistent town with its own generated
 name that you walk around tile by tile (Rose the Merchant, Elior the
 Banker, Erika the Innkeeper, Ali the Spell Merchant, and Mousey the
-Cleric -- who remember every character you've ever been), and randomly
+Cleric, Lamp the Drunk, and Skye the Recovery Broker -- who remember
+every character you've ever been), bounty-board quests at the town
+gate, bank interest per floor cleared, and randomly
 generated dungeon floors you explore Zork-style -- rooms with
 descriptions, hidden loot, feature interactions, NPCs, and a boss guarding
 the way out. The original combat test loop is still there behind
 `--combat-test`. See [docs/TOWN.md](docs/TOWN.md) for the town, currency,
-and NPC rules.
+and NPC rules, and [docs/QUESTS.md](docs/QUESTS.md) for quests, Skye,
+and bank interest.
 
 ## Play (downloadable)
 

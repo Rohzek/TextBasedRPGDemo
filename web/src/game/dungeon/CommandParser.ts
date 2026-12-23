@@ -51,6 +51,21 @@ export class CommandParser {
       return new CommandParser.Command(CommandParser.Type.MAP, "", null);
     }
 
+    // Quest journal / board commands work in the dungeon too;
+    // accept is town-only, turn-in reaches Skye at the entrance.
+    if (
+      text === "quests" || text === "journal" || text === "quest log"
+      || text === "quest" || text.startsWith("accept ") || text === "accept"
+      || text.startsWith("abandon ") || text === "abandon"
+      || text.startsWith("turn in ") || text === "turn in"
+      || text.startsWith("turnin ") || text === "turnin"
+    ) {
+      return new CommandParser.Command(CommandParser.Type.QUESTS, text, null);
+    }
+    if (verb === "buy" || text === "buyback" || text === "skye") {
+      return new CommandParser.Command(CommandParser.Type.BUY, text, null);
+    }
+
     if (text === "recover" || text === "arcane recovery") {
       return new CommandParser.Command(CommandParser.Type.RECOVER, "", null);
     }
@@ -223,6 +238,8 @@ export namespace CommandParser {
     HEAL = "HEAL",
     CAST = "CAST",
     MAP = "MAP",
+    QUESTS = "QUESTS",
+    BUY = "BUY",
     UNKNOWN = "UNKNOWN",
     EMPTY = "EMPTY",
   }

@@ -47,6 +47,8 @@ export class NpcSheet
 	/** STR DEX CON INT WIS CHA */
 	public stats: number[] = [0, 0, 0, 0, 0, 0];
 	public alignment = "";
+	/** Pronouns ("they/them" for Skye); empty when unspecified. */
+	public pronouns = "";
 	public stealDc = 0;
 	public blurb = "";
 
@@ -375,6 +377,9 @@ export class NpcSheet
 		sheet += "\nWearing: " + this.gearNames().join(", ");
 		sheet += "\n" + Proficiencies.describe(this.className);
 		sheet += "\n" + this.abilitiesText();
+		if (this.pronouns !== "") {
+			sheet += "\nPronouns: " + this.pronouns;
+		}
 		sheet += "\nOpinion of you: " + NpcSheet.opinionLabel(opinion);
 		if (this.blurb.trim() !== "")
 		{

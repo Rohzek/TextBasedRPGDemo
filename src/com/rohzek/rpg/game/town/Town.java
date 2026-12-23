@@ -23,6 +23,7 @@ import com.rohzek.rpg.game.character.Money;
 import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.game.npc.NpcRegistry;
+import com.rohzek.rpg.game.quest.Quests;
 import com.rohzek.rpg.util.AppPaths;
 import com.rohzek.rpg.util.Rng;
 
@@ -64,9 +65,14 @@ public class Town
 	 * not the save, so a v1 town migrates by simply loading: stock,
 	 * opinions, deaths, and loot pools are untouched, dead NPCs stay
 	 * dead, and living NPCs pick up the new sheet (current HP clamped
-	 * to the new maximum).
+	 * to the new maximum). v4: dialogue state. v5: bounty-board
+	 * quests (postings, active quests with progress, completion
+	 * counts, small-opinion record) and Skye the Recovery Broker
+	 * (buyback stock, till, whose loot it is). Older towns migrate
+	 * in place: a fresh board is posted and Skye's blanket holds
+	 * one lesser potion until somebody dies.
 	 */
-	public static final int VERSION = 4;
+	public static final int VERSION = 5;
 	public static final int BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp, once ever
 	public static final int INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
 
@@ -76,7 +82,8 @@ public class Town
 			// Tier 1: opening stock. Basics, finite.
 			{ { "Lesser Potion of Healing", 10 }, { "Lesser Potion of Mana", 10 },
 					{ "Dagger", 3 }, { "Shortsword", 2 }, { "Leather Breastplate", 1 },
-					{ "Leather Greaves", 1 }, { "Leather Helmet", 1 }, { "Wooden Buckler", 2 } },
+					{ "Leather Greaves", 1 }, { "Leather Helmet", 1 }, { "Wooden Buckler", 2 },
+					{ "Bottle of Cheap Wine", 3 } },
 			// Tier 2: after the town's first boss falls.
 			{ { "Small Potion of Healing", 10 }, { "Lesser Potion of Healing", 10 },
 					{ "Small Potion of Mana", 5 }, { "Longsword", 1 }, { "Mace", 1 },
@@ -143,6 +150,13 @@ public class Town
 	// Elior's bank.
 	public boolean bankAccountOpen = false;
 	public Coins bankBalance = new Coins();
+	/**
+	 * Bank interest paid while delving, not yet announced on return
+	 * to town (copper). Persisted so a death or quit cannot lose
+	 * or double the notice; the interest itself is already in the
+	 * balance. See docs/QUESTS.md.
+	 */
+	public int pendingBankInterestCopper = 0;
 	/** Elior's own coin stock, swapped against for conversions/change. */
 	public Coins bankReserve = new Coins(500, 200, 50, 50, 5);
 
@@ -218,6 +232,27 @@ public class Town
 	/** Best bosses-beaten count of any character the town has seen. */
 	public int townBossesBeaten = 0;
 
+	// Bounty board (v5): postings, active quests, completion counts
+	// (opinion diminishing), board serial (seeded generation), and
+	// the small-opinion anti-farm record. See game/quest/Quests.
+	public final List<Quests.Quest> questBoard = new ArrayList<>();
+	public final List<Quests.Quest> activeQuests = new ArrayList<>();
+	public final Map<String, Integer> questCompletions = new LinkedHashMap<>();
+	public int questSerial = 0;
+	public final List<String> smallOpinionSeen = new ArrayList<>();
+
+	/**
+	 * Skye the Recovery Broker (v5): finite buyback stock -- before
+	 * any death, a single lesser potion; after a death, whatever the
+	 * dead character carried (pack + equipped, quest items excluded)
+	 * plus one lesser potion, replacing unsold prior stock. The dead
+	 * character's coins are Skye's finder's fee, into the till.
+	 * Inn storage and the bank are never touched.
+	 */
+	public final List<String> skyeStock = new ArrayList<>(List.of("Lesser Potion of Healing"));
+	public String skyeStockFrom = "";
+	public Coins skyeTill = new Coins(50, 30, 5, 10, 0);
+
 	public static class NpcState
 	{
 		public boolean alive = true;
@@ -257,6 +292,7 @@ public class Town
 		deliverShipmentsUpTo(1);
 		deliverAliShipmentsUpTo(1);
 		this.gravestones.addAll(randomGravestones(this.name));
+		Quests.ensureBoard(this);
 	}
 
 	/** Seeded random old stones for a fresh town. */
@@ -497,6 +533,8 @@ public class Town
 		int before = this.shipmentsDelivered;
 		deliverShipmentsUpTo(1 + bossesBeaten);
 		deliverAliShipmentsUpTo(1 + bossesBeaten);
+		// Boss milestone: the board rerolls its unaccepted postings.
+		Quests.refreshBoard(this);
 		return this.shipmentsDelivered > before;
 	}
 
@@ -694,6 +732,11 @@ public class Town
 		{
 			return "\"You'd have to unequip that first, " + character.name + ".\"";
 		}
+		if (Quests.isQuestItem(item.name))
+		{
+			return "\"That is spoken for, " + character.name + " -- board work. "
+					+ "I don't buy quest items, and you don't want to explain selling one.\"";
+		}
 		int price = sellPriceCopper(item);
 		Coins purse = character.inventory.coins();
 		Coins.Transaction transaction = Coins.payout(this.roseTill, purse, price);
@@ -706,9 +749,172 @@ public class Town
 		character.inventory.items.remove(item);
 		this.roseStock.merge(item.name, 1, Integer::sum);
 		noteStockPeak(this.roseStock, this.roseStockMax, item.name);
-		return "You sell the " + item.name + " for " + Money.describeCopper(price) + ". "
-				+ transaction.describe("Rose pays") + " Purse: "
+		String message = "You sell the " + item.name + " for " + Money.describeCopper(price)
+				+ ". " + transaction.describe("Rose pays") + " Purse: "
 				+ Money.describePurse(character.inventory) + ".";
+		// A rare find (10 gp+) warms Rose, capped per character.
+		if (item.value >= 10.0
+				&& Quests.smallOpinion(this, TownNpc.ROSE, character.name, "sell-rare", 3) > 0)
+		{
+			message += " Rose turns it over twice. \"Now that is a find, " + character.name
+					+ ".\" (Rose's opinion of " + character.name + ": "
+					+ opinionLabel(opinion(TownNpc.ROSE)) + ".)";
+		}
+		return message;
+	}
+
+	// ------------------------------------------------------------------
+	// Skye the Recovery Broker (buyback at the gate / dungeon entrance)
+	// ------------------------------------------------------------------
+
+	public boolean skyeHere(String tileId)
+	{
+		return alive(TownNpc.SKYE) && "gate".equals(tileId);
+	}
+
+	/** Buyback price: 150% of value, opinion-adjusted like any fee. */
+	public int skyePriceCopper(Item item)
+	{
+		return Math.max(1, (int) Math.ceil(
+				Money.priceCopper(item) * 1.5 * priceMultiplier(TownNpc.SKYE) - 1e-9));
+	}
+
+	/**
+	 * Restock rule: the single starter potion returns when a new run
+	 * begins and the blanket is empty. Death stock (with its own
+	 * potion) does not restock piecemeal; the next death replaces it.
+	 */
+	public void ensureSkyePotion()
+	{
+		if (alive(TownNpc.SKYE) && this.skyeStock.isEmpty())
+		{
+			this.skyeStock.add("Lesser Potion of Healing");
+			this.skyeStockFrom = "";
+		}
+	}
+
+	/**
+	 * A character died: Skye recovers what they carried -- pack and
+	 * equipped, quest items excluded (those return to the board with
+	 * their quest) -- and stocks it at a markup, replacing unsold
+	 * prior stock, plus one lesser potion. Their coins are Skye's
+	 * finder's fee. No Skye, no recovery: the loot is simply gone.
+	 */
+	public void stockSkyeFromDeath(Character dead)
+	{
+		if (!alive(TownNpc.SKYE))
+		{
+			return;
+		}
+		List<String> recovered = new ArrayList<>();
+		for (Item item : dead.inventory.items)
+		{
+			if (!Quests.isQuestItem(item.name))
+			{
+				recovered.add(item.name);
+			}
+		}
+		if (dead.inventory.main_hand != null && !dead.inventory.main_hand.name.isEmpty()
+				&& !Quests.isQuestItem(dead.inventory.main_hand.name))
+		{
+			recovered.add(dead.inventory.main_hand.name);
+		}
+		if (dead.inventory.off_hand != null && !dead.inventory.off_hand.name.isEmpty()
+				&& !Quests.isQuestItem(dead.inventory.off_hand.name))
+		{
+			recovered.add(dead.inventory.off_hand.name);
+		}
+		for (com.rohzek.rpg.game.items.Armor piece : dead.inventory.armor)
+		{
+			if (!Quests.isQuestItem(piece.name))
+			{
+				recovered.add(piece.name);
+			}
+		}
+		this.skyeTill.addAll(dead.inventory.coins());
+		this.skyeStock.clear();
+		this.skyeStock.addAll(recovered);
+		this.skyeStock.add("Lesser Potion of Healing");
+		this.skyeStockFrom = dead.name;
+	}
+
+	/** Buy one item back from Skye. Real coins purse -> till. */
+	public String buyFromSkye(Character character, Item item)
+	{
+		if (!alive(TownNpc.SKYE))
+		{
+			return "The blanket at the gate is empty. Skye is gone, and so is the buyback.";
+		}
+		if (!this.skyeStock.contains(item.name))
+		{
+			return "\"Not on the blanket, " + character.name + ". What you see is what "
+					+ "came back up.\"";
+		}
+		int price = skyePriceCopper(item);
+		Coins purse = character.inventory.coins();
+		if (purse.totalCopper() < price)
+		{
+			return "\"That is " + Money.describeCopper(price) + ", " + character.name
+					+ ". Recovery is not charity.\"";
+		}
+		Coins.Transaction transaction = Coins.pay(purse, this.skyeTill, price);
+		if (transaction == null)
+		{
+			return "\"I cannot make change for that, " + character.name
+					+ ". Smaller coins, or see Elior.\"";
+		}
+		character.inventory.setCoins(purse);
+		this.skyeStock.remove(item.name);
+		character.inventory.items.add(item.copy());
+		return "You buy back the " + item.name + " for " + Money.describeCopper(price)
+				+ ". " + transaction.describe("You hand over") + " Purse: "
+				+ Money.describePurse(character.inventory) + ".";
+	}
+
+	// ------------------------------------------------------------------
+	// Bank interest: 2% per boss floor cleared
+	// ------------------------------------------------------------------
+
+	/** Interest cap per floor cleared (anti-farm): 5 gp. */
+	public static final int BANK_INTEREST_CAP_COPPER = 500;
+
+	/**
+	 * Interest for one cleared floor on a balance: 2%, rounded
+	 * down to copper, minimum 1 cp once the balance reaches 50 cp,
+	 * capped per clear. Pure math, identical in both engines.
+	 */
+	public static int bankInterestFor(int balanceCopper)
+	{
+		if (balanceCopper < 50)
+		{
+			return 0;
+		}
+		return Math.min(BANK_INTEREST_CAP_COPPER,
+				Math.max(1, balanceCopper * 2 / 100));
+	}
+
+	/**
+	 * Pay one floor-clear's interest into the stored balance as
+	 * exact canonical coins. Only with an open account and a
+	 * positive balance. Returns copper paid (0 = none). The caller
+	 * (descend/leave after a boss) is the once-per-clear gate:
+	 * descending resets the boss flag and leaving ends the run,
+	 * so save/resume cannot double-pay a floor.
+	 */
+	public int payBankInterest()
+	{
+		if (!this.bankAccountOpen || this.bankBalance.totalCopper() <= 0)
+		{
+			return 0;
+		}
+		int amount = bankInterestFor(this.bankBalance.totalCopper());
+		if (amount <= 0)
+		{
+			return 0;
+		}
+		this.bankBalance.addAll(Coins.canonical(amount));
+		this.pendingBankInterestCopper += amount;
+		return amount;
 	}
 
 	// ------------------------------------------------------------------
@@ -807,6 +1013,7 @@ public class Town
 			case ALI -> this.aliTill.copy();
 			case MOUSEY -> this.churchTill.copy();
 			case LAMP -> this.lampCoins.copy();
+			case SKYE -> this.skyeTill.copy();
 			};
 			NpcRegistry.Record existing = NpcRegistry.byId(record.id);
 			if (existing != null)
@@ -897,6 +1104,7 @@ public class Town
 		json.addProperty("shipments_delivered", this.shipmentsDelivered);
 		json.addProperty("bank_account_open", this.bankAccountOpen);
 		json.add("bank_balance", coinsJson(this.bankBalance));
+		json.addProperty("bank_interest_pending", this.pendingBankInterestCopper);
 		json.add("bank_reserve", coinsJson(this.bankReserve));
 		JsonArray storage = new JsonArray();
 		for (String name : this.innStorage)
@@ -991,6 +1199,30 @@ public class Town
 			stones.add(stoneJson);
 		}
 		json.add("gravestones", stones);
+		// v5: bounty board + Skye.
+		json.add("quest_board", questsJson(this.questBoard));
+		json.add("active_quests", questsJson(this.activeQuests));
+		JsonObject completions = new JsonObject();
+		for (Map.Entry<String, Integer> entry : this.questCompletions.entrySet())
+		{
+			completions.addProperty(entry.getKey(), entry.getValue());
+		}
+		json.add("quest_completions", completions);
+		json.addProperty("quest_serial", this.questSerial);
+		JsonArray smallOpinion = new JsonArray();
+		for (String key : this.smallOpinionSeen)
+		{
+			smallOpinion.add(key);
+		}
+		json.add("small_opinion_seen", smallOpinion);
+		JsonArray skyeStockJson = new JsonArray();
+		for (String name : this.skyeStock)
+		{
+			skyeStockJson.add(name);
+		}
+		json.add("skye_stock", skyeStockJson);
+		json.addProperty("skye_stock_from", this.skyeStockFrom);
+		json.add("skye_till", coinsJson(this.skyeTill));
 		Gson gson = new GsonBuilder().setPrettyPrinting().create();
 		return gson.toJson(json);
 	}
@@ -1032,12 +1264,20 @@ public class Town
 				}
 			}
 		}
+		// v5 migration: cheap wine joined Rose's tier-1 stock (Lamp's
+		// quest). Towns that predate it get the listing once; a
+		// sold-out listing (quantity 0) is left sold out.
+		if (!town.roseStock.containsKey("Bottle of Cheap Wine"))
+		{
+			town.roseStock.put("Bottle of Cheap Wine", 3);
+		}
 		for (String name : town.roseStock.keySet())
 		{
 			noteStockPeak(town.roseStock, town.roseStockMax, name);
 		}
 		town.bankAccountOpen = json.get("bank_account_open").getAsBoolean();
 		town.bankBalance = coinsFromJson(json.getAsJsonObject("bank_balance"));
+		town.pendingBankInterestCopper = getOrZero(json, "bank_interest_pending");
 		town.bankReserve = coinsFromJson(json.getAsJsonObject("bank_reserve"));
 		town.innStorage.clear();
 		for (JsonElement element : json.getAsJsonArray("inn_storage"))
@@ -1161,6 +1401,44 @@ public class Town
 		town.lastDeathName = json.get("last_death").getAsString();
 		town.deaths = json.get("deaths").getAsInt();
 		town.townBossesBeaten = json.get("town_bosses_beaten").getAsInt();
+		// v5 migration: absent in older towns; defaults stand (fresh
+		// board posted below, Skye's single potion on the blanket).
+		town.questBoard.clear();
+		town.questBoard.addAll(questsFromJson(json, "quest_board"));
+		town.activeQuests.clear();
+		town.activeQuests.addAll(questsFromJson(json, "active_quests"));
+		if (json.has("quest_completions") && json.get("quest_completions").isJsonObject())
+		{
+			for (Map.Entry<String, JsonElement> entry : json
+					.getAsJsonObject("quest_completions").entrySet())
+			{
+				town.questCompletions.put(entry.getKey(), entry.getValue().getAsInt());
+			}
+		}
+		town.questSerial = getOrZero(json, "quest_serial");
+		if (json.has("small_opinion_seen") && json.get("small_opinion_seen").isJsonArray())
+		{
+			for (JsonElement element : json.getAsJsonArray("small_opinion_seen"))
+			{
+				town.smallOpinionSeen.add(element.getAsString());
+			}
+		}
+		if (json.has("skye_stock") && json.get("skye_stock").isJsonArray())
+		{
+			town.skyeStock.clear();
+			for (JsonElement element : json.getAsJsonArray("skye_stock"))
+			{
+				town.skyeStock.add(element.getAsString());
+			}
+			town.skyeStockFrom = stringOrEmpty(json, "skye_stock_from");
+			town.skyeTill = coinsFromJson(json.getAsJsonObject("skye_till"));
+		}
+		if (!json.has("quest_board"))
+		{
+			// Migration only: a saved board loads exactly as saved
+			// (accepting a posting leaves three up until turn-in).
+			Quests.ensureBoard(town);
+		}
 		if (json.has("gravestones") && json.get("gravestones").isJsonArray())
 		{
 			town.gravestones.clear();
@@ -1175,6 +1453,77 @@ public class Town
 			}
 		}
 		return town;
+	}
+
+	private static JsonArray questsJson(List<Quests.Quest> quests)
+	{
+		JsonArray array = new JsonArray();
+		for (Quests.Quest quest : quests)
+		{
+			JsonObject json = new JsonObject();
+			json.addProperty("id", quest.id);
+			json.addProperty("template", quest.template);
+			json.addProperty("giver", quest.giver);
+			json.addProperty("kind", quest.kind.name());
+			json.addProperty("title", quest.title);
+			json.addProperty("blurb", quest.blurb);
+			json.addProperty("target", quest.target);
+			json.addProperty("goal", quest.goal);
+			json.addProperty("progress", quest.progress);
+			json.addProperty("baseline", quest.baseline);
+			json.addProperty("reward_copper", quest.rewardCopper);
+			if (quest.rewardItem != null)
+			{
+				json.addProperty("reward_item", quest.rewardItem);
+			}
+			json.addProperty("opinion", quest.opinion);
+			json.addProperty("accepted_by", quest.acceptedBy);
+			array.add(json);
+		}
+		return array;
+	}
+
+	private static List<Quests.Quest> questsFromJson(JsonObject json, String key)
+	{
+		List<Quests.Quest> quests = new ArrayList<>();
+		if (!json.has(key) || !json.get(key).isJsonArray())
+		{
+			return quests;
+		}
+		for (JsonElement element : json.getAsJsonArray(key))
+		{
+			JsonObject questJson = element.getAsJsonObject();
+			Quests.Quest quest = new Quests.Quest();
+			quest.id = stringOrEmpty(questJson, "id");
+			quest.template = stringOrEmpty(questJson, "template");
+			quest.giver = stringOrEmpty(questJson, "giver");
+			try
+			{
+				quest.kind = Quests.Kind.valueOf(stringOrEmpty(questJson, "kind"));
+			} catch (IllegalArgumentException unknownKind)
+			{
+				continue;
+			}
+			quest.title = stringOrEmpty(questJson, "title");
+			quest.blurb = stringOrEmpty(questJson, "blurb");
+			quest.target = stringOrEmpty(questJson, "target");
+			quest.goal = Math.max(1, getOrZero(questJson, "goal"));
+			quest.progress = getOrZero(questJson, "progress");
+			quest.baseline = getOrZero(questJson, "baseline");
+			quest.rewardCopper = getOrZero(questJson, "reward_copper");
+			quest.rewardItem = questJson.has("reward_item")
+					? questJson.get("reward_item").getAsString() : null;
+			quest.opinion = getOrZero(questJson, "opinion");
+			quest.acceptedBy = stringOrEmpty(questJson, "accepted_by");
+			quests.add(quest);
+		}
+		return quests;
+	}
+
+	private static String stringOrEmpty(JsonObject json, String key)
+	{
+		JsonElement element = json.get(key);
+		return element == null || element.isJsonNull() ? "" : element.getAsString();
 	}
 
 	static JsonObject coinsJson(Coins coins)

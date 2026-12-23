@@ -26,6 +26,7 @@ import { TownConversation } from "./town/TownConversation.js";
 import { TownDialogue } from "./town/TownDialogue.js";
 import { TownMap } from "./town/TownMap.js";
 import { TownNpc } from "./town/TownNpc.js";
+import { Quests } from "./quest/Quests.js";
 import { characterSnapshot } from "./CharacterSnapshot.js";
 import type { CharacterSnapshot } from "./CharacterSnapshot.js";
 import { Combat } from "./Combat.js";
@@ -160,12 +161,80 @@ export class Game {
 			choices.push({ kind: "spell", label: spell,
 				command: "cast " + spell.toLowerCase() });
 		}
+		// Skye at the gate: person + buyback rows (kind "buyback",
+		// command is the typed 'buy <item>').
+		if (this.town().skyeHere(tile.id)) {
+			choices.push({ kind: "npc", label: TownNpc.SKYE.fullName(),
+				command: "talk to skye",
+				detail: Town.opinionLabel(this.town().opinion(TownNpc.SKYE)) });
+			for (const name of this.town().skyeStock) {
+				const item = Items.byName(name);
+				if (item != null) {
+					const price = this.town().skyePriceCopper(item);
+					const afford =
+						this.character.inventory.coins().totalCopper() >= price;
+					choices.push({ kind: "buyback", label: item.name,
+						command: "buy " + item.name.toLowerCase(),
+						detail: Money.describeCopper(price)
+							+ (this.town().skyeStockFrom === "" ? ""
+								: " -- recovered from " + this.town().skyeStockFrom),
+						disabled: !afford,
+						disabledReason: afford ? undefined : "can't afford it" });
+				}
+			}
+		}
+		// Bounty board + quest journal (kind "quest"): postings at
+		// the gate accept by number; completed quests turn in at
+		// their giver; the log is reachable everywhere.
+		Quests.refreshProgress(this.town(), this.character);
+		if (tile.id === "gate") {
+			Quests.ensureBoard(this.town());
+			this.town().questBoard.forEach((quest, i) => {
+				choices.push({ kind: "quest",
+					label: quest.title + " (" + quest.giver + ")",
+					command: "accept " + (i + 1),
+					detail: quest.progressText() + "; reward "
+						+ Money.describeCopper(quest.rewardCopper) });
+			});
+		}
+		for (const quest of this.town().activeQuests) {
+			if (quest.complete() && quest.acceptedBy === this.character.name
+				&& this.questGiverHere(quest, tile)) {
+				choices.push({ kind: "quest", label: "Turn in: " + quest.title,
+					command: "turn in " + quest.title.toLowerCase(),
+					detail: "to " + quest.giver });
+			}
+		}
+		choices.push({ kind: "quest", label: "Quest log", command: "quests",
+			detail: this.town().activeQuests.length + " active" });
 		this.io.setContextChoices?.(choices);
+	}
+
+	/** Is this quest's giver standing on this tile (Lamp/Skye rules)? */
+	private questGiverHere(quest: Quests.Quest, tile: TownMap.Tile): boolean {
+		const giver = quest.giverNpc();
+		if (giver == null) {
+			return tile.id === "gate";
+		}
+		if (!this.town().alive(giver)) {
+			return tile.id === "gate"; // Board pays out for the dead.
+		}
+		if (giver === TownNpc.LAMP) {
+			return this.town().lampHere(tile.id);
+		}
+		if (giver === TownNpc.SKYE) {
+			return this.town().skyeHere(tile.id);
+		}
+		return tile.npc === giver;
 	}
 
 	/**
 	 * Service-screen context choices: the keeper NPC plus the
-	 * screen's clickable items/spells (same typed commands).
+	 * screen's clickable items/spells (same typed commands), and
+	 * quest rows -- turn-ins to this keeper and the quest log --
+	 * since handleQuestCommand accepts them at the counter too.
+	 * The equip screen passes no NPC and gets no quest rows (it
+	 * does not accept quest commands).
 	 */
 	private emitServiceContext(npc: TownNpc | null, items: ClickableItem[]): void {
 		const choices: ContextChoice[] = [];
@@ -177,7 +246,22 @@ export class Game {
 			choices.push({
 				kind: item.command.startsWith("learn ") ? "spell" : "item",
 				label: item.label, command: item.command, detail: item.detail,
+				disabled: item.disabled, disabledReason: item.disabledReason,
 			});
+		}
+		if (npc != null && this.town().alive(npc)) {
+			Quests.refreshProgress(this.town(), this.character);
+			for (const quest of this.town().activeQuests) {
+				if (quest.complete() && quest.acceptedBy === this.character.name
+						&& quest.giverNpc() === npc) {
+					choices.push({ kind: "quest",
+						label: "Turn in: " + quest.title,
+						command: "turn in " + quest.title.toLowerCase(),
+						detail: "to " + quest.giver });
+				}
+			}
+			choices.push({ kind: "quest", label: "Quest log", command: "quests",
+				detail: this.town().activeQuests.length + " active" });
 		}
 		this.io.setContextChoices?.(choices);
 	}
@@ -722,8 +806,10 @@ export class Game {
 				{
 					await this.pauseAndClear();
 				}
-				let result: Exploration.Result = await new Exploration(this.io, this.character, run.dungeon,
-						run.currentRoomId, run.previousRoomId, run.bossDefeated, run.enteredFrom).run();
+				const exploration = new Exploration(this.io, this.character, run.dungeon,
+						run.currentRoomId, run.previousRoomId, run.bossDefeated, run.enteredFrom);
+				exploration.setTown(this.town());
+				let result: Exploration.Result = await exploration.run();
 				return await this.afterRun(result);
 			}
 			if (choice.startsWith("abandon"))
@@ -767,6 +853,8 @@ export class Game {
 				await Typewriter.Type("A shipment has arrived at Rose's shop -- new stock on the shelves.",
 						Style.ITEM);
 			}
+			await this.printQuestMessages(Quests.refreshProgress(this.town(), this.character));
+			await this.printBankInterestNotice();
 			// Emerge text stays readable before the town tile clears it.
 			await this.pauseAndClear();
 			return true;
@@ -779,8 +867,43 @@ export class Game {
 		}
 	}
 
+	/**
+	 * Elior's interest notice on return to town: the total paid
+	 * while delving, shown once and cleared (persisted pending
+	 * amount, so death/quit cannot lose or repeat it).
+	 */
+	private async printBankInterestNotice(): Promise<void> {
+		let pending: number = this.town().pendingBankInterestCopper;
+		if (pending <= 0)
+		{
+			return;
+		}
+		this.town().pendingBankInterestCopper = 0;
+		await this.town().save();
+		if (this.town().alive(TownNpc.ELIOR))
+		{
+			await Typewriter.Type("A note from Elior, in a careful hand: \"Interest on your "
+					+ "stored balance while you were below, " + this.character.name
+					+ ": +" + Money.describeCopper(pending) + " in exact coins. "
+					+ "Balance: " + this.town().bankBalance.describe()
+					+ ". Two percent per floor cleared; the ledger provides.\"",
+					Style.CURRENCY);
+		} else
+		{
+			await Typewriter.Type("(Bank interest of +" + Money.describeCopper(pending)
+					+ " was credited to the stored balance while you were below. "
+					+ "Balance: " + this.town().bankBalance.describe() + ".)",
+					Style.CURRENCY);
+		}
+	}
+
 	private async permadeath(fate: string): Promise<void> {
 		let name: string = this.character.name;
+		// Active quests return to the board uncompleted; what the
+		// dead carried becomes Skye's buyback stock (quest items
+		// excluded). Bank and inn storage are never touched.
+		Quests.onDeath(this.town(), name);
+		this.town().stockSkyeFromDeath(this.character);
 		// The town persists: it remembers the death, and everything
 		// stored with Elior and Erika stays stored.
 		this.town().noteDeath(name);
@@ -806,9 +929,13 @@ export class Game {
 				+ Math.max(1, this.character.deepestFloor) + ", and beat "
 				+ this.character.bossesBeaten + " boss"
 				+ (this.character.bossesBeaten === 1 ? "" : "es") + ".");
-		await Typewriter.Type("Death is permanent: the character and everything they carried "
-				+ "are gone. " + name + " is buried in the " + this.town().name
-				+ " church graveyard, under a fresh stone.");
+		await Typewriter.Type("Death is permanent: the character is gone. " + name
+				+ " is buried in the " + this.town().name
+				+ " church graveyard, under a fresh stone."
+				+ (this.town().alive(TownNpc.SKYE)
+						? " Skye recovered what " + name + " carried; it is on their "
+								+ "blanket at the gate, at a markup, for whoever comes next."
+						: " Everything they carried is gone with them."));
 		// Let them read it. Interactive only -- piped/scripted input
 		// skips like every other pause, and this is the single pause
 		// on every death path (combat returns straight here).
@@ -895,6 +1022,17 @@ export class Game {
 		if (this.town().lampHere(tile.id))
 		{
 			await Typewriter.Type(this.town().lampPresenceLine(), Style.NPC);
+		}
+		if (this.town().skyeHere(tile.id))
+		{
+			await Typewriter.Type("Skye the Recovery Broker keeps a blanket stall by the stairs"
+					+ (this.town().skyeStock.length === 0 ? " -- bare just now."
+							: this.town().skyeStockFrom === ""
+									? " -- one lesser potion on it, priced like they mean it."
+									: " -- " + this.town().skyeStockFrom
+											+ "'s recovered gear, priced at a markup.")
+					+ " Opinion of you: " + Town.opinionLabel(this.town().opinion(TownNpc.SKYE))
+					+ ". ('buyback' to browse, 'talk to Skye' to talk.)", Style.NPC);
 		}
 		let pool: Town.LootPool | null = (this.town().lootPools.get(tile.id) ?? null);
 		if (pool !== null && !pool.isEmpty())
@@ -997,6 +1135,24 @@ export class Game {
 		{
 			actions.push(tile.feature === "well" ? "drink" : "read " + tile.feature);
 		}
+		if (tile.id === "gate")
+		{
+			if (this.town().skyeHere(tile.id))
+			{
+				actions.push("buyback");
+				actions.push("talk to Skye");
+			}
+		}
+		if (tile.npc === TownNpc.MOUSEY && this.town().alive(TownNpc.MOUSEY))
+		{
+			actions.push("donate");
+		}
+		if ((tile.npc !== null && this.town().alive(tile.npc)) || this.town().lampHere(tile.id)
+				|| this.town().skyeHere(tile.id))
+		{
+			actions.push("tip");
+		}
+		actions.push("quests");
 		let actionPool: Town.LootPool | null = (this.town().lootPools.get(tile.id) ?? null);
 		if (actionPool !== null && !actionPool.isEmpty())
 		{
@@ -1100,6 +1256,9 @@ export class Game {
 			choices.push({ kind: "item", label: item.label,
 				command: item.command, detail: item.detail });
 		}
+		// The journal is readable upstairs (handleQuestCommand).
+		choices.push({ kind: "quest", label: "Quest log", command: "quests",
+			detail: this.town().activeQuests.length + " active" });
 		this.io.setContextChoices?.(choices);
 	}
 
@@ -1317,8 +1476,24 @@ export class Game {
 					"A staircase going down into the dark, sealed by old stone and older "
 					+ "warnings. 'enter dungeon' when you're ready. Leaving needs a dead boss."));
 			targets.push(new Examine.Target("notice board", ["board", "notices"],
-					"Bounties, lost cats, and names crossed out in a careful hand. "
-					+ "'read notice board' for the current crop."));
+					"Bounty postings from everyone in " + this.town().name
+					+ ", lost cats, and names crossed out in a careful hand. "
+					+ "'read notice board' for the current crop; 'accept <number>' to take work."));
+			if (this.town().skyeHere(tile.id))
+			{
+				targets.push(new Examine.Target(TownNpc.SKYE.fullName(),
+						["Skye", "broker", "recovery broker"],
+						TownNpc.SKYE.sheet(this.town().state(TownNpc.SKYE).currentHp,
+								this.town().opinion(TownNpc.SKYE))));
+				targets.push(new Examine.Target("blanket", ["stall", "buyback"],
+						this.town().skyeStock.length === 0
+								? "Skye's blanket, bare just now. A new run restocks their one potion."
+								: "On Skye's blanket: " + this.town().skyeStock.join(", ")
+										+ (this.town().skyeStockFrom === ""
+												? ". One potion, finite as everything here."
+												: ". Recovered from " + this.town().skyeStockFrom
+														+ ", at a markup. 'buyback' to browse.")));
+			}
 			targets.push(new Examine.Target("sign", ["welcome sign"],
 					"WELCOME TO " + this.town().name + ". Underneath, smaller: MIND THE STAIRS."));
 		}
@@ -1463,6 +1638,7 @@ export class Game {
 				// Erika is Lawful Good. She can tell, and it costs you.
 				this.town().adjustOpinion(TownNpc.ERIKA, -5);
 			}
+			await this.printBankInterestNotice();
 			let shipmentNote: boolean = this.town().noteBossesBeaten(this.character.bossesBeaten)
 					&& this.town().alive(TownNpc.ROSE);
 			if (shipmentNote)
@@ -1817,6 +1993,71 @@ export class Game {
 				continue;
 			}
 
+			if (await this.handleQuestCommand(choice, tile))
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+			if (choice === "buyback" || choice === "skye"
+					|| choice === "blanket" || choice.startsWith("buy "))
+			{
+				if (tile.id === "gate")
+				{
+					if (choice.startsWith("buy "))
+					{
+						await this.buyFromSkye(choice.substring(4).replace(/^the /, "").trim());
+					} else
+					{
+						await this.skyeScreen();
+					}
+				} else
+				{
+					await Typewriter.Type("Skye's blanket is at the town gate, by the dungeon "
+							+ "stairs. Walk there first.", Style.WARNING);
+				}
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+			if (choice === "donate" || choice.startsWith("donate "))
+			{
+				if (tile.npc === TownNpc.MOUSEY && this.town().alive(TownNpc.MOUSEY))
+				{
+					await this.donateAtChurch(choice.substring("donate".length).trim());
+				} else
+				{
+					await Typewriter.Type("Donations go in Mousey's box at the church, east "
+							+ "of the market. Walk there first.", Style.WARNING);
+				}
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+			if (choice === "tip" || choice.startsWith("tip "))
+			{
+				await this.tipNpc(tile, choice.substring(3).trim());
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+
 			switch (choice)
 			{
 			case "shop":
@@ -1912,7 +2153,14 @@ export class Game {
 				}
 				break;
 			case "talk":
-				if (tile.npc !== null && this.town().alive(tile.npc))
+				if (this.town().skyeHere(tile.id) && !this.town().lampHere(tile.id))
+				{
+					let service: string | null = await this.talkToNpc(TownNpc.SKYE);
+					if (service !== null)
+					{
+						await this.openTownService(service, tile);
+					}
+				} else if (tile.npc !== null && this.town().alive(tile.npc))
 				{
 					let service: string | null = await this.talkToNpc(tile.npc);
 					if (service !== null)
@@ -1938,7 +2186,10 @@ export class Game {
 				break;
 			case "examine":
 			case "sheet":
-				if (tile.npc !== null && this.town().alive(tile.npc))
+				if (this.town().skyeHere(tile.id) && !this.town().lampHere(tile.id))
+				{
+					await this.printNpcSheet(TownNpc.SKYE);
+				} else if (tile.npc !== null && this.town().alive(tile.npc))
 				{
 					await this.printNpcSheet(tile.npc);
 				} else if (this.town().lampHere(tile.id))
@@ -2051,7 +2302,10 @@ export class Game {
 						+ "HP does not refill by leaving -- Mousey heals for a sum; inn rest "
 						+ "restores slots/pool, not HP. 'enter room' at the inn goes "
 						+ "upstairs to your storage; 'talk' opens a conversation "
-						+ "('ask Rose about dungeon' jumps to a topic); 'map' shows discovered places "
+						+ "('ask Rose about dungeon' jumps to a topic); the gate board posts "
+						+ "quests ('read notice board', 'accept 1', 'quests', 'turn in <quest>'); "
+						+ "Skye at the gate buys back what the dead carried ('buyback'); "
+						+ "'map' shows discovered places "
 						+ "('map off' hides it).",
 						Style.COMMAND);
 				await Typewriter.Type(Proficiencies
@@ -2106,13 +2360,364 @@ export class Game {
 		}
 	}
 
+
+	/** Print quest progress/completion updates. */
+	private async printQuestMessages(messages: string[]): Promise<void> {
+		for (const message of messages)
+		{
+			await Typewriter.Type(message, Style.XP);
+		}
+	}
+
+	/**
+	 * Bounty-board commands, anywhere in town: 'quests'/'journal',
+	 * 'accept <n/name>' (board at the gate only), 'abandon <quest>',
+	 * 'turn in <quest>' (to the giver in person; the board pays
+	 * coins only when the giver is dead). True when handled.
+	 */
+	private async handleQuestCommand(choice: string,
+			tile: TownMap.Tile): Promise<boolean> {
+		if (choice === "quests" || choice === "journal"
+				|| choice === "quest log" || choice === "quest")
+		{
+			for (const line of Quests.journalLines(this.town(), this.character))
+			{
+				await Typewriter.TypeInstant(line, Style.ITEM);
+			}
+			return true;
+		}
+		if (choice === "accept" || choice.startsWith("accept "))
+		{
+			if (tile.id !== "gate")
+			{
+				await Typewriter.Type("Postings are accepted at the notice board, at the "
+						+ "town gate. Walk there first.", Style.WARNING);
+				return true;
+			}
+			await Typewriter.Type(Quests.accept(this.town(), this.character,
+					choice.substring("accept".length).trim()), Style.XP);
+			return true;
+		}
+		if (choice === "abandon" || choice.startsWith("abandon "))
+		{
+			await Typewriter.Type(Quests.abandon(this.town(), this.character,
+					choice.substring("abandon".length).trim()), Style.WARNING);
+			return true;
+		}
+		if (choice === "turn in" || choice.startsWith("turn in ")
+				|| choice === "turnin" || choice.startsWith("turnin "))
+		{
+			let query: string = choice.replace(/^turn ?in\s*/, "").trim();
+			let quest: Quests.Quest | null = Quests.match(this.town().activeQuests, query);
+			if (quest === null && query === "")
+			{
+				for (const active of this.town().activeQuests)
+				{
+					if (active.complete() && active.acceptedBy === this.character.name
+							&& this.questGiverHere(active, tile))
+					{
+						quest = active;
+						break;
+					}
+				}
+			}
+			if (quest === null)
+			{
+				await Typewriter.Type(this.town().activeQuests.length === 0
+						? "No active quests. The board at the gate posts work."
+						: "Turn in which quest? 'quests' lists them.", Style.WARNING);
+				return true;
+			}
+			if (!this.questGiverHere(quest, tile))
+			{
+				const giver = quest.giverNpc();
+				await Typewriter.Type("\"" + quest.title + "\" turns in to " + quest.giver
+						+ " in person"
+						+ (giver !== null && !this.town().alive(giver)
+								? " -- or to the board at the gate, now that they are gone."
+								: ". Find them first."), Style.WARNING);
+				return true;
+			}
+			const giver = quest.giverNpc();
+			let atBoard: boolean = giver === null || !this.town().alive(giver);
+			await Typewriter.Type(Quests.turnIn(this.town(), this.character, quest, atBoard),
+					Style.XP);
+			return true;
+		}
+		return false;
+	}
+
+	/** Buy one item back from Skye's blanket by name or number. */
+	private async buyFromSkye(wanted: string): Promise<void> {
+		if (!this.town().alive(TownNpc.SKYE))
+		{
+			await Typewriter.Type(TownDialogue.line(TownNpc.SKYE,
+					TownDialogue.Situation.DEAD_PLACE, this.town(), this.character.name),
+					Style.NPC);
+			return;
+		}
+		let stock: Item[] = [];
+		for (const name of this.town().skyeStock)
+		{
+			let item: Item | null = Items.byName(name);
+			if (item !== null)
+			{
+				stock.push(item);
+			}
+		}
+		let item: Item | null = null;
+		let match: Items.Match | null = null;
+		if (/^-?\d+$/.test(wanted))
+		{
+			let index: number = parseInt(wanted, 10) - 1;
+			if (index >= 0 && index < stock.length)
+			{
+				item = stock[index];
+			}
+		} else
+		{
+			match = Items.matchIn(stock, wanted);
+			item = match.item;
+		}
+		if (item !== null)
+		{
+			await Typewriter.Type(this.town().buyFromSkye(this.character, item), Style.ITEM);
+			await this.printQuestMessages(Quests.refreshProgress(this.town(), this.character));
+		} else if (match !== null && match.ambiguous.length !== 0)
+		{
+			await Typewriter.Type("\"Which one, " + this.character.name + "? "
+					+ Game.namesOf(match.ambiguous) + " -- buy the number.\"", Style.WARNING);
+		} else
+		{
+			await Typewriter.Type("\"Not on the blanket, " + this.character.name
+					+ ". What you see is what came back up.\"", Style.WARNING);
+		}
+	}
+
+	/** Skye's blanket stall at the gate: buyback, finite stock. */
+	private async skyeScreen(): Promise<void> {
+		this.io.clearScreen();
+		if (!this.town().alive(TownNpc.SKYE))
+		{
+			await Typewriter.Type("\n" + TownDialogue.line(TownNpc.SKYE,
+					TownDialogue.Situation.DEAD_PLACE, this.town(), this.character.name),
+					Style.NPC);
+			return;
+		}
+		await Typewriter.Type("\n" + TownDialogue.line(TownNpc.SKYE,
+				TownDialogue.greeting(TownNpc.SKYE, this.town(), this.knownFace), this.town(),
+				this.character.name), Style.NPC);
+		while (true)
+		{
+			if (!this.town().alive(TownNpc.SKYE) || this.character.health.current < 1)
+			{
+				return;
+			}
+			await Typewriter.TypeInstant("\nYour purse: " + Money.describePurse(this.character.inventory),
+					Style.CURRENCY);
+			if (this.town().skyeStock.length === 0)
+			{
+				await Typewriter.TypeInstant("The blanket is bare. \"One potion restocks when "
+						+ "somebody delves again, " + this.character.name
+						+ ". The rest restocks the sad way.\"", Style.WARNING);
+			} else
+			{
+				await Typewriter.TypeInstant(this.town().skyeStockFrom === ""
+						? "On the blanket (one potion, finite):"
+						: "Recovered from " + this.town().skyeStockFrom
+								+ ", at a markup (150% of value, opinion-adjusted):",
+						Style.TITLE);
+				for (let i = 0; i < this.town().skyeStock.length; i++)
+				{
+					let item: Item | null = Items.byName(this.town().skyeStock[i]);
+					if (item !== null)
+					{
+						await Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name + " -- "
+								+ Money.describeCopper(this.town().skyePriceCopper(item)),
+								Style.PRICE);
+					}
+				}
+			}
+			await this.printActionOptions("[buy <name or number> / talk / quests / leave]");
+			this.setActions(["talk", "quests", "leave"]);
+			let buyItems: ClickableItem[] = [];
+			let purseCopper: number = this.character.inventory.coins().totalCopper();
+			for (const name of this.town().skyeStock)
+			{
+				let item: Item | null = Items.byName(name);
+				if (item !== null)
+				{
+					let price: number = this.town().skyePriceCopper(item);
+					buyItems.push({
+						label: "Buy " + item.name,
+						detail: Money.describeCopper(price)
+							+ (this.town().skyeStockFrom === "" ? ""
+								: " -- recovered from " + this.town().skyeStockFrom),
+						command: "buy " + item.name.toLowerCase(),
+						disabled: purseCopper < price,
+						disabledReason: purseCopper < price ? "can't afford it" : undefined,
+					});
+				}
+			}
+			this.setClickable("Skye's blanket -- buyback", buyItems);
+			const choices: ContextChoice[] = [{
+				kind: "npc", label: TownNpc.SKYE.fullName(), command: "talk",
+				detail: Town.opinionLabel(this.town().opinion(TownNpc.SKYE)),
+			}];
+			for (const item of buyItems) {
+				choices.push({ kind: "buyback", label: item.label,
+					command: item.command, detail: item.detail,
+					disabled: item.disabled,
+					disabledReason: item.disabledReason });
+			}
+			choices.push({ kind: "quest", label: "Quest log", command: "quests",
+				detail: this.town().activeQuests.length + " active" });
+			this.io.setContextChoices?.(choices);
+			this.emitTownMap();
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			let text: string = input.trim().toLowerCase();
+			if (text === "leave" || text === "back" || text === "done"
+					|| text === "exit")
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			if (await this.handleQuestCommand(text, TownMap.GATE))
+			{
+				// Quest log / turn-in at the blanket.
+			} else if (await this.handleTownNpcCommand(text, TownMap.GATE))
+			{
+				// Steal/attack resolved (or combat happened).
+			} else if (Game.isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) !== null)
+			{
+				await this.talkInService(TownNpc.SKYE, text);
+			} else if (text === "examine" || text === "sheet")
+			{
+				await this.printNpcSheet(TownNpc.SKYE);
+			} else if (text.startsWith("buy "))
+			{
+				await this.buyFromSkye(text.substring(4).replace(/^the /, "").trim());
+			} else if (text === "tip" || text.startsWith("tip "))
+			{
+				await this.tipNpc(TownMap.GATE, text.substring(3).trim());
+			} else
+			{
+				await Typewriter.Type("Try: buy lesser potion of healing, buy 1, talk, leave.",
+						Style.WARNING);
+			}
+			await this.saveCharacter();
+			await this.town().save();
+			if (!await this.pauseAndClear())
+			{
+				return;
+			}
+		}
+	}
+
+	/** Donate exact coins at Mousey's church: quest + capped opinion. */
+	private async donateAtChurch(argument: string): Promise<void> {
+		let purse: Coins = this.character.inventory.coins();
+		// Bare 'donate' is 5 gp (the board amount, and the button).
+		let donation: Coins | null = argument === "all" ? purse.copy()
+				: argument.trim() === "" ? Coins.canonical(500) : this.parseCoins(argument);
+		if (donation === null || donation.isEmpty())
+		{
+			await Typewriter.Type("Donate what? Try: donate 5 gp, donate 2 ep 3 sp.",
+					Style.WARNING);
+			return;
+		}
+		if (!purse.subtractAll(donation))
+		{
+			await Typewriter.Type("\"You don't have those exact coins, " + this.character.name
+					+ ". The box takes what is, not what should be.\"", Style.WARNING);
+			return;
+		}
+		this.character.inventory.setCoins(purse);
+		this.town().churchTill.addAll(donation);
+		let copper: number = donation.totalCopper();
+		await Typewriter.Type("You donate " + donation.describe() + " to the church. Mousey "
+				+ "nods like it matters, because it does.", Style.HEALING);
+		if (copper >= 100 && Quests.smallOpinion(this.town(), TownNpc.MOUSEY,
+				this.character.name, "donate", 3) > 0)
+		{
+			await Typewriter.Type("(Mousey's opinion of " + this.character.name + ": "
+					+ Town.opinionLabel(this.town().opinion(TownNpc.MOUSEY)) + ".)", Style.ITEM);
+		}
+		await this.printQuestMessages(Quests.event(this.town(), this.character, "DONATE", "",
+				copper));
+	}
+
+	/**
+	 * Tip the NPC here 1 gp (or 'tip <coins>'): small opinion gain,
+	 * capped per character per NPC. Lamp's coin is its own thing.
+	 */
+	private async tipNpc(tile: TownMap.Tile, argument: string): Promise<void> {
+		let npc: TownNpc | null = tile.npc;
+		if (npc === null && this.town().skyeHere(tile.id))
+		{
+			npc = TownNpc.SKYE;
+		}
+		if (npc === null || !this.town().alive(npc))
+		{
+			await Typewriter.Type(this.town().lampHere(tile.id)
+					? "Lamp takes coins, not tips -- 'give coin'."
+					: "No one here to tip.", Style.WARNING);
+			return;
+		}
+		let purse: Coins = this.character.inventory.coins();
+		let tip: Coins | null = argument.trim() === "" ? null : this.parseCoins(argument);
+		let amount: number = tip === null ? 100 : tip.totalCopper();
+		if (amount <= 0)
+		{
+			await Typewriter.Type("Tip what? 'tip' is 1 gp; 'tip 5 sp' works too.",
+					Style.WARNING);
+			return;
+		}
+		let till: Coins;
+		switch (npc)
+		{
+		case TownNpc.ROSE: till = this.town().roseTill; break;
+		case TownNpc.ELIOR: till = this.town().bankReserve; break;
+		case TownNpc.ERIKA: till = this.town().innTill; break;
+		case TownNpc.ALI: till = this.town().aliTill; break;
+		case TownNpc.MOUSEY: till = this.town().churchTill; break;
+		case TownNpc.SKYE: till = this.town().skyeTill; break;
+		default: till = this.town().lampCoins; break;
+		}
+		let transaction: Coins.Transaction | null = Coins.pay(purse, till, amount);
+		if (transaction === null)
+		{
+			await Typewriter.Type("Your purse can't make that tip, " + this.character.name
+					+ " -- or they can't make change.", Style.WARNING);
+			return;
+		}
+		this.character.inventory.setCoins(purse);
+		await Typewriter.Type("You tip " + npc.name + " " + Money.describeCopper(amount) + ". "
+				+ transaction.describe("You hand over"), Style.CURRENCY);
+		if (amount >= 100 && Quests.smallOpinion(this.town(), npc, this.character.name,
+				"tip", 2) > 0)
+		{
+			await Typewriter.Type("(" + npc.name + "'s opinion of " + this.character.name
+					+ ": " + Town.opinionLabel(this.town().opinion(npc)) + ".)", Style.ITEM);
+		}
+	}
+
 	private async readNoticeBoard(): Promise<void> {
 		await Typewriter.Type("The notice board:", Style.TITLE);
-		await Typewriter.Type("- Bounty: one dead boss. Reward: Rose orders better stock. "
-				+ "Again. -- R.");
+		for (const line of Quests.boardLines(this.town(), this.character))
+		{
+			await Typewriter.TypeInstant(line, Style.ITEM);
+		}
 		await Typewriter.Type("- Lost: one cat. Answers to nothing. -- the alley");
 		await Typewriter.Type("- Bank accounts outlive account holders. Five gold, once. -- E.");
-		await Typewriter.Type("- Room upstairs, two gold a lifetime. Store what you love. -- Erika");
 		if (this.town().deaths > 0)
 		{
 			await Typewriter.Type("- In memory of " + this.town().lastDeathName + ". "
@@ -2212,6 +2817,9 @@ export class Game {
 					+ this.character.health.max + " HP. Mousey at the church could fix "
 					+ "that, for a small sum.", Style.WARNING);
 		}
+		// A new run restocks Skye's single starter potion if the
+		// blanket is empty (death stock never restocks piecemeal).
+		this.town().ensureSkyePotion();
 		let seed: bigint = Rng.random().nextLong();
 		let dungeon: Dungeon = Dungeon.generate(seed, 1);
 		NpcRegistry.adoptDungeon(dungeon, this.character.name,
@@ -2223,7 +2831,9 @@ export class Game {
 			await this.saveCharacter();
 			return false;
 		}
-		let result: Exploration.Result = await new Exploration(this.io, this.character, dungeon).run();
+		const exploration = new Exploration(this.io, this.character, dungeon);
+		exploration.setTown(this.town());
+		let result: Exploration.Result = await exploration.run();
 		// However the run ends, the town gate is where you surface.
 		this.character.townTile = TownMap.GATE.id;
 		return await this.afterRun(result);
@@ -2277,6 +2887,23 @@ export class Game {
 					Style.WARNING);
 			return null;
 		}
+		if (named === TownNpc.SKYE)
+		{
+			if (this.town().skyeHere(tile.id))
+			{
+				return await this.talkToNpc(TownNpc.SKYE, topic, other, rawTopic);
+			}
+			if (!this.town().alive(TownNpc.SKYE))
+			{
+				await Typewriter.Type(TownDialogue.line(TownNpc.SKYE,
+						TownDialogue.Situation.DEAD_PLACE, this.town(), this.character.name),
+						Style.NPC);
+				return null;
+			}
+			await Typewriter.Type("Skye isn't here. Their blanket is at the town gate, "
+					+ "by the dungeon stairs. Walk there first.", Style.WARNING);
+			return null;
+		}
 		if (named === TownNpc.LAMP)
 		{
 			if (this.town().lampHere(tile.id))
@@ -2308,6 +2935,7 @@ export class Game {
 		case TownNpc.ERIKA: where = "Erika's inn is on North Street, east end."; break;
 		case TownNpc.ALI: where = "Ali's spell shop is west of the alley."; break;
 		case TownNpc.MOUSEY: where = "Mousey's church is east of the market stalls."; break;
+		case TownNpc.SKYE: where = "Skye's blanket is at the town gate, by the dungeon stairs."; break;
 		default: where = ""; break;
 		}
 		await Typewriter.Type(named.name + " isn't here. " + where + " Walk there first.",
@@ -2329,6 +2957,10 @@ export class Game {
 		}
 		if (this.town().lampHere(tile.id)) {
 			return await this.talkToNpc(TownNpc.LAMP, ask.topic, ask.other,
+					ask.rawTopic);
+		}
+		if (this.town().skyeHere(tile.id)) {
+			return await this.talkToNpc(TownNpc.SKYE, ask.topic, ask.other,
 					ask.rawTopic);
 		}
 		if (tile.npc !== null) {
@@ -2380,6 +3012,7 @@ export class Game {
 		case "spells": await this.spellShopScreen(); break;
 		case "church": await this.churchScreen(); break;
 		case "give coin": await this.giveLampCoin(tile); break;
+		case "buyback": await this.skyeScreen(); break;
 		default: break;
 		}
 	}
@@ -2649,8 +3282,9 @@ export class Game {
 		case "heal": case "healing": wanted = "church"; break;
 		case "coin": case "give lamp coin": case "give lamp a coin":
 			wanted = "give coin"; break;
+		case "skye": case "blanket": case "recovery": wanted = "buyback"; break;
 		case "shop": case "bank": case "inn": case "spells": case "church":
-		case "give coin": wanted = text; break;
+		case "give coin": case "buyback": wanted = text; break;
 		default: wanted = null; break;
 		}
 		if (wanted === null) {
@@ -2693,12 +3327,14 @@ export class Game {
 		this.character.inventory.setCoins(purse);
 		this.town().lampCoins.add(denom, 1);
 		this.town().lampGifts++;
-		this.town().adjustOpinion(TownNpc.LAMP, 5);
+		Quests.lampCoinOpinion(this.town(), this.character.name);
 		await Typewriter.Type("You give Lamp a "
 				+ Coins.NAMES[denom]
 				+ " coin. He salutes you with the bottle. \"You're alright, "
 				+ this.character.name + ". The others never-- well. You're alright.\"",
 				Style.NPC);
+		await this.printQuestMessages(Quests.event(this.town(), this.character, "GIVE_COIN",
+				"", 1));
 		let roll: number = Rng.nextInt(100);
 		if (roll < 15)
 		{
@@ -2738,9 +3374,14 @@ export class Game {
 			return false;
 		}
 		let npc: TownNpc | null = tile.npc;
-		if (npc === null && this.town().lampHere(tile.id))
+		if (npc === null && this.town().lampHere(tile.id)
+				&& (choice.includes("lamp") || !this.town().skyeHere(tile.id)))
 		{
 			npc = TownNpc.LAMP;
+		}
+		if (npc === null && this.town().skyeHere(tile.id))
+		{
+			npc = TownNpc.SKYE;
 		}
 		if (npc === null)
 		{
@@ -2762,7 +3403,8 @@ export class Game {
 			this.town().adjustOpinion(npc, -30);
 			await Typewriter.Type("You draw on " + npc.fullName()
 					+ (npc === TownNpc.LAMP ? " in the street"
-							: " in their own "
+							: npc === TownNpc.SKYE ? " at their blanket by the stairs"
+									: " in their own "
 									+ (npc === TownNpc.ROSE ? "shop"
 											: npc === TownNpc.ELIOR ? "bank"
 													: npc === TownNpc.ALI ? "spell shop"
@@ -2822,6 +3464,17 @@ export class Game {
 			break;
 		case TownNpc.LAMP:
 			loot = await this.stealCoins(this.town().lampCoins, purse, 10 + Rng.nextInt(40));
+			break;
+		case TownNpc.SKYE:
+			if (this.town().skyeStock.length !== 0 && Rng.nextInt(100) < 50)
+			{
+				let name: string = this.town().skyeStock.splice(Rng.nextInt(this.town().skyeStock.length), 1)[0];
+				this.character.inventory.items.push(Items.byName(name)!.copy());
+				loot = "the " + name + " off Skye's blanket";
+			} else
+			{
+				loot = await this.stealCoins(this.town().skyeTill, purse, 100 + Rng.nextInt(200));
+			}
 			break;
 		case TownNpc.ERIKA:
 			if (this.town().innStorage.length !== 0 && Rng.nextInt(100) < 60)
@@ -2944,8 +3597,9 @@ export class Game {
 				+ " by " + this.character.name + ". The town remembers.");
 		state.currentHp = 0;
 		// Lamp dies where he stands; his loot pool is that tile's.
+		// Skye's blanket is at the gate; stock and till pool there.
 		let tile: TownMap.Tile = npc === TownNpc.LAMP ? TownMap.byId(this.town().lampTileId)
-				: TownMap.tileForNpc(npc)!;
+				: npc === TownNpc.SKYE ? TownMap.GATE : TownMap.tileForNpc(npc)!;
 		let pool: Town.LootPool = this.town().lootPool(tile.id);
 		switch (npc)
 		{
@@ -2984,6 +3638,13 @@ export class Game {
 			pool.coins.addAll(this.town().lampCoins);
 			this.town().lampCoins.clear();
 			break;
+		case TownNpc.SKYE:
+			pool.items.push(...this.town().skyeStock);
+			this.town().skyeStock.length = 0;
+			this.town().skyeStockFrom = "";
+			pool.coins.addAll(this.town().skyeTill);
+			this.town().skyeTill.clear();
+			break;
 		case TownNpc.ERIKA:
 			pool.items.push(...this.town().innStorage);
 			this.town().innStorage.length = 0;
@@ -2998,7 +3659,10 @@ export class Game {
 				+ (npc === TownNpc.ROSE ? "merchant" : npc === TownNpc.ELIOR ? "banker"
 						: npc === TownNpc.ALI ? "spell merchant"
 								: npc === TownNpc.MOUSEY ? "cleric (no church healing now)"
-										: npc === TownNpc.LAMP ? "wandering drunk" : "innkeeper")
+										: npc === TownNpc.LAMP ? "wandering drunk"
+												: npc === TownNpc.SKYE
+														? "recovery broker (no buyback now)"
+														: "innkeeper")
 				+ " anymore, " + this.character.name + ".", Style.ENEMY);
 		await Typewriter.Type("Everything they had lies here, unclaimed -- take what you choose, "
 				+ "leave what you don't. It will keep. It always keeps.", Style.ITEM);
@@ -3160,7 +3824,10 @@ export class Game {
 				await this.town().save();
 				return;
 			}
-			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ROSE)!))
+			if (await this.handleQuestCommand(text, TownMap.tileForNpc(TownNpc.ROSE)!))
+			{
+				// Quest log / turn-in inside the service menu.
+			} else if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ROSE)!))
 			{
 				// Steal/attack resolved (or combat happened).
 			} else if (Game.isTalkCommand(text)
@@ -3215,7 +3882,14 @@ export class Game {
 				let match: Items.Match = Items.matchIn(this.character.inventory.items, wanted);
 				if (match.item !== null)
 				{
-					await Typewriter.Type(this.town().sellToRose(this.character, match.item), Style.CURRENCY);
+					let sellPrice: number = this.town().sellPriceCopper(match.item);
+					let sold: string = this.town().sellToRose(this.character, match.item);
+					await Typewriter.Type(sold, Style.CURRENCY);
+					if (sold.startsWith("You sell"))
+					{
+						await this.printQuestMessages(Quests.event(this.town(), this.character,
+								"SELL", "", sellPrice));
+					}
 				} else if (match.ambiguous.length !== 0)
 				{
 					await Typewriter.Type("\"Which one, " + this.character.name + "? "
@@ -3329,7 +4003,10 @@ export class Game {
 				await this.town().save();
 				return;
 			}
-			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ELIOR)!))
+			if (await this.handleQuestCommand(text, TownMap.tileForNpc(TownNpc.ELIOR)!))
+			{
+				// Quest log / turn-in inside the service menu.
+			} else if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ELIOR)!))
 			{
 				// Resolved.
 			} else if (Game.isTalkCommand(text)
@@ -3416,6 +4093,7 @@ export class Game {
 		this.town().bankBalance.addAll(deposit);
 		await Typewriter.Type("Deposited " + deposit.describe() + ". Balance: "
 				+ this.town().bankBalance.describe() + ".", Style.CURRENCY);
+		await this.printQuestMessages(Quests.refreshProgress(this.town(), this.character));
 	}
 
 	private async bankWithdraw(argument: string): Promise<void> {
@@ -3618,7 +4296,10 @@ export class Game {
 				await this.town().save();
 				return;
 			}
-			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ERIKA)!))
+			if (await this.handleQuestCommand(text, TownMap.tileForNpc(TownNpc.ERIKA)!))
+			{
+				// Quest log / turn-in inside the service menu.
+			} else if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ERIKA)!))
 			{
 				// Resolved.
 			} else if (Game.isTalkCommand(text)
@@ -3761,6 +4442,12 @@ export class Game {
 			await Typewriter.TypeInstant(MapView.ascii(MapView.town(
 				this.town().name, this.character.visitedTiles,
 				this.character.townTile)), Style.EXIT);
+			return 0;
+		}
+		if (choice === "quests" || choice === "journal"
+				|| choice === "abandon" || choice.startsWith("abandon "))
+		{
+			await this.handleQuestCommand(choice, TownMap.INN_ROOM);
 			return 0;
 		}
 		if (choice.startsWith("store "))
@@ -4103,7 +4790,10 @@ export class Game {
 				await this.town().save();
 				return;
 			}
-			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ALI)!))
+			if (await this.handleQuestCommand(text, TownMap.tileForNpc(TownNpc.ALI)!))
+			{
+				// Quest log / turn-in inside the service menu.
+			} else if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ALI)!))
 			{
 				// Resolved.
 			} else if (Game.isTalkCommand(text)
@@ -4178,6 +4868,7 @@ export class Game {
 		await Typewriter.Type("You study the scroll until the words settle. Learned "
 				+ spell.name() + " permanently. " + transaction.describe("You hand over"),
 				Style.XP);
+		await this.printQuestMessages(Quests.refreshProgress(this.town(), this.character));
 	}
 
 	/** Mousey's church: healing for a small sum, exact coins. */
@@ -4208,7 +4899,7 @@ export class Game {
 					+ Money.describeCopper(perHp * Math.max(0, missing)) + ").", Style.HEALING);
 			await Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
-			await this.printActionOptions("[heal / heal <hp> / talk / leave]");
+			await this.printActionOptions("[heal / heal <hp> / donate <coins> / talk / leave]");
 			this.setActions(["heal", "talk", "leave"]);
 			let healItems: ClickableItem[] = [];
 			let purseCopper: number = this.character.inventory.coins().totalCopper();
@@ -4258,7 +4949,10 @@ export class Game {
 				await this.town().save();
 				return;
 			}
-			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.MOUSEY)!))
+			if (await this.handleQuestCommand(text, TownMap.tileForNpc(TownNpc.MOUSEY)!))
+			{
+				// Quest log / turn-in inside the service menu.
+			} else if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.MOUSEY)!))
 			{
 				// Resolved.
 			} else if (Game.isTalkCommand(text)
@@ -4268,6 +4962,9 @@ export class Game {
 			} else if (text === "examine" || text === "sheet")
 			{
 				await this.printNpcSheet(TownNpc.MOUSEY);
+			} else if (text === "donate" || text.startsWith("donate "))
+			{
+				await this.donateAtChurch(text.substring("donate".length).trim());
 			} else if (text === "heal" || text.startsWith("heal "))
 			{
 				let amount: number = missing;
@@ -4285,7 +4982,7 @@ export class Game {
 				await this.churchHeal(amount);
 			} else
 			{
-				await Typewriter.Type("Try: heal, heal 10, talk, leave.", Style.WARNING);
+				await Typewriter.Type("Try: heal, heal 10, donate 5 gp, talk, leave.", Style.WARNING);
 			}
 			await this.saveCharacter();
 			await this.town().save();

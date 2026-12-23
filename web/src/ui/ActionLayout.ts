@@ -21,13 +21,20 @@ import type {
  *   bank, enter dungeon, title/creation/settings choices, ...),
  *   sorted by a canonical catalogue rather than engine order, so the
  *   same choice always lands in the same relative slot.
- * - Top-bar Sheet / inventory / save & quit live in index.html /
- *   TerminalIO; this module only decides whether the latter two are
- *   valid right now and which exact command each submits.
+ * - Top-bar Sheet / quests / inventory / save & quit live in
+ *   index.html / TerminalIO, always in that order and always
+ *   present (greyed when invalid), so no neighbour ever shifts.
+ *   The quests button is the stable quest slot: it opens the quest
+ *   popup (board postings to accept at the gate, completed quests
+ *   to turn in at their giver, and the quest log) instead of
+ *   taking a core-grid slot or appearing/disappearing in the
+ *   secondary strip. This module decides whether quests /
+ *   inventory / save & quit are valid right now.
  *
  * Context popups: examine / use / cast / take / give / store /
- * retrieve / buy / sell (and talk, when more than one person is
- * present) open a popup of tappable choices plus a free-text
+ * retrieve / buy / sell / quest (and talk, when more than one
+ * person is present) open a popup of tappable choices plus a
+ * free-text
  * Inside an NPC conversation the core talk button
  * opens the ask popup instead: the engine's topic / response /
  * service choices, each submitting its exact typed command.
@@ -59,6 +66,7 @@ import type {
 export type DirectionName = "north" | "south" | "east" | "west";
 
 export type ContextVerb =
+	| "quest"
 	| "heal"
 	| "examine"
 	| "talk"
@@ -103,6 +111,8 @@ export interface ActionContext {
 	healing?: readonly string[];
 	/** Conversation topic/response commands for the ask popup. */
 	topics?: readonly string[];
+	/** Exact quest commands (accept/turn in/quests) for the popup. */
+	questCommands?: readonly string[];
 }
 
 /**
@@ -115,7 +125,7 @@ export interface ActionContextGameIO {
 }
 
 const CONTEXT_VERBS: readonly ContextVerb[] = [
-	"heal", "examine", "talk", "ask", "use", "cast", "take",
+	"quest", "heal", "examine", "talk", "ask", "use", "cast", "take",
 	"give", "store", "retrieve", "buy", "sell",
 ];
 
@@ -155,10 +165,16 @@ export function actionContextFromEngineChoices(
 		// Conversation choices (topics, follow-up responses, and the
 		// service shortcut) all land in the ask popup, whatever their
 		// exact command starts with ("ask about ...", "kind", "shop").
+		// Quest rows keep their exact accept/turn-in/quests command
+		// under the quest popup; Skye buyback rows are buy rows.
 		const verb: ContextVerb =
-			choice.kind === "topic" || choice.kind === "response" ||
-				choice.kind === "service"
-				? "ask"
+			choice.kind === "quest"
+				? "quest"
+				: choice.kind === "buyback"
+					? "buy"
+					: choice.kind === "topic" || choice.kind === "response" ||
+						choice.kind === "service"
+						? "ask"
 				: firstWord === "drink" || command.toLowerCase() === "lay on hands" ||
 					(firstWord === "cast" && /^heals?\b/i.test(choice.detail ?? ""))
 					? "heal"
@@ -175,7 +191,7 @@ export function actionContextFromEngineChoices(
 		}
 		// Service rows arrive labelled "Buy dagger" / "Store rope";
 		// the popup already says the verb, so strip the prefix.
-		const label = verb === "ask"
+		const label = verb === "ask" || verb === "quest"
 			? choice.label
 			: choice.label.replace(new RegExp(`^${verb}\\s+`, "i"), "").trim();
 		(byVerb[verb] ??= []).push({
@@ -224,6 +240,8 @@ export interface ActionPlan {
 	core: PlannedButton[];
 	secondary: PlannedButton[];
 	top: {
+		/** Stable quest-popup slot; enabled when quest rows/log apply. */
+		quests: { enabled: boolean };
 		inventory: { enabled: boolean; command: string };
 		saveQuit: { enabled: boolean; command: string };
 	};
@@ -292,6 +310,7 @@ const SECONDARY_ORDER: readonly string[] = [
 	"enter dungeon", "enter room", "rent room", "descend",
 	"stay and explore", "open chest", "drink",
 	"open account", "deposit all", "withdraw all", "convert all",
+	"donate", "tip", "buyback",
 	"lay on hands", "smite", "greater smite", "inspire", "channel",
 	"wild shape", "defuse", "recover", "arcane recovery",
 	"buy", "sell", "store", "retrieve",
@@ -364,7 +383,7 @@ export interface ScreenContext {
 }
 
 const KNOWN_NPCS: readonly string[] = [
-	"Rose", "Elior", "Erika", "Ali", "Mousey", "Lamp",
+	"Rose", "Elior", "Erika", "Ali", "Mousey", "Lamp", "Skye",
 ];
 
 function splitList(text: string): string[] {
@@ -489,7 +508,9 @@ function nameChoices(
 ): ContextChoice[] {
 	return names.map((name) => ({
 		label: name,
-		command: verb === "talk"
+		command: verb === "quest"
+			? name.toLowerCase()
+			: verb === "talk"
 			? `talk to ${name.toLowerCase()}`
 			: verb === "ask"
 				? name.toLowerCase()
@@ -521,6 +542,7 @@ function clickableChoices(
 }
 
 const CONTEXT_NAME_LISTS: Record<ContextVerb, keyof ActionContext> = {
+	quest: "questCommands",
 	heal: "healing",
 	examine: "examinables",
 	talk: "npcs",
@@ -547,9 +569,19 @@ export function deriveChoices(input: PlanInput, scene: SceneKind): Record<Contex
 	const context = input.context ?? null;
 
 	const derived: Record<ContextVerb, ContextChoice[]> = {
-		heal: [], examine: [], talk: [], ask: [], use: [], cast: [], take: [],
-		give: [], store: [], retrieve: [], buy: [], sell: [],
+		quest: [], heal: [], examine: [], talk: [], ask: [], use: [], cast: [],
+		take: [], give: [], store: [], retrieve: [], buy: [], sell: [],
 	};
+
+	// quest: the log alone, derived only where the engine accepts
+	// the typed command but emits no quest rows (service counters,
+	// the inn room). Engine quest rows (board postings at the gate,
+	// turn-ins at the giver, log with its active count) override
+	// this below. Combat/conversation/title get no derived log.
+	if (actions.includes("quests") || scene === "town" ||
+		scene === "shop" || scene === "submenu") {
+		derived.quest = [{ label: "Quest log", command: "quests" }];
+	}
 
 	// heal (combat): engine context is authoritative (potions with
 	// amounts, Lay on Hands pool, healing spells with slots). This
@@ -740,12 +772,25 @@ export function deriveChoices(input: PlanInput, scene: SceneKind): Record<Contex
 		derived.sell = nameChoices("sell", (snapshot?.pack ?? []).map((i) => i.name));
 	}
 
-	// Engine context wins per verb when present.
+	// Engine context wins per verb when present. Clickable rows
+	// still contribute their disabled state/reason by exact
+	// command: service/Skye context rows drop it (unaffordable
+	// buyback, sold-out stock), and a greyed row must stay greyed
+	// in the popup instead of becoming tappable.
+	const clickableByCommand = new Map(
+		clickable.map((item) => [item.command.trim().toLowerCase(), item]));
 	if (context !== null) {
 		for (const verb of Object.keys(derived) as ContextVerb[]) {
 			const exact = context.choices?.[verb];
 			if (exact !== undefined) {
-				derived[verb] = [...exact];
+				derived[verb] = exact.map((choice) => {
+					const row = clickableByCommand.get(
+						choice.command.trim().toLowerCase());
+					return row?.disabled === true && choice.disabled !== true
+						? { ...choice, disabled: true,
+							disabledReason: row.disabledReason }
+						: choice;
+				});
 				continue;
 			}
 			const names = context[CONTEXT_NAME_LISTS[verb]] as readonly string[] | undefined;
@@ -753,6 +798,14 @@ export function deriveChoices(input: PlanInput, scene: SceneKind): Record<Contex
 				derived[verb] = nameChoices(verb, names);
 			}
 		}
+	}
+
+	// A quest popup always offers the log itself, even if the
+	// engine rows for this screen were only postings/turn-ins.
+	if (derived.quest.length > 0 &&
+		!derived.quest.some((c) => c.command.trim().toLowerCase() === "quests")) {
+		derived.quest = [...derived.quest,
+			{ label: "Quest log", command: "quests" }];
 	}
 
 	for (const verb of Object.keys(derived) as ContextVerb[]) {
@@ -777,6 +830,14 @@ export function popupFreeTextCommand(verb: ContextVerb, text: string): string {
 	}
 	if (verb === "talk") {
 		return `talk to ${trimmed}`;
+	}
+	if (verb === "quest") {
+		// Full quest commands pass through; a bare number/title is
+		// a board posting to accept (the gate popup's main verb).
+		if (/^(accept|turn ?in|abandon|quests?|journal)\b/i.test(trimmed)) {
+			return trimmed;
+		}
+		return `accept ${trimmed}`;
 	}
 	return `${verb} ${trimmed}`;
 }
@@ -891,6 +952,14 @@ export function planActions(input: PlanInput): ActionPlan {
 		"take", "take all", "take coins", "give", "give coin",
 		"give potion", "fight", "attack", "heal", "rest", "leave", "run",
 		"inventory", "equip", "character", "examine", "examine feature",
+		// The top-bar quests button owns the quest popup/log; a
+		// duplicate strip button would shift its neighbours.
+		"quests",
+		// Core talk already submits/pops up Skye when she is a
+		// context choice; keep the strip copy only as a fallback.
+		...(choices.talk.some(
+			(c) => c.command.trim().toLowerCase() === "talk to skye")
+			? ["talk to skye"] : []),
 		// Lay on Hands lives in the combat heal popup, not the strip.
 		...(scene === "combat" ? ["lay on hands"] : []),
 		// Conversation topics/responses live in the ask popup.
@@ -998,6 +1067,7 @@ export function planActions(input: PlanInput): ActionPlan {
 		core,
 		secondary,
 		top: {
+			quests: { enabled: choices.quest.length > 0 },
 			inventory: { enabled: inventoryValid, command: "equip" },
 			saveQuit: {
 				enabled: saveQuitCommand !== null,
