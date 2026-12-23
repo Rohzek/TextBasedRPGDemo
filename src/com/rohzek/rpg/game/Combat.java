@@ -67,6 +67,12 @@ public class Combat
 	public int damageDealt;
 	/** Declared Divine Smite waiting for the next landed hit. */
 	private boolean smiteDeclared;
+	private int shieldBonus;
+	private String markDice;
+	private boolean inspirationPending;
+	private boolean wildShape;
+	private int wildShapeHpBefore;
+	private boolean enemyHeld;
 	private boolean greaterSmiteDeclared;
 	Character character;
 	Enemy enemy;
@@ -99,6 +105,12 @@ public class Combat
 		this.damageDealt = 0;
 		this.smiteDeclared = false;
 		this.greaterSmiteDeclared = false;
+		this.shieldBonus = 0;
+		this.markDice = null;
+		this.inspirationPending = false;
+		this.wildShape = false;
+		this.wildShapeHpBefore = -1;
+		this.enemyHeld = false;
 		if (!combatTestMode)
 		{
 			this.character.recalculateAC();
@@ -109,6 +121,7 @@ public class Combat
 		}
 		Outcome outcome = this.character.stats.core.initiative > enemy.stats.initiative ? PlayerStart()
 				: EnemyStart();
+		endWildShape();
 		if (outcome != null)
 		{
 			return outcome;
@@ -228,6 +241,15 @@ public class Combat
 				}
 				options.append(')');
 			}
+			if (this.character.isCaster() && !this.character.knownSpells.isEmpty())
+			{
+				options.append(", Cast <spell>");
+			}
+			String feature = featureOption();
+			if (feature != null)
+			{
+				options.append(", ").append(feature);
+			}
 			if (this.defuseHandler != null)
 			{
 				options.append(", Defuse");
@@ -291,6 +313,24 @@ public class Combat
 						+ "divine smite. Your next landed hit will carry it.", Style.XP);
 				continue;
 			}
+			if (playerInput.equals("cast") || playerInput.startsWith("cast "))
+			{
+				if (Cast(playerInput.substring(4).trim()))
+				{
+					return true;
+				}
+				continue;
+			}
+			if (playerInput.equals("inspire") || playerInput.equals("channel")
+					|| playerInput.equals("turn") || playerInput.equals("wild shape")
+					|| playerInput.equals("shape"))
+			{
+				if (UseFeature(playerInput))
+				{
+					return true;
+				}
+				continue;
+			}
 			if (playerInput.equals("run") || playerInput.equals("r") || playerInput.equals("flee"))
 			{
 				Run();
@@ -307,14 +347,237 @@ public class Combat
 		}
 	}
 
+	private String featureOption()
+	{
+		if (this.character.featureUsesRemaining() <= 0)
+		{
+			return null;
+		}
+		return switch (this.character.className())
+		{
+		case "Bard" -> "Inspire (" + this.character.featureUsesRemaining() + ")";
+		case "Cleric" -> "Channel (" + this.character.featureUsesRemaining() + ")";
+		case "Druid" -> this.wildShape ? null
+				: "Wild Shape (" + this.character.featureUsesRemaining() + ")";
+		default -> null;
+		};
+	}
+
+	/** Signature features: Bard inspiration, Cleric channel, Druid wild shape. */
+	private boolean UseFeature(String input)
+	{
+		String cls = this.character.className();
+		if (input.equals("inspire") && cls.equals("Bard") && this.character.spendFeatureUse())
+		{
+			this.inspirationPending = true;
+			Typewriter.Type("\nYou inspire yourself with a cutting verse. +1d6 to your next "
+					+ "attack roll.", Style.XP);
+			return false; // free-ish: still take your turn
+		}
+		if ((input.equals("channel") || input.equals("turn")) && cls.equals("Cleric")
+				&& this.character.spendFeatureUse())
+		{
+			String foe = this.enemy.name.toLowerCase();
+			boolean undead = foe.contains("ghost") || foe.contains("skeleton")
+					|| foe.contains("zombie");
+			int damage = Rng.roll("2d6") + this.character.castingMod();
+			if (undead)
+			{
+				this.enemy.hp -= damage;
+				this.damageDealt += damage;
+				Typewriter.Type("\nChannel Divinity! Radiant power sears the undead for "
+						+ damage + ".", Style.XP);
+				CheckEnemyHP();
+			} else
+			{
+				int heal = Math.max(1, damage);
+				this.character.health.Restore(heal);
+				Typewriter.Type("\nChannel Divinity: preserving life, you recover " + heal
+						+ " HP.", Style.HEALING);
+			}
+			return true;
+		}
+		if ((input.equals("wild shape") || input.equals("shape")) && cls.equals("Druid")
+				&& !this.wildShape && this.character.spendFeatureUse())
+		{
+			this.wildShape = true;
+			this.wildShapeHpBefore = this.character.health.current;
+			int temp = 10 + this.character.level;
+			this.character.health.current += temp;
+			Typewriter.Type("\nWild Shape! You become a bear (+"
+					+ temp + " HP for this fight, claws 1d8+Str). The extra HP fades after.",
+					Style.XP);
+			return true;
+		}
+		Typewriter.Type("\nYou can't do that.", Style.WARNING);
+		return false;
+	}
+
+	/** Bear HP is temporary: whatever of it remains fades at fight's end. */
+	private void endWildShape()
+	{
+		if (this.wildShape && this.wildShapeHpBefore >= 0
+				&& this.character.health.current > this.wildShapeHpBefore)
+		{
+			this.character.health.current = this.wildShapeHpBefore;
+			Typewriter.Type("\nYour bear shape fades; the borrowed HP goes with it.", Style.XP);
+		}
+		this.wildShape = false;
+	}
+
+	/** Cast a known spell. False = no turn spent (unknown/no slot). */
+	private boolean Cast(String argument)
+	{
+		boolean empowered = argument.startsWith("empowered ");
+		if (empowered)
+		{
+			argument = argument.substring("empowered ".length()).trim();
+		}
+		if (argument.isEmpty())
+		{
+			Typewriter.Type("\nKnown spells: " + String.join(", ", this.character.knownSpells)
+					+ "\nCast which? (cast <spell>)", Style.COMMAND);
+			String input = io.readLine();
+			if (input == null || input.isBlank())
+			{
+				return false;
+			}
+			argument = input.trim().toLowerCase();
+		}
+		com.rohzek.rpg.game.magic.Spells.Spell spell = null;
+		for (String known : this.character.knownSpells)
+		{
+			if (known.equalsIgnoreCase(argument))
+			{
+				spell = com.rohzek.rpg.game.magic.Spells.byName(known);
+			}
+		}
+		if (spell == null)
+		{
+			Typewriter.Type("\nYou don't know that spell. Known: "
+					+ String.join(", ", this.character.knownSpells), Style.WARNING);
+			return false;
+		}
+		if (spell.level() > 0 && this.character.slotsRemaining(spell.level()) <= 0)
+		{
+			Typewriter.Type("\nNo level " + spell.level() + " slots left. Rest at the inn.",
+					Style.WARNING);
+			return false;
+		}
+		if (empowered && !this.character.className().equals("Sorcerer"))
+		{
+			Typewriter.Type("\nOnly sorcerers empower spells.", Style.WARNING);
+			return false;
+		}
+		if (empowered && !this.character.spendFeatureUse())
+		{
+			Typewriter.Type("\nNo sorcery points left.", Style.WARNING);
+			return false;
+		}
+		this.character.spendSlot(spell.level());
+		int mod = this.character.castingMod();
+		switch (spell.kind())
+		{
+		case HEAL ->
+		{
+			int heal = Math.max(1, Rng.roll(spell.dice()) + mod
+					+ (spell.name().equals("Mass Healing Word") ? this.character.level : 0));
+			this.character.health.Restore(heal);
+			Typewriter.Type("\nYou cast " + spell.name() + " and recover " + heal + " HP.",
+					Style.HEALING);
+		}
+		case SHIELD ->
+		{
+			this.shieldBonus = 5;
+			Typewriter.Type("\nShield! +5 AC until your next turn.", Style.XP);
+		}
+		case MAGE_ARMOR ->
+		{
+			this.character.mageArmor = true;
+			this.character.recalculateAC();
+			Typewriter.Type("\nMage Armor settles over you. AC " + this.character.ac + ".",
+					Style.XP);
+		}
+		case MARK ->
+		{
+			this.markDice = spell.dice();
+			Typewriter.Type("\nYou cast " + spell.name() + ". Your hits bite deeper.",
+					Style.XP);
+		}
+		case HOLD ->
+		{
+			int save = Rng.roll("d20") + 2;
+			if (save >= this.character.spellSaveDc())
+			{
+				Typewriter.Type("\n" + this.enemy.name + " shrugs off Hold Person.",
+						Style.WARNING);
+			} else
+			{
+				this.enemyHeld = true;
+				Typewriter.Type("\nHold Person! " + this.enemy.name + " freezes.", Style.XP);
+			}
+		}
+		case UTILITY ->
+			Typewriter.Type("\nLight blooms. The dark thinks better of it.", Style.XP);
+		default ->
+		{
+			boolean autoHit = spell.name().equals("Magic Missile");
+			int attack = Rng.roll("d20") + this.character.spellAttackBonus();
+			if (!autoHit && !spell.saveForHalf() && attack < this.enemy.ac)
+			{
+				Typewriter.Type("\nYour " + spell.name() + " misses " + this.enemy.name + ".",
+						Style.WARNING);
+				break;
+			}
+			String dice = spell.dice();
+			if (spell.name().equals("Eldritch Blast") && this.character.level >= 5)
+			{
+				dice = "2d10";
+			}
+			int damage = Math.max(1, Rng.roll(dice)
+					+ (spell.level() == 0 ? mod : 0) + (empowered ? Math.max(1, mod) : 0));
+			if (spell.saveForHalf())
+			{
+				int save = Rng.roll("d20") + 2;
+				if (save >= this.character.spellSaveDc())
+				{
+					damage = Math.max(1, damage / 2);
+					Typewriter.Type(this.enemy.name + " saves for half.", Style.WARNING);
+				}
+			}
+			if (this.enemy.rageActive && damage > 1)
+			{
+				damage = Math.max(1, damage / 2);
+			}
+			this.enemy.hp -= damage;
+			this.damageDealt += damage;
+			Typewriter.Type("\n" + spell.name() + " hits " + this.enemy.name + " for "
+					+ damage + " damage.", Style.DAMAGE_DEALT);
+			CheckEnemyHP();
+		}
+		}
+		return true;
+	}
+
 	private void Attack()
 	{
 		Weapon weapon = combatTestMode ? Items.LONGSWORD : this.character.inventory.mainHandWeapon();
 		String weaponName = weapon == null ? "fists" : weapon.name;
-		String damageDice = weapon == null ? "1d2" : weapon.damage;
+		String damageDice = this.wildShape ? "1d8" : weapon == null ? "1d2" : weapon.damage;
+		if (this.wildShape)
+		{
+			weaponName = "bear claws";
+		}
 
 		Typewriter.Type("\nRolling for attack.");
 		int roll = this.character.stats.core.GetAttackRoll();
+		if (this.inspirationPending)
+		{
+			this.inspirationPending = false;
+			int inspiration = Rng.roll("1d6");
+			roll += inspiration;
+			Typewriter.Type("Bardic Inspiration adds +" + inspiration + ".");
+		}
 		Typewriter.Type("Got: " + roll);
 		if (roll >= this.enemy.ac)
 		{
@@ -335,6 +598,12 @@ public class Combat
 				}
 				this.smiteDeclared = false;
 				this.greaterSmiteDeclared = false;
+			}
+			if (this.markDice != null)
+			{
+				int mark = Rng.roll(this.markDice);
+				roll += mark;
+				Typewriter.Type("Your mark bites for +" + mark + " damage.", Style.XP);
 			}
 			if (this.enemy.rageActive && roll > 1)
 			{
@@ -459,6 +728,14 @@ public class Combat
 	private void EnemyTurn()
 	{
 		UpdateTitleWindow();
+		if (this.enemyHeld)
+		{
+			this.enemyHeld = false;
+			Typewriter.Type("\n" + this.enemy.name + " is held fast and loses its turn.",
+					Style.XP);
+			this.shieldBonus = 0;
+			return;
+		}
 		// Barbarian rage: once bloodied, for the rest of the fight.
 		if (this.enemy.canRage && !this.enemy.rageActive && this.enemy.hp * 2 <= this.enemyStartHp)
 		{
@@ -497,12 +774,42 @@ public class Combat
 			Typewriter.Type("Enemy has " + this.enemy.hp + " HP left.");
 			return;
 		}
+		// Caster NPCs: heal when hurt, else cantrip sometimes.
+		if (this.enemy.healSpellDice != null && this.enemy.spellUses > 0
+				&& this.enemy.hp * 2 <= this.enemyStartHp)
+		{
+			this.enemy.spellUses--;
+			int heal = Math.max(1, Rng.roll(this.enemy.healSpellDice) + 3);
+			this.enemy.hp += heal;
+			Typewriter.Type("\n" + this.enemy.name + " casts Cure Wounds and recovers "
+					+ heal + " HP.", Style.HEALING);
+			this.shieldBonus = 0;
+			return;
+		}
+		if (this.enemy.cantripDice != null && Rng.nextInt(100) < 45)
+		{
+			Typewriter.Type("\n" + this.enemy.name + " casts " + this.enemy.cantripName + ".",
+					Style.ENEMY);
+			int attack = Rng.roll("d20") + this.enemy.spellAttackBonus;
+			if (attack >= this.character.ac + this.shieldBonus)
+			{
+				int damage = Math.max(1, Rng.roll(this.enemy.cantripDice) + 2);
+				this.character.health.Remove(damage);
+				Typewriter.Type("It hits you for " + damage + ".", Style.DAMAGE_TAKEN);
+			} else
+			{
+				Typewriter.Type("It misses you.");
+			}
+			this.shieldBonus = 0;
+			CheckPlayerHP();
+			return;
+		}
 		EAction act = this.enemy.actions.get(Rng.nextInt(this.enemy.actions.size()));
 		Typewriter.Type("\n" + this.enemy.name + " readies to use " + act.name, Style.ENEMY);
 		Typewriter.Type("\nRolling for attack.");
 		int roll = Rng.roll("d20") + this.enemy.attackBonus;
 		Typewriter.Type("Got: " + roll);
-		if (roll >= this.character.ac)
+		if (roll >= this.character.ac + this.shieldBonus)
 		{
 			Typewriter.Type("\n" + this.enemy.name + " attacks with " + act.name, Style.ENEMY);
 			int damage = Math.max(1, Rng.roll(act.hit) + this.enemy.damageBonus);
@@ -545,8 +852,10 @@ public class Combat
 			CheckPlayerHP();
 		} else
 		{
-			Typewriter.Type("\n" + this.enemy.name + " misses with " + act.name);
+			Typewriter.Type("\n" + this.enemy.name + " misses with " + act.name
+					+ (this.shieldBonus > 0 ? " -- your Shield turns it aside." : ""));
 		}
+		this.shieldBonus = 0;
 	}
 
 	/** HP the enemy started this fight with (lay on hands triggers at half). */

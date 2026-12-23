@@ -205,7 +205,10 @@ public class Items
 				// Innkeeper Erika's, worn openly: she is a paladin, and
 				// the symbol is part of the reward for anyone foolish
 				// enough to take it off her.
-				new Item("Holy Symbol", 25.0D, 1.0F));
+				new Item("Holy Symbol", 25.0D, 1.0F),
+				new Item("Spellbook", 50.0D, 3.0F),
+				new Item("Arcane Focus", 10.0D, 1.0F),
+				new Item("Lute", 35.0D, 2.0F));
 
 	}
 

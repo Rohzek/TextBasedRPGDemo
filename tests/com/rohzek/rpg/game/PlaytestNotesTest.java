@@ -274,7 +274,7 @@ class PlaytestNotesTest
 					"999", // out of range: reprompt
 					"abc", // non-numeric: reprompt
 					"120", // in Elf range
-					"Fighter", "", "", "yes", "save and quit", "quit"));
+					"Fighter", "4", "", "", "yes", "save and quit", "quit"));
 			RPGGame.setIO(io);
 			new Game(io, List.of()).StartGame();
 			assertTrue(io.output().contains("18 to 135"), io.output());
@@ -305,7 +305,7 @@ class PlaytestNotesTest
 		{
 			ScriptedIO io = new ScriptedIO(List.of(
 					"new", "female", "Blankage", "Dwarf", "random",
-					"Fighter", "", "", "yes", "save and quit", "quit"));
+					"Fighter", "4", "", "", "yes", "save and quit", "quit"));
 			RPGGame.setIO(io);
 			new Game(io, List.of()).StartGame();
 			Character loaded = Load.read(home.resolve("characters").resolve("Blankage.char"));

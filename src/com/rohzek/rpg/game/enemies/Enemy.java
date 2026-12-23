@@ -57,6 +57,12 @@ public class Enemy
 	public boolean secondWindUsed = false;
 	public boolean canFlurry = false;
 	public boolean flurryUsed = false;
+	public java.util.List<String> knownSpells = new java.util.ArrayList<>();
+	public String cantripName = null;
+	public String cantripDice = null;
+	public String healSpellDice = null;
+	public int spellAttackBonus = 2;
+	public int spellUses = 0;
 	public Core stats;
 	public int speed = 30;
 	public List<EAction> actions;
@@ -109,6 +115,12 @@ public class Enemy
 		copied.secondWindDice = this.secondWindDice;
 		copied.secondWindUsed = this.secondWindUsed;
 		copied.canFlurry = this.canFlurry;
+		copied.knownSpells = new java.util.ArrayList<>(this.knownSpells);
+		copied.cantripName = this.cantripName;
+		copied.cantripDice = this.cantripDice;
+		copied.healSpellDice = this.healSpellDice;
+		copied.spellAttackBonus = this.spellAttackBonus;
+		copied.spellUses = this.spellUses;
 		return copied;
 	}
 

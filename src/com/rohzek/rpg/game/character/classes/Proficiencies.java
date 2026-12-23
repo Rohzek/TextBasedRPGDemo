@@ -110,7 +110,7 @@ public final class Proficiencies
 	{
 		return switch (normalize(className))
 		{
-		case "barbarian", "fighter", "paladin" -> true;
+		case "barbarian", "cleric", "druid", "fighter", "paladin", "ranger" -> true;
 		default -> false;
 		};
 	}
@@ -120,9 +120,10 @@ public final class Proficiencies
 		return switch (normalize(className))
 		{
 		case "fighter", "paladin" -> true;
-		case "barbarian" -> category != ArmorCategory.HEAVY;
-		case "rogue" -> category == ArmorCategory.LIGHT;
-		default -> false; // Monk: no armor at all.
+		case "barbarian", "cleric", "ranger" -> category != ArmorCategory.HEAVY;
+		case "druid" -> category != ArmorCategory.HEAVY; // no metal armor (iron = metal)
+		case "bard", "rogue", "warlock" -> category == ArmorCategory.LIGHT;
+		default -> false; // Monk, Sorcerer, Wizard: no armor.
 		};
 	}
 
@@ -136,9 +137,12 @@ public final class Proficiencies
 		String base = baseWeaponName(weapon.name);
 		return switch (normalize(className))
 		{
-		case "barbarian", "fighter", "paladin" -> true;
+		case "barbarian", "fighter", "paladin", "ranger" -> true;
 		case "monk" -> category == WeaponCategory.SIMPLE || base.equals("shortsword");
-		case "rogue" -> category == WeaponCategory.SIMPLE || ROGUE_WEAPONS.contains(base);
+		case "rogue", "bard" -> category == WeaponCategory.SIMPLE || ROGUE_WEAPONS.contains(base);
+		case "druid" -> Set.of("dagger", "quarterstaff", "mace", "spear", "sling", "scimitar")
+				.contains(base);
+		case "wizard" -> Set.of("dagger", "quarterstaff", "sling").contains(base);
 		default -> category == WeaponCategory.SIMPLE;
 		};
 	}
@@ -148,6 +152,11 @@ public final class Proficiencies
 	{
 		if (item instanceof Shield)
 		{
+			if (normalize(className).equals("druid")
+					&& item.name.toLowerCase(Locale.ROOT).contains("iron"))
+			{
+				return false; // Druids: no metal shields.
+			}
 			return canUseShield(className);
 		}
 		if (item instanceof Armor)
@@ -202,9 +211,10 @@ public final class Proficiencies
 	{
 		return switch (normalize(className))
 		{
-		case "barbarian" -> "light/medium";
-		case "rogue" -> "light";
-		case "monk" -> "no";
+		case "barbarian", "cleric", "ranger" -> "light/medium";
+		case "druid" -> "light/medium non-metal";
+		case "bard", "rogue", "warlock" -> "light";
+		case "monk", "sorcerer", "wizard" -> "no";
 		default -> "all";
 		};
 	}
@@ -214,7 +224,10 @@ public final class Proficiencies
 		return switch (normalize(className))
 		{
 		case "monk" -> "simple weapons and shortswords";
-		case "rogue" -> "simple weapons, longswords, and shortswords";
+		case "rogue", "bard" -> "simple weapons, longswords, and shortswords";
+		case "druid" -> "daggers, quarterstaves, maces, spears, slings, scimitars";
+		case "wizard" -> "daggers, quarterstaves, slings";
+		case "cleric", "sorcerer", "warlock" -> "simple weapons";
 		default -> "simple and martial weapons";
 		};
 	}
@@ -231,6 +244,20 @@ public final class Proficiencies
 		case "paladin" -> "Proficiencies: all armor, shields, simple + martial weapons.";
 		case "rogue" -> "Proficiencies: light armor, no shield, simple weapons + "
 				+ "longsword/shortsword.";
+		case "bard" -> "Proficiencies: light armor, no shield, simple weapons + "
+				+ "longsword/shortsword. Charisma caster; Bardic Inspiration.";
+		case "cleric" -> "Proficiencies: light/medium armor, shields, simple weapons. "
+				+ "Wisdom caster; Channel Divinity.";
+		case "druid" -> "Proficiencies: light/medium non-metal armor, non-metal shields, "
+				+ "druid weapons. Wisdom caster; Wild Shape.";
+		case "ranger" -> "Proficiencies: light/medium armor, shields, simple + martial "
+				+ "weapons. Wisdom half-caster from level 2; tracking.";
+		case "sorcerer" -> "Proficiencies: no armor or shield, simple weapons. "
+				+ "Charisma caster; sorcery points/metamagic.";
+		case "warlock" -> "Proficiencies: light armor, no shield, simple weapons. "
+				+ "Charisma pact caster; Eldritch Blast, short-rest slots.";
+		case "wizard" -> "Proficiencies: no armor or shield, dagger/quarterstaff/sling. "
+				+ "Intelligence caster; spellbook, Arcane Recovery.";
 		default -> "Proficiencies: simple weapons.";
 		};
 	}

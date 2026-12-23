@@ -329,6 +329,9 @@ public final class NpcRegistry
 		json.add("armor", stringArray(sheet.armorNames));
 		json.addProperty("shield", sheet.shieldName);
 		json.add("carried", stringArray(sheet.carriedNames));
+		json.add("known_spells", stringArray(
+				com.rohzek.rpg.game.magic.Spells.startingKnown(sheet.className)));
+		json.addProperty("abilities", sheet.abilitiesText());
 		json.add("coins", coinsJson(record.coins));
 		json.addProperty("opinion", record.opinion);
 		json.addProperty("alive", record.alive);

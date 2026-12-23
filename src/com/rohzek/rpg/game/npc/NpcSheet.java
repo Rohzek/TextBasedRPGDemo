@@ -57,7 +57,8 @@ public class NpcSheet
 	public int stealDc;
 	public String blurb = "";
 
-	public static final String[] CLASSES = { "Barbarian", "Fighter", "Monk", "Paladin", "Rogue" };
+	public static final String[] CLASSES = { "Barbarian", "Bard", "Cleric", "Druid", "Fighter",
+			"Monk", "Paladin", "Ranger", "Rogue", "Sorcerer", "Warlock", "Wizard" };
 	private static final String[] RACES =
 	{ "Human", "Half-Elf", "Dwarf", "Elf", "Halfling", "Half-Orc", "Gnome", "Tiefling" };
 	private static final String[] ALIGNMENTS =
@@ -80,15 +81,17 @@ public class NpcSheet
 		int[] array = { 15, 14, 13, 12, 10, 8 };
 		int primary = switch (sheet.className)
 		{
-		case "Rogue", "Monk" -> 1;
-		case "Paladin" -> 0;
+		case "Rogue", "Monk", "Ranger" -> 1;
+		case "Wizard" -> 3;
+		case "Cleric", "Druid" -> 4;
+		case "Bard", "Sorcerer", "Warlock" -> 5;
 		default -> 0;
 		};
 		int secondary = switch (sheet.className)
 		{
-		case "Monk" -> 4;
+		case "Monk", "Ranger" -> 4;
 		case "Paladin" -> 5;
-		case "Rogue" -> 2;
+		case "Wizard", "Sorcerer", "Warlock", "Bard" -> 1;
 		default -> 2;
 		};
 		List<Integer> rest = new ArrayList<>(List.of(0, 1, 2, 3, 4, 5));
@@ -109,7 +112,8 @@ public class NpcSheet
 		int hitDie = switch (sheet.className)
 		{
 		case "Barbarian" -> 12;
-		case "Fighter", "Paladin" -> 10;
+		case "Fighter", "Paladin", "Ranger" -> 10;
+		case "Sorcerer", "Wizard" -> 6;
 		default -> 8;
 		};
 		sheet.maxHp = hitDie + conMod + (sheet.level - 1) * (hitDie / 2 + 1 + conMod);
@@ -160,6 +164,45 @@ public class NpcSheet
 					deep ? "Iron Greaves" : "Leather Greaves"));
 			sheet.shieldName = deep ? "Leather Kite Shield" : "Leather Heater Shield";
 			sheet.carriedNames.add("Holy Symbol");
+		}
+		case "Bard" ->
+		{
+			sheet.weaponName = deep ? "Shortsword+1" : "Shortsword";
+			sheet.armorNames = new ArrayList<>(List.of("Leather Breastplate", "Leather Boots"));
+		}
+		case "Cleric" ->
+		{
+			sheet.weaponName = deep ? "Mace+1" : "Mace";
+			sheet.armorNames = new ArrayList<>(List.of(
+					mid ? "Studded Leather Breastplate" : "Leather Breastplate",
+					"Leather Greaves"));
+			sheet.shieldName = "Leather Heater Shield";
+			sheet.carriedNames.add("Holy Symbol");
+		}
+		case "Druid" ->
+		{
+			sheet.weaponName = "Quarterstaff";
+			sheet.armorNames = new ArrayList<>(List.of("Leather Breastplate", "Leather Greaves"));
+			sheet.shieldName = "Wooden Buckler"; // non-metal
+		}
+		case "Ranger" ->
+		{
+			sheet.weaponName = deep ? "Longsword+1" : "Longsword";
+			sheet.armorNames = new ArrayList<>(List.of(
+					mid ? "Studded Leather Breastplate" : "Leather Breastplate",
+					"Leather Greaves", "Leather Boots"));
+		}
+		case "Sorcerer", "Wizard" ->
+		{
+			sheet.weaponName = "Quarterstaff";
+			// No armor, no shield.
+			sheet.carriedNames.add(sheet.className.equals("Wizard") ? "Spellbook" : "Arcane Focus");
+		}
+		case "Warlock" ->
+		{
+			sheet.weaponName = "Dagger";
+			sheet.armorNames = new ArrayList<>(List.of("Leather Breastplate"));
+			sheet.carriedNames.add("Arcane Focus");
 		}
 		default -> // Rogue: light armor, never a shield.
 		{
@@ -243,8 +286,14 @@ public class NpcSheet
 
 	public int abilityMod()
 	{
-		return (className.equals("Rogue") || className.equals("Monk")) ? mod(stats[1])
-				: mod(stats[0]);
+		return switch (className)
+		{
+		case "Rogue", "Monk", "Ranger", "Bard" -> mod(stats[1]);
+		case "Wizard" -> mod(stats[3]);
+		case "Cleric", "Druid" -> mod(stats[4]);
+		case "Sorcerer", "Warlock" -> mod(stats[5]);
+		default -> mod(stats[0]);
+		};
 	}
 
 	public int attackBonus()
@@ -296,6 +345,13 @@ public class NpcSheet
 				+ (greaterSmiteMax() > 0 ? " (+" + greaterSmiteMax() + " greater)" : "")
 				+ (level < 2 ? " (smite from level 2)" : "")
 				+ (isFallenPaladin() ? ", necrotic -- the oath is broken." : ", radiant.");
+		case "Bard" -> "Spellcasting (Cha) + Vicious Mockery; inspiration-flavored taunts.";
+		case "Cleric" -> "Spellcasting (Wis); Sacred Flame, Cure Wounds, Channel Divinity.";
+		case "Druid" -> "Spellcasting (Wis); Produce Flame, Cure Wounds, Wild Shape flavor.";
+		case "Ranger" -> "Half-caster (Wis) from level 2; Hunter's Mark, tracking.";
+		case "Sorcerer" -> "Spellcasting (Cha); Fire Bolt, sorcery points.";
+		case "Warlock" -> "Pact magic (Cha); Eldritch Blast, Hex.";
+		case "Wizard" -> "Spellcasting (Int); Fire Bolt, Magic Missile, spellbook.";
 		default -> "Sneak attack: first landed hit each fight deals +" + sneakDice() + ".";
 		};
 	}
@@ -396,6 +452,30 @@ public class NpcSheet
 			enemy.secondWindUsed = secondWindUsed;
 		}
 		case "Monk" -> enemy.canFlurry = true;
+		case "Bard", "Cleric", "Druid", "Ranger", "Sorcerer", "Warlock", "Wizard" ->
+		{
+			java.util.List<String> known = com.rohzek.rpg.game.magic.Spells.startingKnown(className);
+			enemy.knownSpells = new ArrayList<>(known);
+			enemy.spellAttackBonus = proficiency() + abilityMod();
+			enemy.spellUses = level >= 3 ? 3 : 2;
+			for (String spellName : known)
+			{
+				com.rohzek.rpg.game.magic.Spells.Spell spell =
+						com.rohzek.rpg.game.magic.Spells.byName(spellName);
+				if (spell != null && spell.level() == 0
+						&& spell.kind() == com.rohzek.rpg.game.magic.Spells.Kind.DAMAGE)
+				{
+					enemy.cantripName = spell.name();
+					enemy.cantripDice = spell.name().equals("Eldritch Blast") && level >= 5
+							? "2d10" : spell.dice();
+				}
+				if (spell != null
+						&& spell.kind() == com.rohzek.rpg.game.magic.Spells.Kind.HEAL)
+				{
+					enemy.healSpellDice = spell.dice();
+				}
+			}
+		}
 		default ->
 		{
 		}

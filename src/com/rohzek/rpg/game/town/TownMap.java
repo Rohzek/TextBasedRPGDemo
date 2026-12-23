@@ -9,7 +9,7 @@ import java.util.Map;
 import com.rohzek.rpg.game.dungeon.Direction;
 
 /**
- * The town as a hand-authored mini-dungeon: eleven tiles you walk
+ * The town as a hand-authored mini-dungeon: thirteen tiles you walk
  * between with the same conventions as dungeon exploration (walk/go/
  * bare directions, entered-from + way back, concise entry text,
  * look around for the rich description, contextual actions).
@@ -71,26 +71,20 @@ public final class TownMap
 		/** Concise entry description; dead NPC buildings read abandoned. */
 		public String describe(Town town)
 		{
-			if (this.npc != null && !town.alive(this.npc))
-			{
-				return this.deadEntry;
-			}
-			return this.entry;
+			String text = this.npc != null && !town.alive(this.npc) ? this.deadEntry : this.entry;
+			return text == null ? null : text.replace("{town}", town.name);
 		}
 
 		/** The richer look-around description. */
 		public String describeLook(Town town)
 		{
-			if (this.npc != null && !town.alive(this.npc))
-			{
-				return this.deadLook;
-			}
-			return this.look;
+			String text = this.npc != null && !town.alive(this.npc) ? this.deadLook : this.look;
+			return text == null ? null : text.replace("{town}", town.name);
 		}
 	}
 
 	public static final Tile GATE = new Tile("gate", "Town Gate", 1, 3, null, true, "notice board",
-			"The town gate, and beside it the dungeon entrance: a stair going down into "
+			"A weathered sign over the gate reads: WELCOME TO {town}. Beside it, the dungeon entrance: a stair going down into "
 					+ "the dark, sealed by old stone and older warnings. A notice board leans "
 					+ "against the gatepost.",
 			"The gate is more symbol than defense; nothing has come up those stairs in "
@@ -185,8 +179,26 @@ public final class TownMap
 					+ "keeps whatever it was keeping, but no one rents it, guards it, or "
 					+ "remembers whose things they were.");
 
-	public static final List<Tile> TILES = List.of(GRAVEYARD, NORTH_STREET, INN, ALLEY, SQUARE,
-			MARKET, SHOP, SOUTH_STREET, WELL, GATE, BANK);
+	public static final Tile SPELL_SHOP = new Tile("spell-shop", "Ali's Spell Shop", -1, 1,
+			TownNpc.ALI, false, null,
+			"Ali's spell shop, narrow and tall, scrolls in pigeonholes and a smell of "
+					+ "ozone and old paper. Ali the Wizard is annotating something.",
+			"Every scroll is catalogued twice, once by school and once by how much trouble "
+					+ "it causes. Ali knows which spells you know. Ali always knows.",
+			"The spell shop is dark, pigeonholes empty. Ali is gone.",
+			"Without Ali, the scrolls are just paper. No one left to teach the words.");
+	public static final Tile CHURCH = new Tile("church", "The Church", 3, 1, TownNpc.MOUSEY,
+			false, null,
+			"A small stone church with warm windows. Mousey the Cleric is sweeping the "
+					+ "steps, holy symbol bright. Healing here costs a small sum -- "
+					+ "the dungeon doesn't patch you up for free anymore.",
+			"Candles, a donation box, and pews worn smooth. Mousey hums while she works "
+					+ "and pretends not to count your wounds.",
+			"The church is quiet and cold. Mousey is gone.",
+			"No Mousey, no church healing. Potions and your own spells will have to do.");
+
+	public static final List<Tile> TILES = List.of(GRAVEYARD, NORTH_STREET, INN, SPELL_SHOP,
+			ALLEY, SQUARE, MARKET, CHURCH, SHOP, SOUTH_STREET, WELL, GATE, BANK);
 
 	private TownMap()
 	{

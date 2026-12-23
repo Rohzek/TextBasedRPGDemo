@@ -64,7 +64,18 @@ public enum TownNpc
 			new String[] { "Holy Symbol", "Potion of Healing" },
 			new int[] { 16, 11, 15, 11, 14, 16 }, 12,
 			"Erika runs the inn, remembers every guest, and keeps an oath the "
-					+ "way other people keep a ledger. The holy symbol is not decoration.");
+					+ "way other people keep a ledger. The holy symbol is not decoration."),
+	ALI("Ali", "the Spell Merchant", "Elf", "Wizard", 6, 32, 350, "Quarterstaff",
+			new String[] {}, null, new String[] { "Spellbook", "Potion of Healing" },
+			new int[] { 8, 14, 12, 18, 13, 12 }, 13,
+			"Ali sells spells the way Rose sells swords: finite scrolls, exact prices, "
+					+ "and opinions about your handwriting."),
+	MOUSEY("Mousey", "the Cleric", "Halfling", "Cleric", 5, 38, 300, "Mace+1",
+			new String[] { "Studded Leather Breastplate", "Leather Greaves" },
+			"Leather Heater Shield", new String[] { "Holy Symbol", "Potion of Healing" },
+			new int[] { 12, 12, 14, 11, 17, 15 }, 12,
+			"Mousey keeps the church, the donation box, and a very gentle price list "
+					+ "for putting adventurers back together.");
 
 	public final String name;
 	public final String title;
@@ -119,6 +130,8 @@ public enum TownNpc
 		case ROSE -> "Chaotic Neutral";
 		case ELIOR -> "Lawful Neutral";
 		case ERIKA -> "Lawful Good";
+		case ALI -> "Neutral Good";
+		case MOUSEY -> "Lawful Good";
 		};
 	}
 
@@ -186,7 +199,7 @@ public enum TownNpc
 	public int abilityMod()
 	{
 		Core core = core();
-		return this == ROSE ? core.GetDexterityMod() : core.GetStrengthMod();
+		return toSheet().abilityMod();
 	}
 
 	public int attackBonus()
@@ -204,14 +217,7 @@ public enum TownNpc
 	/** Class flavor abilities, for the sheet. Empty when none. */
 	public String abilitiesText()
 	{
-		return switch (this)
-		{
-		case ROSE -> "Sneak attack: first landed hit each fight deals +3d6 (level 5 rogue).";
-		case ELIOR -> "Second Wind: once per fight at half HP, heals 1d10+6. "
-				+ "He is simply very hard to move.";
-		case ERIKA -> "Divine smite: first landed hit each fight deals +2d8 radiant. "
-				+ "Lay on hands: heals herself 10 HP once per fight.";
-		};
+		return toSheet().abilitiesText();
 	}
 
 	/** Their character sheet, as shown by talk/examine. Gear included. */

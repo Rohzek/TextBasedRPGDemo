@@ -40,6 +40,8 @@ public class Character
 	public int battles = 0;
 	/** Deepest dungeon floor reached (0 = never entered). */
 	public int deepestFloor = 0;
+	/** Transient: who/what killed this character, for the death screen. */
+	public String deathCause = "";
 	/** Bosses beaten, ever. Rose's shipments improve as this grows. */
 	public int bossesBeaten = 0;
 	/**
@@ -63,6 +65,15 @@ public class Character
 	public int layOnHandsPool = -1;
 	public int smiteUses = -1;
 	public int greaterSmiteUses = -1;
+	/** Known spells (names in game.magic.Spells); learned from Ali. */
+	public java.util.List<String> knownSpells = new java.util.ArrayList<>();
+	/** Spell slots remaining by spell level 1..3; -1 = full. */
+	public int[] spellSlotsRemaining = { -1, -1, -1 };
+	/** Signature feature uses remaining (inspiration/channel/wild shape/sorcery); -1 = full. */
+	public int featureUses = -1;
+	public boolean arcaneRecoveryUsed = false;
+	/** Mage Armor active (AC floor 13+Dex while unarmored). */
+	public boolean mageArmor = false;
 
 	public Character()
 	{
@@ -103,6 +114,11 @@ public class Character
 		copied.layOnHandsPool = this.layOnHandsPool;
 		copied.smiteUses = this.smiteUses;
 		copied.greaterSmiteUses = this.greaterSmiteUses;
+		copied.knownSpells = new java.util.ArrayList<>(this.knownSpells);
+		copied.spellSlotsRemaining = this.spellSlotsRemaining.clone();
+		copied.featureUses = this.featureUses;
+		copied.arcaneRecoveryUsed = this.arcaneRecoveryUsed;
+		copied.mageArmor = this.mageArmor;
 		return copied;
 	}
 
@@ -122,6 +138,10 @@ public class Character
 			return this.ac;
 		}
 		this.ac = 10 + this.stats.core.GetDexterityMod() + this.inventory.armorClassBonus();
+		if (this.mageArmor && this.inventory.armor.isEmpty())
+		{
+			this.ac = Math.max(this.ac, 13 + this.stats.core.GetDexterityMod());
+		}
 		return this.ac;
 	}
 
@@ -381,9 +401,197 @@ public class Character
 		this.inventory.gold = goldRoll * 5;
 		this.inventory.silver = Rng.roll("1d10");
 		this.inventory.copper = Rng.roll("1d20");
+		this.knownSpells = new java.util.ArrayList<>(
+				com.rohzek.rpg.game.magic.Spells.startingKnown(className()));
 		this.recalculateAC();
 		return "You start with a dagger and a purse of " + Money.describe(this.inventory)
 				+ " (rolled " + goldRoll + " on 2d6+2, times 5 gold).";
+	}
+
+	// ------------------------------------------------------------------
+	// Spellcasting (simplified 5e; see game.magic.Spells). Slots
+	// restore on a long rest at the inn (NOT by leaving the dungeon,
+	// NOT on descend -- except Warlock pact slots, short-rest).
+	// ------------------------------------------------------------------
+
+	public boolean isCaster()
+	{
+		return com.rohzek.rpg.game.magic.Spells.isCaster(className());
+	}
+
+	/** Slots of each spell level 1..3 at this character level. */
+	public int[] spellSlotsMax()
+	{
+		String cls = className();
+		int lvl = Math.max(1, this.level);
+		return switch (cls)
+		{
+		case "Bard", "Cleric", "Druid", "Sorcerer", "Wizard" -> lvl >= 5 ? new int[] { 4, 3, 2 }
+				: lvl == 4 ? new int[] { 4, 3, 0 } : lvl == 3 ? new int[] { 4, 2, 0 }
+						: lvl == 2 ? new int[] { 3, 0, 0 } : new int[] { 2, 0, 0 };
+		case "Warlock" -> lvl >= 5 ? new int[] { 0, 0, 2 }
+				: lvl >= 3 ? new int[] { 0, 2, 0 } : lvl == 2 ? new int[] { 2, 0, 0 }
+						: new int[] { 1, 0, 0 };
+		case "Paladin", "Ranger" -> lvl >= 5 ? new int[] { 4, 2, 0 }
+				: lvl >= 3 ? new int[] { 3, 0, 0 } : lvl == 2 ? new int[] { 2, 0, 0 }
+						: new int[] { 0, 0, 0 };
+		default -> new int[] { 0, 0, 0 };
+		};
+	}
+
+	public int slotsRemaining(int spellLevel)
+	{
+		if (spellLevel <= 0)
+		{
+			return Integer.MAX_VALUE;
+		}
+		int max = spellSlotsMax()[spellLevel - 1];
+		int remaining = this.spellSlotsRemaining[spellLevel - 1];
+		return remaining < 0 ? max : Math.min(remaining, max);
+	}
+
+	public boolean spendSlot(int spellLevel)
+	{
+		if (spellLevel <= 0)
+		{
+			return true;
+		}
+		if (slotsRemaining(spellLevel) <= 0)
+		{
+			return false;
+		}
+		this.spellSlotsRemaining[spellLevel - 1] = slotsRemaining(spellLevel) - 1;
+		return true;
+	}
+
+	/**
+	 * Wizard Arcane Recovery: once per long rest, recover spent slots
+	 * whose levels total up to half your level (rounded up), lowest
+	 * first. Returns slots recovered, or -1 if unavailable.
+	 */
+	public int arcaneRecovery()
+	{
+		if (!className().equals("Wizard") || this.arcaneRecoveryUsed)
+		{
+			return -1;
+		}
+		int budget = (this.level + 1) / 2;
+		int recovered = 0;
+		for (int spellLevel = 1; spellLevel <= 3 && budget > 0; spellLevel++)
+		{
+			while (budget >= spellLevel
+					&& slotsRemaining(spellLevel) < spellSlotsMax()[spellLevel - 1])
+			{
+				this.spellSlotsRemaining[spellLevel - 1] = slotsRemaining(spellLevel) + 1;
+				budget -= spellLevel;
+				recovered++;
+			}
+		}
+		if (recovered > 0)
+		{
+			this.arcaneRecoveryUsed = true;
+		}
+		return recovered;
+	}
+
+	public int castingMod()
+	{
+		String ability = com.rohzek.rpg.game.magic.Spells.castingAbility(className());
+		if (ability == null)
+		{
+			return 0;
+		}
+		return switch (ability)
+		{
+		case "Intelligence" -> this.stats.core.GetIntelligenceMod();
+		case "Wisdom" -> this.stats.core.GetWisdomMod();
+		default -> this.stats.core.GetCharismaMod();
+		};
+	}
+
+	public int spellAttackBonus()
+	{
+		return CalculateProficiency() + castingMod();
+	}
+
+	public int spellSaveDc()
+	{
+		return 8 + CalculateProficiency() + castingMod();
+	}
+
+	/** Signature feature uses maximum by class/level. */
+	public int featureUsesMax()
+	{
+		return switch (className())
+		{
+		case "Bard" -> Math.max(1, this.stats.core.GetCharismaMod());
+		case "Cleric" -> this.level >= 6 ? 2 : 1;
+		case "Druid" -> 2;
+		case "Sorcerer" -> Math.max(1, this.level);
+		default -> 0;
+		};
+	}
+
+	public int featureUsesRemaining()
+	{
+		int max = featureUsesMax();
+		return this.featureUses < 0 ? max : Math.min(this.featureUses, max);
+	}
+
+	public boolean spendFeatureUse()
+	{
+		if (featureUsesRemaining() <= 0)
+		{
+			return false;
+		}
+		this.featureUses = featureUsesRemaining() - 1;
+		return true;
+	}
+
+	/** Long rest (inn room): slots, paladin resources, features. NOT HP. */
+	public void longRest()
+	{
+		this.spellSlotsRemaining = new int[] { -1, -1, -1 };
+		this.featureUses = -1;
+		this.arcaneRecoveryUsed = false;
+		this.mageArmor = false;
+		restorePaladinResources();
+		this.mana.Restore(this.mana.max);
+	}
+
+	/** Short rest (descend stairs): Warlock pact slots only. */
+	public void shortRest()
+	{
+		if (className().equals("Warlock"))
+		{
+			this.spellSlotsRemaining = new int[] { -1, -1, -1 };
+		}
+	}
+
+	public String spellText()
+	{
+		if (!isCaster())
+		{
+			return "";
+		}
+		StringBuilder text = new StringBuilder("Spells known: "
+				+ (this.knownSpells.isEmpty() ? "none (visit Ali)" : String.join(", ", this.knownSpells)));
+		int[] max = spellSlotsMax();
+		text.append("\nSpell slots:");
+		for (int i = 0; i < 3; i++)
+		{
+			if (max[i] > 0)
+			{
+				text.append(" L").append(i + 1).append(' ').append(slotsRemaining(i + 1))
+						.append('/').append(max[i]);
+			}
+		}
+		if (featureUsesMax() > 0)
+		{
+			text.append("\nFeature uses: ").append(featureUsesRemaining()).append('/')
+					.append(featureUsesMax());
+		}
+		return text.toString();
 	}
 
 	public void GainEXP(int xp)
@@ -509,39 +717,39 @@ public class Character
 
 	public void AddRacialStats(Race race)
 	{
-		// NOTE (known bug, intentionally not fixed in the cleanup pass):
-		// ChooseRace stores a copy, so these identity comparisons against
-		// the Races table never match, and GenerateStats re-rolls every
-		// stat afterwards anyway. Racial bonuses currently have no effect.
-		// Fixing that changes game balance, so it belongs in its own change.
-		if (race == Races.DRAGONBORN)
+		// Racial bonuses apply after ability scores are chosen/rolled.
+		// (This used to identity-compare against the Races table, which
+		// never matched the copy ChooseRace stores, so bonuses silently
+		// did nothing; customizable creation is the change that fixes it.)
+		String raceName = race == null || race.name == null ? "" : race.name.toLowerCase(java.util.Locale.ROOT);
+		if (raceName.equals("dragonborn"))
 		{
 			this.AddBonusStats("strength", 2);
 			this.AddBonusStats("charisma", 1);
 		}
 
-		if (race == Races.DWARF)
+		if (raceName.equals("dwarf"))
 		{
 			this.AddBonusStats("constitution", 2);
 		}
 
-		if (race == Races.ELF || race == Races.HALFLING)
+		if (raceName.equals("elf") || raceName.equals("halfling"))
 		{
 			this.AddBonusStats("dexterity", 2);
 		}
 
-		if (race == Races.GNOME)
+		if (raceName.equals("gnome"))
 		{
 			this.AddBonusStats("intelligence", 2);
 		}
 
-		if (race == Races.HALF_ORC)
+		if (raceName.equals("half-orc") || raceName.equals("half orc"))
 		{
 			this.AddBonusStats("strength", 2);
 			this.AddBonusStats("constitution", 1);
 		}
 
-		if (race == Races.HUMAN)
+		if (raceName.equals("human"))
 		{
 			this.AddBonusStats("strength", 1);
 			this.AddBonusStats("dexterity", 1);
@@ -551,7 +759,7 @@ public class Character
 			this.AddBonusStats("charisma", 1);
 		}
 
-		if (race == Races.TIEFLING)
+		if (raceName.equals("tiefling"))
 		{
 			this.AddBonusStats("charisma", 2);
 			this.AddBonusStats("intelligence", 1);
@@ -691,6 +899,28 @@ public class Character
 		this.race.languages.add(language);
 	}
 
+	/** Sets chosen ability scores, then vitality/AC. Racial bonuses are
+	 * applied by the caller afterwards so creation can show both steps. */
+	public void applyAssignedStats(java.util.Map<String, Integer> scores)
+	{
+		this.level = 1;
+		this.experience = 0;
+		this.stats.core.strength = scores.getOrDefault("strength", 10);
+		this.stats.core.dexterity = scores.getOrDefault("dexterity", 10);
+		this.stats.core.constitution = scores.getOrDefault("constitution", 10);
+		this.stats.core.intelligence = scores.getOrDefault("intelligence", 10);
+		this.stats.core.wisdom = scores.getOrDefault("wisdom", 10);
+		this.stats.core.charisma = scores.getOrDefault("charisma", 10);
+		this.GenerateVitality();
+		this.CalculateBaseAC();
+	}
+
+	public void refreshAfterRacialBonuses()
+	{
+		this.GenerateVitality();
+		this.CalculateBaseAC();
+	}
+
 	public void GenerateStats()
 	{
 		this.level = 1;
@@ -731,6 +961,7 @@ public class Character
 				+ this.level + "\n" + "Experience: " + this.experience + "\n"
 				+ Proficiencies.describe(className()) + "\n"
 				+ (paladinResourcesText().isEmpty() ? "" : paladinResourcesText() + "\n")
+				+ (spellText().isEmpty() ? "" : spellText() + "\n")
 				+ this.stats;
 	}
 }

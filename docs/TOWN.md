@@ -1,4 +1,4 @@
-# The town (0.2.1-alpha)
+# The town (0.3.0-alpha)
 
 The town is a persistent mini-dungeon of eleven tiles, saved in
 `town.json` next to the jar. It survives characters, runs, and deaths.
@@ -193,3 +193,45 @@ Unlisted options, discoverable by typing, only on their tile:
 
 Flavor tiles: read the notice board at the gate, drink at the well,
 read the gravestones, browse the shuttered market stalls.
+
+## The town has a name (0.3.0-alpha)
+
+Every town is generated with a fantasy name (Thornwick, Emberfall
+style, syllable-built, seeded) when it is created, persisted as
+`name` in town.json, and shown in tile titles, the window title, the
+gate sign ("WELCOME TO ..."), and NPC dialogue. Towns saved before
+names existed get one generated on first load and keep it forever;
+resetting the town makes a new town with a fresh name. The map is
+now 13 tiles: Ali's Spell Shop west of the Alley, the Church east of
+the Market Stalls. No NPC tile touches another NPC tile.
+
+## Ali the Spell Merchant (west)
+
+Elf Wizard 6, Neutral Good, HP 32, quarterstaff and spellbook, no
+armor (AC 12 -- fragile, and the spellbook is the prize). `spells`
+lists finite scroll stock, one per spell at first: cantrips 5 gp,
+1st level 10 gp, 2nd 25 gp, 3rd 50 gp (opinion-adjusted, exact
+coins/change from his till). Learning is permanent and decrements
+stock; better shipments (2nd/3rd level, a few repeats) arrive at
+the same boss thresholds as Rose's. He refuses spells not on your
+class list or above your slot level; non-casters may browse. There
+is no consumable scroll-casting -- learning only (veto point).
+Killing Ali loots his till and gear; the scroll stock burns with
+the shop's magic and does not drop as loot (veto point).
+
+## Mousey the Cleric (east, the Church)
+
+Halfling Cleric 5, Lawful Good, HP 38, mace+1, studded leather,
+heater shield, holy symbol. **Leaving the dungeon no longer
+insta-heals** and entering wounded warns you. Church healing is
+1 sp per HP before opinion adjustment (`heal` or `heal <hp>`),
+paid in exact coins into the donation box. The inn long rest
+(room access required) restores spell slots, Lay on Hands pool,
+smite uses, feature uses, and mana -- but not HP. HP returns via
+Mousey, potions, healing spells, Lay on Hands, or the descend
+rest heal. If Mousey dies, church healing is permanently gone
+(veto point). Ali and Mousey follow every town NPC rule: sheets in
+`npcs/`, unlisted steal/attack, defuse, opinion, permanent death,
+tile loot pools, fourth-wall dialogue. Town save is v3; older
+towns migrate in place (new tiles/NPCs/stock appear, HP and
+everything else untouched).

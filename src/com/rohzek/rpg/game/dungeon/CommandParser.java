@@ -13,7 +13,7 @@ public final class CommandParser
 	public enum Type
 	{
 		LOOK, SEARCH, WALK, TAKE, USE, TALK, FIGHT, INVENTORY, CHARACTER, EQUIP, UNEQUIP,
-		HELP, SAVE, QUIT, DESCEND, LEAVE, LAY_ON_HANDS, STEAL, GIVE, HEAL, UNKNOWN, EMPTY
+		HELP, SAVE, QUIT, DESCEND, LEAVE, LAY_ON_HANDS, RECOVER, STEAL, GIVE, HEAL, CAST, UNKNOWN, EMPTY
 	}
 
 	public static final class Command
@@ -51,6 +51,11 @@ public final class CommandParser
 		if (Direction.parse(verb) != null && words.length == 1)
 		{
 			return new Command(Type.WALK, verb, null);
+		}
+
+		if (text.equals("recover") || text.equals("arcane recovery"))
+		{
+			return new Command(Type.RECOVER, "", null);
 		}
 
 		if (text.equals("lay on hands") || text.startsWith("lay on hands "))
@@ -134,6 +139,8 @@ public final class CommandParser
 			return new Command(Type.GIVE, rest, null);
 		case "heal":
 			return new Command(Type.HEAL, rest, null);
+		case "cast":
+			return new Command(Type.CAST, rest, null);
 		default:
 			return new Command(Type.UNKNOWN, text, null);
 		}

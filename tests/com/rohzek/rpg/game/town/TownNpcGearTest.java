@@ -55,8 +55,8 @@ class TownNpcGearTest
 		assertTrue(sheet.contains("Paladin"), sheet);
 		assertTrue(sheet.contains("Lawful Good"), sheet);
 		assertTrue(sheet.contains("Holy Symbol"), sheet);
-		assertTrue(sheet.contains("Divine smite"), sheet);
-		assertTrue(sheet.contains("Lay on hands"), sheet);
+		assertTrue(sheet.contains("Divine Smite"), sheet);
+		assertTrue(sheet.contains("Lay on Hands"), sheet);
 	}
 
 	@Test
@@ -78,7 +78,10 @@ class TownNpcGearTest
 		// Erika 10+0+5 iron chest+1 greaves+2 kite.
 		for (TownNpc npc : TownNpc.values())
 		{
-			assertEquals(18, npc.ac(), npc.name);
+			if (npc.ordinal() < 3)
+			{
+				assertEquals(18, npc.ac(), npc.name);
+			}
 			Enemy enemy = npc.toEnemy(npc.maxHp);
 			assertEquals(npc.ac(), enemy.ac);
 			assertEquals(npc.attackBonus(), enemy.attackBonus);
@@ -194,7 +197,7 @@ class TownNpcGearTest
 		assertEquals(40, town.state(TownNpc.ELIOR).currentHp);
 		assertEquals("Paladin", TownNpc.ERIKA.characterClass);
 		// Round-trips as v2.
-		assertTrue(town.toJson().contains("\"version\": 2"), town.toJson());
+		assertTrue(town.toJson().contains("\"version\": 3"), town.toJson());
 	}
 
 	// ------------------------------------------------------------------
@@ -356,7 +359,7 @@ class TownNpcGearTest
 			int potions, String potionDice)
 	{
 		double[] rates = new double[3];
-		for (TownNpc npc : TownNpc.values())
+		for (TownNpc npc : java.util.Arrays.copyOf(TownNpc.values(), 3))
 		{
 			Rng.seed(4242 + npc.ordinal());
 			int trials = 4000;

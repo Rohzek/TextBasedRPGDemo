@@ -177,9 +177,41 @@ public final class TownDialogue
 	/** Pick a line for the situation, addressed to the character by name. */
 	public static String line(TownNpc npc, Situation situation, Town town, String characterName)
 	{
+		if (npc.ordinal() >= LINES.length)
+		{
+			// Ali and Mousey: fourth-wall aware, character by name.
+			String text = switch (npc)
+			{
+			case ALI -> switch (situation)
+			{
+			case CAUGHT_STEALING -> "\"Hands off the scrolls, {name}. I have a Fire Bolt "
+					+ "memorized and excellent aim.\"";
+			case DEFUSED -> "\"Fine, {name}. But spell prices just went up. Knowledge "
+					+ "remembers.\"";
+			case DEAD_PLACE -> "The spell shop is dark. Ali is gone.";
+			case LOW_OPINION -> "\"{name}. Prices reflect... recent events.\"";
+			default -> "\"{name}. Spells for sale, finite scrolls, no refunds on "
+					+ "enlightenment. What does your class list allow?\"";
+			};
+			case MOUSEY -> switch (situation)
+			{
+			case CAUGHT_STEALING -> "\"Oh, {name}. The donation box? Really?\"";
+			case DEFUSED -> "\"Alright, {name}. We forgive here. The price list "
+					+ "forgives a little less.\"";
+			case DEAD_PLACE -> "The church is quiet. Mousey is gone.";
+			case LOW_OPINION -> "\"Come in, {name}. Healing costs a bit more for you "
+					+ "just now.\"";
+			default -> "\"Welcome to {town}, {name}. Hurt? Healing is a small sum -- "
+					+ "the dungeon doesn't patch anyone up for free.\"";
+			};
+			default -> "\"{name}.\"";
+			};
+			return text.replace("{name}", characterName).replace("{town}", town.name);
+		}
 		String[] pool = LINES[npc.ordinal()][situation.ordinal()];
 		String text = pool[Rng.nextInt(pool.length)];
 		return text.replace("{name}", characterName)
+				.replace("{town}", town.name)
 				.replace("{lastDeath}", town.lastDeathName.isEmpty() ? "the last one" : town.lastDeathName)
 				.replace("{lastCharacter}",
 						town.lastCharacterName.isEmpty() ? "the last guest" : town.lastCharacterName);

@@ -68,6 +68,21 @@ public class Save
 		json.addProperty("lay_on_hands_pool", character.layOnHandsPool);
 		json.addProperty("smite_uses", character.smiteUses);
 		json.addProperty("greater_smite_uses", character.greaterSmiteUses);
+		JsonArray knownSpells = new JsonArray();
+		for (String spell : character.knownSpells)
+		{
+			knownSpells.add(spell);
+		}
+		json.add("known_spells", knownSpells);
+		JsonArray slots = new JsonArray();
+		for (int remaining : character.spellSlotsRemaining)
+		{
+			slots.add(remaining);
+		}
+		json.add("spell_slots_remaining", slots);
+		json.addProperty("feature_uses", character.featureUses);
+		json.addProperty("arcane_recovery_used", character.arcaneRecoveryUsed);
+		json.addProperty("mage_armor", character.mageArmor);
 
 		Gson gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
 		return gson.toJson(json);
