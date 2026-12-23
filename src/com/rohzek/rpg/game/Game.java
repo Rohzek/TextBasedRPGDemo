@@ -128,7 +128,7 @@ public class Game
 		{
 			Typewriter.Type("Saved characters: " + saveNames());
 		}
-		Typewriter.Type("[new / load / quit]", Style.COMMAND);
+		Typewriter.Type("[new / load / manage saves / quit]", Style.COMMAND);
 		while (true)
 		{
 			String input = readLine();
@@ -144,6 +144,22 @@ public class Game
 			if (choice.equals("new") || choice.equals("new character") || choice.equals("create"))
 			{
 				return GenerateCharacter();
+			}
+			if (choice.equals("manage saves") || choice.equals("manage")
+					|| choice.equals("saves"))
+			{
+				if (!manageSavesMenu())
+				{
+					return false;
+				}
+				io.clearScreen();
+				Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
+				if (!this.saves.isEmpty())
+				{
+					Typewriter.Type("Saved characters: " + saveNames());
+				}
+				Typewriter.Type("[new / load / manage saves / quit]", Style.COMMAND);
+				continue;
 			}
 			if (choice.equals("load"))
 			{
@@ -162,15 +178,231 @@ public class Game
 				{
 					return true;
 				}
-				Typewriter.Type("No save by that name. [new / load / quit]");
+				Typewriter.Type("No save by that name. [new / load / manage saves / quit]");
 				continue;
 			}
 			if (loadByName(input.trim()))
 			{
 				return true;
 			}
-			Typewriter.Type("Type 'new' to create a character, 'load' to load one, or 'quit'.");
+			Typewriter.Type("Type 'new' to create a character, 'load' to load one, "
+					+ "'manage saves' to delete saves, or 'quit'.");
 		}
+	}
+
+
+	// ------------------------------------------------------------------
+	// Manage saves (title screen): delete characters, clear dungeon
+	// runs, reset the persistent town. Every destructive action warns
+	// exactly what is lost, requires confirmation, and can be
+	// cancelled. Storage goes through SaveStorage so the web port can
+	// offer the same menu over browser storage.
+	// ------------------------------------------------------------------
+
+	/** False only on EOF (exit the game). */
+	private boolean manageSavesMenu()
+	{
+		com.rohzek.rpg.util.savegame.SaveStorage storage =
+				com.rohzek.rpg.util.savegame.SaveStorage.files();
+		while (true)
+		{
+			io.clearScreen();
+			Typewriter.Type("\n=== Manage saves ===", Style.TITLE);
+			List<String> names = storage.characterNames();
+			Typewriter.Type("Characters: " + (names.isEmpty() ? "none" : String.join(", ", names)));
+			List<String> runs = storage.charactersWithRuns();
+			Typewriter.Type("Dungeon runs in progress: "
+					+ (runs.isEmpty() ? "none" : String.join(", ", runs)));
+			Typewriter.Type("Persistent town: " + (storage.townExists() ? "saved" : "not saved yet"));
+			Typewriter.Type("[delete character / clear dungeon / reset town / back]",
+					Style.COMMAND);
+			String input = readLine();
+			if (input == null)
+			{
+				return false;
+			}
+			String choice = input.trim().toLowerCase(Locale.ROOT);
+			if (choice.equals("back") || choice.equals("cancel") || choice.equals("done"))
+			{
+				return true;
+			}
+			boolean keepGoing;
+			if (choice.startsWith("delete"))
+			{
+				keepGoing = deleteCharacterMenu(storage, names);
+			} else if (choice.startsWith("clear"))
+			{
+				keepGoing = clearDungeonMenu(storage, runs);
+			} else if (choice.startsWith("reset"))
+			{
+				keepGoing = resetTownMenu(storage);
+			} else
+			{
+				Typewriter.Type("Try: delete character, clear dungeon, reset town, or back.",
+						Style.WARNING);
+				keepGoing = true;
+			}
+			if (!keepGoing)
+			{
+				return false;
+			}
+			if (!pauseAndClear())
+			{
+				return false;
+			}
+		}
+	}
+
+	/** Pick a name from a list by typing it or its number; null = cancel. */
+	private String pickName(List<String> names, String prompt)
+	{
+		for (int i = 0; i < names.size(); i++)
+		{
+			Typewriter.Type("  " + (i + 1) + ". " + names.get(i));
+		}
+		Typewriter.Type(prompt + " (or 'cancel')", Style.COMMAND);
+		String input = readLine();
+		if (input == null)
+		{
+			return null;
+		}
+		String text = input.trim();
+		if (text.equalsIgnoreCase("cancel") || text.isEmpty())
+		{
+			return null;
+		}
+		try
+		{
+			int index = Integer.parseInt(text) - 1;
+			if (index >= 0 && index < names.size())
+			{
+				return names.get(index);
+			}
+		} catch (NumberFormatException notANumber)
+		{
+			for (String name : names)
+			{
+				if (name.equalsIgnoreCase(text))
+				{
+					return name;
+				}
+			}
+		}
+		Typewriter.Type("No save by that name. Nothing changed.", Style.WARNING);
+		return null;
+	}
+
+	private boolean deleteCharacterMenu(com.rohzek.rpg.util.savegame.SaveStorage storage,
+			List<String> names)
+	{
+		if (names.isEmpty())
+		{
+			Typewriter.Type("No characters to delete.");
+			return true;
+		}
+		String name = pickName(names, "Delete which character?");
+		if (name == null)
+		{
+			Typewriter.Type("Cancelled. Nothing deleted.");
+			return true;
+		}
+		Typewriter.Type("\nWARNING: this permanently deletes " + name
+				+ " -- the character, everything they carry, and any dungeon run in "
+				+ "progress. The town (bank, inn storage, Rose's stock) is NOT affected. "
+				+ "This cannot be undone.", Style.WARNING);
+		Typewriter.Type("Type the character's name to confirm, or 'cancel':", Style.COMMAND);
+		String confirm = readLine();
+		if (confirm == null)
+		{
+			return false;
+		}
+		if (!confirm.trim().equalsIgnoreCase(name))
+		{
+			Typewriter.Type("Cancelled. " + name + " is safe.");
+			return true;
+		}
+		boolean deleted = storage.deleteCharacter(name);
+		this.saves.removeIf(save -> save.getFileName().toString()
+				.equalsIgnoreCase(name + ".char"));
+		Typewriter.Type(deleted ? name + " deleted." : "Could not delete " + name + ".",
+				Style.WARNING);
+		return true;
+	}
+
+	private boolean clearDungeonMenu(com.rohzek.rpg.util.savegame.SaveStorage storage,
+			List<String> runs)
+	{
+		if (runs.isEmpty())
+		{
+			Typewriter.Type("No dungeon runs in progress to clear.");
+			return true;
+		}
+		List<String> options = new ArrayList<>(runs);
+		options.add("ALL runs");
+		String pick = pickName(options, "Clear which dungeon run?");
+		if (pick == null)
+		{
+			Typewriter.Type("Cancelled. Nothing cleared.");
+			return true;
+		}
+		boolean all = pick.equals("ALL runs");
+		Typewriter.Type("\nWARNING: this clears "
+				+ (all ? "every dungeon run in progress" : pick + "'s dungeon run")
+				+ ". The character(s) stay, exactly as last saved in town, but everything "
+				+ "found since entering the dungeon is lost. This cannot be undone.",
+				Style.WARNING);
+		Typewriter.Type("Type 'yes' to confirm, or 'cancel':", Style.COMMAND);
+		String confirm = readLine();
+		if (confirm == null)
+		{
+			return false;
+		}
+		if (!confirm.trim().equalsIgnoreCase("yes"))
+		{
+			Typewriter.Type("Cancelled. Nothing cleared.");
+			return true;
+		}
+		if (all)
+		{
+			Typewriter.Type("Cleared " + storage.clearAllRuns() + " dungeon run(s).",
+					Style.WARNING);
+		} else
+		{
+			Typewriter.Type(storage.clearRun(pick) ? pick + "'s run cleared."
+					: "No run found for " + pick + ".", Style.WARNING);
+		}
+		return true;
+	}
+
+	private boolean resetTownMenu(com.rohzek.rpg.util.savegame.SaveStorage storage)
+	{
+		if (!storage.townExists())
+		{
+			Typewriter.Type("No town save yet -- nothing to reset.");
+			return true;
+		}
+		Typewriter.Type("\nWARNING: this resets the persistent town completely. Rose's "
+				+ "stock and till, Elior's bank account and balance, Erika's inn storage, "
+				+ "NPC opinions, loot pools, and town history all reset -- and any NPC who "
+				+ "died comes back. Characters and dungeon runs are NOT affected. "
+				+ "This cannot be undone.", Style.WARNING);
+		Typewriter.Type("Type 'reset town' to confirm, or 'cancel':", Style.COMMAND);
+		String confirm = readLine();
+		if (confirm == null)
+		{
+			return false;
+		}
+		if (!confirm.trim().equalsIgnoreCase("reset town"))
+		{
+			Typewriter.Type("Cancelled. The town remembers everything, as usual.");
+			return true;
+		}
+		boolean reset = storage.resetTown();
+		this.town = null;
+		this.greetedCharacter = "";
+		Typewriter.Type(reset ? "Town reset. Rose, Elior, and Erika are... themselves again."
+				: "Could not reset the town.", Style.WARNING);
+		return true;
 	}
 
 	private String saveNames()

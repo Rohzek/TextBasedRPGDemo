@@ -411,4 +411,60 @@ class TownTest
 		assertEquals("gate", oldLoaded.townTile);
 		assertEquals(5, oldLoaded.inventory.gold);
 	}
+
+	@Test
+	void saveStorageClearsAreScoped(@TempDir Path home) throws Exception
+	{
+		String previous = System.getProperty("rpg.home");
+		System.setProperty("rpg.home", home.toString());
+		try
+		{
+			java.nio.file.Files.createDirectories(home.resolve("characters"));
+			java.nio.file.Files.writeString(home.resolve("characters/Alice.char"), "{}");
+			java.nio.file.Files.writeString(home.resolve("characters/Alice.run"), "{}");
+			java.nio.file.Files.writeString(home.resolve("characters/Bob.char"), "{}");
+			java.nio.file.Files.writeString(home.resolve("characters/Bob.run"), "{}");
+			java.nio.file.Files.writeString(home.resolve("town.json"), "{}");
+			// Decoys that must survive everything.
+			java.nio.file.Files.writeString(home.resolve("characters/keep.txt"), "keep");
+			java.nio.file.Files.writeString(home.resolve("settings.json"), "keep");
+
+			com.rohzek.rpg.util.savegame.SaveStorage storage =
+					com.rohzek.rpg.util.savegame.SaveStorage.files();
+			assertEquals(java.util.List.of("Alice", "Bob"), storage.characterNames());
+			assertEquals(java.util.List.of("Alice", "Bob"), storage.charactersWithRuns());
+
+			// Clear one run: character stays, other run stays.
+			assertTrue(storage.clearRun("Alice"));
+			assertTrue(storage.characterExists("Alice"));
+			assertFalse(storage.runExists("Alice"));
+			assertTrue(storage.runExists("Bob"));
+
+			// Delete a character: char + run go, town and decoys stay.
+			assertTrue(storage.deleteCharacter("Bob"));
+			assertFalse(storage.characterExists("Bob"));
+			assertFalse(storage.runExists("Bob"));
+			assertTrue(storage.townExists());
+
+			// Reset town: only town.json goes.
+			assertTrue(storage.resetTown());
+			assertFalse(storage.townExists());
+			assertTrue(storage.characterExists("Alice"));
+			assertTrue(java.nio.file.Files.exists(home.resolve("characters/keep.txt")));
+			assertTrue(java.nio.file.Files.exists(home.resolve("settings.json")));
+
+			// Crafted names cannot escape the characters folder.
+			assertFalse(storage.deleteCharacter("../settings"));
+			assertTrue(java.nio.file.Files.exists(home.resolve("settings.json")));
+		} finally
+		{
+			if (previous == null)
+			{
+				System.clearProperty("rpg.home");
+			} else
+			{
+				System.setProperty("rpg.home", previous);
+			}
+		}
+	}
 }
