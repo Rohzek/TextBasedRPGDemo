@@ -95,7 +95,7 @@ class QuestsTest
 			assertEquals(first.questBoard.get(i).id, second.questBoard.get(i).id);
 		}
 		// Parity vector with the TypeScript port (same seed inputs).
-		assertEquals(List.of("ali-learn", "elior-deposit", "skye-ledger", "rose-slay"),
+		assertEquals(List.of("rose-sell", "mousey-donate", "ali-scroll", "elior-depth"),
 				first.questBoard.stream().map(q -> q.template).toList());
 		// Distinct givers preferred on a fresh board.
 		long givers = first.questBoard.stream().map(q -> q.giver).distinct().count();
@@ -325,6 +325,9 @@ class QuestsTest
 		Town town = new Town();
 		Character dead = character("Deadpan");
 		dead.inventory.items.clear();
+		dead.inventory.main_hand = Items.NOTHING;
+		dead.inventory.off_hand = Items.NOTHING;
+		dead.inventory.armor.clear();
 		dead.inventory.items.add(Items.byName("Dagger").copy());
 		dead.inventory.items.add(Items.byName("Sealed Scroll").copy());
 		Item sword = Items.byName("Longsword").copy();
@@ -336,23 +339,95 @@ class QuestsTest
 		assertTrue(town.skyeStock.contains("Dagger"), town.skyeStock.toString());
 		assertTrue(town.skyeStock.contains("Longsword"), town.skyeStock.toString());
 		assertFalse(town.skyeStock.contains("Sealed Scroll"));
-		assertEquals("Lesser Potion of Healing",
-				town.skyeStock.get(town.skyeStock.size() - 1));
+		// Exactly one potion kept on the blanket.
+		assertEquals(1, town.skyeStockGrouped()
+				.getOrDefault("Lesser Potion of Healing", 0).intValue());
 		assertEquals("Deadpan", town.skyeStockFrom);
 		// Coins are the finder's fee, into the till.
 		assertEquals(tillBefore + new Coins(10, 5, 1, 7, 0).totalCopper(),
 				town.skyeTill.totalCopper());
-		// A new death replaces unsold prior stock.
+		// Stock ACCUMULATES across deaths (Erika): unsold prior
+		// stock remains alongside the new recovery.
 		Character second = character("Second");
 		second.inventory.items.clear();
 		second.inventory.main_hand = Items.NOTHING;
 		second.inventory.off_hand = Items.NOTHING;
 		second.inventory.armor.clear();
 		second.inventory.items.add(Items.byName("Mace").copy());
+		second.inventory.items.add(Items.byName("Dagger").copy());
 		town.stockSkyeFromDeath(second);
-		assertFalse(town.skyeStock.contains("Dagger"));
+		assertTrue(town.skyeStock.contains("Dagger"));
+		assertTrue(town.skyeStock.contains("Longsword"));
 		assertTrue(town.skyeStock.contains("Mace"));
 		assertEquals("Second", town.skyeStockFrom);
+		// Grouped display: two daggers, provenance from both.
+		assertEquals(2, town.skyeStockGrouped().get("Dagger").intValue());
+		assertTrue(town.skyeStockSummary().contains("Dagger x2 (from Deadpan, Second)"),
+				town.skyeStockSummary());
+		// Still exactly one potion; buying one dagger leaves one.
+		assertEquals(1, town.skyeStockGrouped()
+				.getOrDefault("Lesser Potion of Healing", 0).intValue());
+		Character buyer = character("Buyer");
+		buyer.inventory.setCoins(new Coins(0, 0, 0, 50, 0));
+		town.buyFromSkye(buyer, Items.byName("Dagger"));
+		assertEquals(1, town.skyeStockGrouped().get("Dagger").intValue());
+		// Save/load keeps accumulation + provenance; old saves
+		// (single skye_stock_from, no sources) migrate.
+		Town reloaded = Town.fromJson(town.toJson());
+		assertEquals(town.skyeStock, reloaded.skyeStock);
+		assertEquals(town.skyeStockSources, reloaded.skyeStockSources);
+		String oldSave = town.toJson().replaceAll(
+				"(?s),\\s*\"skye_stock_sources\": \\[.*?\\]", "");
+		Town migrated = Town.fromJson(oldSave);
+		assertEquals(town.skyeStock, migrated.skyeStock);
+		assertEquals(town.skyeStock.size(), migrated.skyeStockSources.size());
+	}
+
+	@Test
+	void skyeGenerosityFreesExcessStock()
+	{
+		Town town = new Town();
+		town.skyeStock.clear();
+		town.skyeStockSources.clear();
+		// 6 items: nothing free. 9 items: 3 free, cheapest/duplicated first.
+		for (int i = 0; i < 4; i++)
+		{
+			town.skyeStock.add("Dagger");
+			town.skyeStockSources.add("Dead" + i);
+		}
+		town.skyeStock.add("Longsword");
+		town.skyeStockSources.add("DeadA");
+		town.skyeStock.add("Mace");
+		town.skyeStockSources.add("DeadB");
+		assertEquals(0, town.skyeFreeCount());
+		town.skyeStock.add("Dagger");
+		town.skyeStockSources.add("DeadC");
+		town.skyeStock.add("Longsword");
+		town.skyeStockSources.add("DeadD");
+		town.skyeStock.add("Lesser Potion of Healing");
+		town.skyeStockSources.add("");
+		assertEquals(3, town.skyeFreeCount());
+		assertEquals(3, town.skyeFreeCountFor("Dagger"));
+		assertEquals(0, town.skyeEffectivePriceCopper(Items.byName("Dagger")));
+		assertTrue(town.skyeEffectivePriceCopper(Items.byName("Longsword")) > 0);
+		assertTrue(town.skyeStockSummary().contains("Dagger x5 (3 FREE)"),
+				town.skyeStockSummary());
+		assertTrue(town.skyeGenerosityLine().contains("3 item(s)"));
+		// Claiming free shrinks stock and the free set recalculates.
+		Character broke = character("Broke");
+		broke.inventory.setCoins(new Coins(0, 0, 0, 0, 0));
+		String claimed = town.buyFromSkye(broke, Items.byName("Dagger"));
+		assertTrue(claimed.contains("Free"), claimed);
+		assertEquals(8, town.skyeStock.size());
+		assertEquals(2, town.skyeFreeCount());
+		// Fond opinion lowers threshold: 8 stock, threshold 5 -> 3 free (cap 4).
+		town.adjustOpinion(TownNpc.SKYE, 25);
+		assertEquals(5, town.skyeGenerosityThreshold());
+		assertEquals(3, town.skyeFreeCount());
+		// Hostile raises it: threshold 8 -> none free at 8 stock.
+		town.adjustOpinion(TownNpc.SKYE, -50);
+		assertEquals(8, town.skyeGenerosityThreshold());
+		assertEquals(0, town.skyeFreeCount());
 	}
 
 	@Test
@@ -637,5 +712,137 @@ class QuestsTest
 		loaded.bankBalance = Coins.canonical(100000);
 		assertEquals(500, loaded.payBankInterest());
 		assertEquals(100500, loaded.bankBalance.totalCopper());
+	}
+
+	@Test
+	void canonicalNpcPronouns()
+	{
+		assertEquals("she/her", TownNpc.ROSE.pronouns());
+		assertEquals("she/her", TownNpc.ALI.pronouns());
+		assertEquals("she/her", TownNpc.MOUSEY.pronouns());
+		assertEquals("she/her", TownNpc.ERIKA.pronouns());
+		assertEquals("he/him", TownNpc.ELIOR.pronouns());
+		assertEquals("he/him", TownNpc.LAMP.pronouns());
+		assertEquals("they/them", TownNpc.SKYE.pronouns());
+		assertEquals("her", TownNpc.ALI.possessivePronoun);
+		assertEquals("herself", TownNpc.ALI.reflexivePronoun);
+		assertEquals("himself", TownNpc.LAMP.reflexivePronoun);
+		assertEquals("themselves", TownNpc.SKYE.reflexivePronoun);
+		for (TownNpc npc : TownNpc.values())
+		{
+			assertTrue(npc.sheet(npc.maxHp, 0).contains("Pronouns: " + npc.pronouns()));
+			assertEquals(npc.pronouns(), npc.toSheet().pronouns);
+		}
+		// Nobody talks about Ali with he/him anymore.
+		Town town = new Town();
+		Character testa = character("Testa");
+		for (TownNpc npc : TownNpc.values())
+		{
+			for (int i = 0; i < 30; i++)
+			{
+				Rng.seed(i);
+				String line = TownConversation.topicLine(npc, Dialogue.Topic.OTHERS,
+						town, testa, TownNpc.ALI);
+				if (line != null && line.contains("Ali"))
+				{
+					assertFalse(line.matches(".*\\b(he|him|his|himself)\\b.*"), line);
+				}
+			}
+		}
+	}
+
+	@Test
+	void genderOptionsAreFirstClass()
+	{
+		Character c = new Character();
+		c.ChooseGender("1");
+		assertEquals("Female", c.gender);
+		c.ChooseGender("2");
+		assertEquals("Male", c.gender);
+		c.ChooseGender("3");
+		assertEquals("Non-Binary", c.gender);
+		c.ChooseGender("non-binary");
+		assertEquals("Non-Binary", c.gender);
+		c.ChooseGender("agender");
+		assertEquals("agender", c.gender);
+	}
+
+	@Test
+	void missingCatQuestLifecycle()
+	{
+		Town town = townWithPosting("mousey-cat");
+		Character testa = character("Testa");
+		Quests.Quest posting = null;
+		for (Quests.Quest quest : town.questBoard)
+		{
+			if (quest.template.equals("mousey-cat"))
+			{
+				posting = quest;
+			}
+		}
+		assertNotNull(posting);
+		assertTrue(posting.title.startsWith("Lost: "), posting.title);
+		assertFalse(posting.target.isEmpty());
+		assertFalse(posting.catColor.isEmpty());
+		String accepted = Quests.accept(town, testa, "mousey-cat");
+		assertTrue(accepted.contains("Accepted"), accepted);
+		Quests.Quest quest = Quests.catQuest(town, testa);
+		assertNotNull(quest);
+		assertFalse(quest.catTile.isEmpty());
+		assertTrue(Quests.catHere(town, testa, quest.catTile));
+		assertTrue(Quests.catLine(town, testa, quest.catTile).contains(quest.target));
+		// Gentle hands: a strong roll coaxes, cat rides home purring.
+		String coaxed = Quests.coaxCat(town, testa, quest.catTile, 20);
+		assertTrue(coaxed.contains("purr"), coaxed);
+		assertTrue(quest.complete());
+		assertTrue(Quests.catLine(town, testa, "church").contains("purring"));
+		int opinionBefore = town.opinion(TownNpc.MOUSEY);
+		int coinsBefore = testa.inventory.coins().totalCopper();
+		String done = Quests.turnIn(town, testa, quest, false);
+		assertTrue(done.contains("church is whole again"), done);
+		assertTrue(town.opinion(TownNpc.MOUSEY) > opinionBefore);
+		assertTrue(testa.inventory.coins().totalCopper() > coinsBefore);
+		// Death returns an unfinished cat quest to the board.
+		Town town2 = townWithPosting("mousey-cat");
+		Quests.accept(town2, testa, "mousey-cat");
+		Quests.onDeath(town2, testa.name);
+		assertEquals(0, town2.activeQuests.size());
+		assertTrue(town2.questBoard.stream()
+				.anyMatch(q -> q.template.equals("mousey-cat") && !q.catCarried));
+		// Save/load keeps the cat's hiding place.
+		Town town3 = townWithPosting("mousey-cat");
+		Quests.accept(town3, testa, "mousey-cat");
+		String tile = Quests.catQuest(town3, testa).catTile;
+		Town loaded = Town.fromJson(town3.toJson());
+		assertEquals(tile, Quests.catQuest(loaded, testa).catTile);
+	}
+	@Test
+	void bankAccessIsPerCharacterBalancePersists()
+	{
+		Town town = new Town();
+		Character first = character("First");
+		first.bankAccess = true;
+		town.bankAccountOpen = true;
+		town.bankBalance = Coins.canonical(3000);
+		// Interest accrues on the balance regardless of who holds access.
+		assertEquals(60, town.payBankInterest());
+		// A second character has no access until they pay, but the
+		// balance (plus interest) is intact.
+		Character second = character("Second");
+		assertFalse(second.bankAccess);
+		assertEquals(3060, town.bankBalance.totalCopper());
+		// Deposit quest progress requires this character's access.
+		Town boardTown = townWithPosting("elior-deposit");
+		boardTown.bankAccountOpen = true;
+		boardTown.bankBalance = Coins.canonical(5000);
+		Quests.accept(boardTown, second, "elior-deposit");
+		Quests.refreshProgress(boardTown, second);
+		Quests.Quest deposit = boardTown.activeQuests.get(0);
+		assertEquals(0, deposit.progress);
+		second.bankAccess = true;
+		Quests.refreshProgress(boardTown, second);
+		assertTrue(deposit.progress > 0);
+		// Access flag round-trips on the character save shape.
+		assertTrue(second.copy().bankAccess);
 	}
 }

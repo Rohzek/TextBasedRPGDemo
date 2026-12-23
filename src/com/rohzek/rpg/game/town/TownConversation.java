@@ -77,7 +77,7 @@ public final class TownConversation
   },
   {
 	{
-	  "{name}. I am Elior. I convert coin, and for five gold, once, I will keep an account that outlives most arrangements.",
+	  "{name}. I am Elior. I convert coin, and for five gold I will grant you access to the account -- the balance outlives most arrangements; each new face pays its own fee.",
 	  "Sit, {name}. Ten copper to the silver, ten silver to the gold, ten gold to the platinum, twenty electrum to the platinum. I do not round. I never round."
 	},
 	{
@@ -599,7 +599,7 @@ public final class TownConversation
 	},
 	{
 	  "Conversion needs no account: convert all, convert 1 pp to ep, break 1 gp into sp. Exact swaps against my reserve. I do not round.",
-	  "An account is five gold, once ever, not per character. Deposit and withdraw individual coins; the balance survives death and future characters may draw on it.",
+	  "Access is five gold per character, like Erika's room. The balance itself survives death and keeps earning interest; each new face pays to draw on it.",
 	  "Stored coin earns interest, {name}: two percent each time a floor below is cleared, exact coins, capped per clear. Delve, and the ledger provides.",
 	  "Deposit what you cannot afford to lose, {name}. The dungeon is a poor bank. It charges everything, eventually.",
 	  "Electrum is the honest coin: half a gold, five silver. No one can pretend not to know what it is worth.",
@@ -741,7 +741,7 @@ public final class TownConversation
 	{
 	  "No shop, no bank, no room, {name}. Just a bench, a bottle, and true rumors. Give a coin and I'll tell you something true.",
 	  "Give coin, get a rumor, sometimes a potion I was saving. That's the whole business model. Elior calls it an economy. He hates that it works.",
-	  "My hints are true, {name}. Timing's a crime, meter's impossible, but the facts hold. Ask anyone. Ask Ali; he verified and resented it.",
+	  "My hints are true, {name}. Timing's a crime, meter's impossible, but the facts hold. Ask anyone. Ask Ali; she verified and resented it.",
 	  "I don't sell, I don't store, I don't heal. Rose, Elior, Erika, Ali, Mousey -- that's the town. I'm the commentary.",
 	  "A coin buys a verse or a warning. Both are worth more downstairs than up here.",
 	  "Opinion matters even with me, {name}. Kind givers get better rumors."
@@ -1626,7 +1626,7 @@ public final class TownConversation
 	  "Erika would feed a fallen paladin and lecture them over soup. Mercy with a spine, {name}."
 	},
 	{
-	  "Ali is scholarly, precise, and allergic to sloppy handwriting. His scrolls are finite, his opinions are not.",
+	  "Ali is scholarly, precise, and allergic to sloppy handwriting. Her scrolls are finite, her opinions are not.",
 	  "Ali sells enlightenment by the scroll and gives the lectures free. Bargain, if you like lectures."
 	},
 	{
@@ -1654,7 +1654,7 @@ public final class TownConversation
 	  "Erika remembers every guest. I remember every balance. Between us, {town} forgets nothing."
 	},
 	{
-	  "Ali is precise, scholarly, and correct about handwriting. His scrolls are finite; his standards are not.",
+	  "Ali is precise, scholarly, and correct about handwriting. Her scrolls are finite; her standards are not.",
 	  "Ali and I agree on exactness and disagree on whether it requires footnotes."
 	},
 	{
@@ -1682,8 +1682,8 @@ public final class TownConversation
 	},
 	{},
 	{
-	  "Ali is scholarly, precise, and kind in footnotes. His scrolls are finite; his standards aren't.",
-	  "Ali lectures like breathing, {name}. Underneath it, he wants you to survive your own spellbook."
+	  "Ali is scholarly, precise, and kind in footnotes. Her scrolls are finite; her standards aren't.",
+	  "Ali lectures like breathing, {name}. Underneath it, she wants you to survive your own spellbook."
 	},
 	{
 	  "Mousey is gentle and immovable, like a river with a price list. She patches heroes and herbs with the same hands.",
@@ -1741,7 +1741,7 @@ public final class TownConversation
 	  "Erika's mercy has a spine, {name}. I admire it enormously."
 	},
 	{
-	  "Ali is scholarly and precise and kind in footnotes. His lectures are long; his standards are real.",
+	  "Ali is scholarly and precise and kind in footnotes. Her lectures are long; her standards are real.",
 	  "Ali wants you to survive your own spellbook, {name}. Listen to the footnotes."
 	},
 	{},
@@ -1769,8 +1769,8 @@ public final class TownConversation
 	  "Erika's a paladin innkeeper: oath, hearth, longsword. Mercy with a spine."
 	},
 	{
-	  "Ali teaches spells for coin, but only ones your class can hold. He checked mine once. Rude. Accurate, but rude.",
-	  "Ali's scholarly, precise, and allergic to sloppy handwriting. His footnotes have footnotes."
+	  "Ali teaches spells for coin, but only ones your class can hold. She checked mine once. Rude. Accurate, but rude.",
+	  "Ali's scholarly, precise, and allergic to sloppy handwriting. Her footnotes have footnotes."
 	},
 	{
 	  "Mousey patches you for silver, {name}. Cheaper than dying. I should know; I owe her for both.",
@@ -1797,8 +1797,8 @@ public final class TownConversation
 	  "Erika's guest book and my ledger have too many names in common. She dusts the room anyway. So do I, in my way."
 	},
 	{
-	  "Ali leaves sealed things sealed and so do I. Professional courtesy. His scrolls, my recoveries, nobody reads aloud.",
-	  "Ali annotated my ledger once. In pencil. I charged him for the compliment and he paid. Scholars."
+	  "Ali leaves sealed things sealed and so do I. Professional courtesy. Her scrolls, my recoveries, nobody reads aloud.",
+	  "Ali annotated my ledger once. In pencil. I charged her for the compliment and she paid. Scholars."
 	},
 	{
 	  "Mousey keeps the stones; I keep the luggage. She leaves flowers. I spell names right. It is a division of grief that works.",

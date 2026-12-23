@@ -116,7 +116,7 @@ export class Town {
    * untouched. See docs/QUESTS.md.
    */
   static readonly VERSION = 5;
-  static readonly BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp, once ever
+  static readonly BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp access, per character
   static readonly INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
 
   /** Shipments by tier: item name -> quantity delivered, once. */
@@ -231,6 +231,8 @@ export class Town {
   // Skye the Recovery Broker (v5): finite blanket stock, whose it
   // was, and their till (finder's-fee coins land here).
   readonly skyeStock: string[] = ["Lesser Potion of Healing"];
+  /** Parallel provenance: who each item was recovered from ("" = Skye's own). */
+  readonly skyeStockSources: string[] = [""];
   skyeStockFrom = "";
   skyeTill: Coins = new Coins(40, 20, 2, 10, 0);
   /** Coins players have given Lamp, ever. He remembers. */
@@ -707,39 +709,142 @@ export class Town {
       * this.priceMultiplier(TownNpc.SKYE) - 1e-9));
   }
 
+
+  /**
+   * Skye's generosity (Erika): stock over the threshold makes the
+   * excess (capped at 4) FREE -- cheapest/most-duplicated first.
+   * Fond opinion lowers threshold to 5; hostile raises to 8.
+   * Recalculated from current stock; each free item finite.
+   */
+  skyeGenerosityThreshold(): number {
+    const opinion = this.opinion(TownNpc.SKYE);
+    return opinion >= 20 ? 5 : opinion <= -20 ? 8 : 6;
+  }
+
+  skyeFreeCount(): number {
+    return Math.max(0, Math.min(4,
+      this.skyeStock.length - this.skyeGenerosityThreshold()));
+  }
+
+  skyeFreeIndexes(): number[] {
+    const free = this.skyeFreeCount();
+    if (free === 0) {
+      return [];
+    }
+    const counts = this.skyeStockGrouped();
+    const order = this.skyeStock.map((_, i) => i);
+    order.sort((a, b) => {
+      const nameA = this.skyeStock[a];
+      const nameB = this.skyeStock[b];
+      const byDup = (counts.get(nameB) ?? 0) - (counts.get(nameA) ?? 0);
+      if (byDup !== 0) return byDup;
+      const itemA = Items.byName(nameA);
+      const itemB = Items.byName(nameB);
+      const priceA = itemA == null ? Number.MAX_SAFE_INTEGER
+        : this.skyePriceCopper(itemA);
+      const priceB = itemB == null ? Number.MAX_SAFE_INTEGER
+        : this.skyePriceCopper(itemB);
+      return priceA !== priceB ? priceA - priceB : a - b;
+    });
+    return order.slice(0, free);
+  }
+
+  skyeFreeCountFor(itemName: string): number {
+    return this.skyeFreeIndexes()
+      .filter(i => this.skyeStock[i] === itemName).length;
+  }
+
+  skyeEffectivePriceCopper(item: Item): number {
+    return this.skyeFreeCountFor(item.name) > 0
+      ? 0 : this.skyePriceCopper(item);
+  }
+
+  skyeGenerosityLine(): string {
+    const free = this.skyeFreeCount();
+    if (free === 0) {
+      return "";
+    }
+    return "\"Blanket's getting heavy, and I'm not a warehouse. "
+      + free + " item(s) on it are free to a good home -- "
+      + "cheapest first, no catch but the carrying.\"";
+  }
+
   /** A new run restocks the single potion when the blanket is bare. */
   ensureSkyePotion(): void {
     if (this.alive(TownNpc.SKYE) && this.skyeStock.length === 0) {
       this.skyeStock.push("Lesser Potion of Healing");
+      this.skyeStockSources.push("");
       this.skyeStockFrom = "";
     }
   }
 
   /**
    * Permadeath recovery: the dead character's pack and equipped
-   * gear become Skye's stock (quest items excluded -- their quests
-   * returned to the board), plus one lesser potion. A new death
-   * replaces unsold prior stock. Coins are Skye's finder's fee.
+   * gear ACCUMULATE on Skye's blanket (quest items excluded --
+   * their quests returned to the board); unsold stock from earlier
+   * deaths stays, each item remembering whose it was. One lesser
+   * potion is kept, topped up only when none remains. Coins are
+   * Skye's finder's fee.
    * Inn storage and bank balance are untouched.
    */
   stockSkyeFromDeath(dead: Character): void {
     if (!this.alive(TownNpc.SKYE)) {
       return;
     }
-    this.skyeStock.length = 0;
     for (const item of dead.inventory.items) {
       if (!Quests.isQuestItem(item.name)) {
         this.skyeStock.push(item.name);
+        this.skyeStockSources.push(dead.name);
       }
     }
     for (const item of dead.inventory.equipped()) {
       if (!Quests.isQuestItem(item.name)) {
         this.skyeStock.push(item.name);
+        this.skyeStockSources.push(dead.name);
       }
     }
-    this.skyeStock.push("Lesser Potion of Healing");
+    if (!this.skyeStock.includes("Lesser Potion of Healing")) {
+      this.skyeStock.push("Lesser Potion of Healing");
+      this.skyeStockSources.push("");
+    }
     this.skyeStockFrom = dead.name;
     this.skyeTill.addAll(dead.inventory.coins());
+  }
+
+  /** Stock grouped by item name: name -> count, insertion order. */
+  skyeStockGrouped(): Map<string, number> {
+    const grouped = new Map<string, number>();
+    for (const name of this.skyeStock) {
+      grouped.set(name, (grouped.get(name) ?? 0) + 1);
+    }
+    return grouped;
+  }
+
+  /** Whose recoveries of this item are on the blanket, distinct. */
+  skyeStockSourcesFor(itemName: string): string[] {
+    const sources: string[] = [];
+    for (let i = 0; i < this.skyeStock.length; i++) {
+      if (this.skyeStock[i] === itemName) {
+        const source = this.skyeStockSources[i] ?? "";
+        if (source !== "" && !sources.includes(source)) {
+          sources.push(source);
+        }
+      }
+    }
+    return sources;
+  }
+
+  /** Grouped blanket listing: "Dagger x2 (from A, B), Potion". */
+  skyeStockSummary(): string {
+    const parts: string[] = [];
+    for (const [name, count] of this.skyeStockGrouped()) {
+      const sources = this.skyeStockSourcesFor(name);
+      const freeHere = this.skyeFreeCountFor(name);
+      parts.push(name + (count > 1 ? " x" + count : "")
+        + (freeHere > 0 ? " (" + freeHere + " FREE)" : "")
+        + (sources.length === 0 ? "" : " (from " + sources.join(", ") + ")"));
+    }
+    return parts.join(", ");
   }
 
   /** Buy one item off Skye's blanket. Exact coins, finite stock. */
@@ -747,12 +852,18 @@ export class Town {
     if (!this.alive(TownNpc.SKYE)) {
       return "The blanket is gone. Skye is gone. Nobody recovers the fallen anymore.";
     }
-    const index = this.skyeStock.indexOf(stockItem.name);
+    let index = this.skyeStock.indexOf(stockItem.name);
+    for (const freeIndex of this.skyeFreeIndexes()) {
+      if (this.skyeStock[freeIndex] === stockItem.name) {
+        index = freeIndex;
+        break;
+      }
+    }
     if (index < 0) {
       return "\"Not on the blanket, " + character.name
         + ". What you see is what came back up.\"";
     }
-    const price = this.skyePriceCopper(stockItem);
+    const price = this.skyeEffectivePriceCopper(stockItem);
     const purse = character.inventory.coins();
     if (purse.totalCopper() < price) {
       return "\"That's " + Money.describeCopper(price) + ", " + character.name
@@ -766,6 +877,15 @@ export class Town {
     character.inventory.setCoins(purse);
     character.inventory.items.push(stockItem.copy());
     this.skyeStock.splice(index, 1);
+    if (index < this.skyeStockSources.length) {
+      this.skyeStockSources.splice(index, 1);
+    }
+    if (price === 0) {
+      return "Skye waves the coins away. \"Free, " + character.name
+        + ". Blanket was getting heavy.\" You take the "
+        + stockItem.name + ". Purse: "
+        + Money.describePurse(character.inventory) + ".";
+    }
     return "You buy back the " + stockItem.name + " for "
       + Money.describeCopper(price) + ". " + transaction.describe("You hand over")
       + " Purse: " + Money.describePurse(character.inventory) + ".";
@@ -975,6 +1095,8 @@ export class Town {
     json["quest_serial"] = this.questSerial;
     json["small_opinion_seen"] = [...this.smallOpinionSeen];
     json["skye_stock"] = [...this.skyeStock];
+    json["skye_stock_sources"] = this.skyeStock.map(
+      (_, i) => this.skyeStockSources[i] ?? "");
     json["skye_stock_from"] = this.skyeStockFrom;
     json["skye_till"] = Town.coinsJson(this.skyeTill);
     const npcsJson: JsonObject = {};
@@ -1217,6 +1339,16 @@ export class Town {
     }
     town.skyeStockFrom = "skye_stock_from" in json
       ? Town.reqString(json, "skye_stock_from") : "";
+    // Migration: old saves have one provenance for all stock.
+    town.skyeStockSources.length = 0;
+    if (Array.isArray(json["skye_stock_sources"])) {
+      for (const element of json["skye_stock_sources"] as unknown[]) {
+        town.skyeStockSources.push(Town.asString(element, "skye_stock_sources"));
+      }
+    }
+    while (town.skyeStockSources.length < town.skyeStock.length) {
+      town.skyeStockSources.push(town.skyeStockFrom);
+    }
     if ("skye_till" in json) {
       town.skyeTill = Town.coinsFromJson(Town.optObject(json, "skye_till"));
     }
@@ -1246,6 +1378,9 @@ export class Town {
     }
     json["opinion"] = quest.opinion;
     json["accepted_by"] = quest.acceptedBy;
+    json["cat_color"] = quest.catColor;
+    json["cat_tile"] = quest.catTile;
+    json["cat_carried"] = quest.catCarried;
     return json;
   }
 
@@ -1271,6 +1406,9 @@ export class Town {
       ? Town.reqString(json, "reward_item") : null;
     quest.opinion = Town.reqInt(json, "opinion");
     quest.acceptedBy = Town.reqString(json, "accepted_by");
+    quest.catColor = Town.reqString(json, "cat_color");
+    quest.catTile = Town.reqString(json, "cat_tile");
+    quest.catCarried = json["cat_carried"] === true;
     return quest;
   }
 

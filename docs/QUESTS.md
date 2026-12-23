@@ -35,7 +35,7 @@ the end. Erika merges/deploys.
   +2 rooms per boss, depth +1 floor per boss. Rewards gain up to
   +3 gp with boss milestones.
 
-## Quest types (20 templates, every NPC has work)
+## Quest types (21 templates, every NPC has work)
 
 | Giver | Work |
 |---|---|
@@ -43,7 +43,7 @@ the end. Erika merges/deploys.
 | Elior | Hold the larger of a 20 gp balance or +10 gp deposited; retrieve the Stolen Coin Pouch; reach a deeper floor |
 | Erika | Defeat a boss; bring 2 Lesser Potions of Healing; explore new rooms |
 | Ali | Retrieve a Sealed Scroll; learn 2 spells; retrieve the Dusty Tome (potion reward) |
-| Mousey | Fully heal a wounded adventurer (+8 opinion, potion reward); donate 5 gp; slay gnolls |
+| Mousey | Fully heal a wounded adventurer (+8 opinion, potion reward); donate 5 gp; slay gnolls; **find the missing cat** |
 | Lamp | Bring a Bottle of Cheap Wine; give 3 coins; retrieve the Lute String |
 | Skye | Retrieve a Torn Ledger Page; slay kobolds |
 
@@ -150,13 +150,22 @@ shows pronouns).
   never while death stock remains.
 - **On permadeath** (dungeon, town, or abandoned run): the dead
   character's pack **plus equipped** weapon/off-hand/armor become
-  Skye's stock, plus one Lesser Potion of Healing. Quest items are
-  excluded (their quests returned to the board). A new death
-  **replaces** unsold prior stock.
+  Skye's stock. Quest items are excluded (their quests returned
+  to the board). Stock **accumulates across deaths**: unsold items
+  from earlier characters remain available alongside each new
+  recovery, grouped by item with counts ("Dagger x2") and each
+  item remembering whose it was. One Lesser Potion of Healing is
+  kept on the blanket, topped up only when none remains.
 - **Coins:** the dead character's coins go to Skye's till as a
   finder's fee (not a sellable purse item). Inn storage and bank
   balance are untouched, as always.
 - If Skye is dead, there is no recovery and no stock.
+- **Generosity:** when stock exceeds the threshold (6; **5** when
+  Skye is fond of you, **8** when hostile), the excess — capped
+  at 4 items — is **FREE** to claim, cheapest and most-duplicated
+  first, marked FREE on the buy rows. It recalculates after every
+  purchase and death, so claiming free items shrinks the free set;
+  each free item is finite and claimed once.
 - **Price: 150% of catalog value**, with the usual opinion tiers
   on top (fond −5%, neutral list, wary +10%, hostile +25%,
   furious +50%). Exact coins purse → Skye's till, change rules
@@ -244,3 +253,23 @@ consumes them as follows:
 11. Bank interest 2% per floor cleared, min 1 cp at 50 cp,
     cap 5 gp/clear, paid on descend/leave, minted as canonical
     coins (not from the reserve), Elior note on return.
+
+
+## The missing cat
+
+The poster's cat is real work now. Mousey's church cat slips out
+under a fresh name and coat on every posting (Biscuit the orange
+tabby, Miso the grey, ... -- eight names, eight coats, seeded).
+Accepting hides the cat on a seeded quiet tile (alley, market,
+well, square, streets, graveyard -- rooftops and corners, never
+the church or gate). The tile names the cat when you arrive;
+`coax cat` (or the clickable quest row) rolls d20 + the better of
+Charisma/Wisdom vs DC 10. Success: the cat rides in your arms,
+purring, and the quest completes -- carry them home and turn in
+to Mousey for coins and opinion. A bad miss (total 5 or less)
+sends the cat slipping to another corner. Death or abandon
+returns the posting, cat un-carried, for the next character.
+
+Canonical pronouns, for every writer after us: Rose, Ali, Mousey,
+and Erika are she/her; Elior and Lamp are he/him; Skye is
+they/them. They live as fields on the NPC definitions.

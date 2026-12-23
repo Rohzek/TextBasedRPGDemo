@@ -405,7 +405,7 @@ public class Exploration
 				{
 					choices.add(new GameIO.ContextChoice("buyback", item.name,
 							"buy " + item.name.toLowerCase(Locale.ROOT),
-							Money.describeCopper(this.town.skyePriceCopper(item))));
+							(this.town.skyeEffectivePriceCopper(item) == 0 ? "FREE" : Money.describeCopper(this.town.skyePriceCopper(item)))));
 				}
 			}
 			for (Quests.Quest quest : this.town.activeQuests)
@@ -2511,7 +2511,7 @@ public class Exploration
 					if (item != null)
 					{
 						Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name + " -- "
-								+ Money.describeCopper(this.town.skyePriceCopper(item)),
+								+ (this.town.skyeEffectivePriceCopper(item) == 0 ? "FREE" : Money.describeCopper(this.town.skyePriceCopper(item))),
 								Style.PRICE);
 					}
 				}
@@ -2829,6 +2829,7 @@ public class Exploration
 			Town.LootPool pool = this.town.lootPool("gate");
 			pool.items.addAll(this.town.skyeStock);
 			this.town.skyeStock.clear();
+			this.town.skyeStockSources.clear();
 			this.town.skyeStockFrom = "";
 			pool.coins.addAll(this.town.skyeTill);
 			this.town.skyeTill.clear();

@@ -49,6 +49,7 @@ export class Save
 			deepest_floor: character.deepestFloor,
 			bosses_beaten: character.bossesBeaten,
 			inn_room_access: character.innRoomAccess,
+			bank_access: character.bankAccess,
 			town_tile: character.townTile,
 			looked_tiles: [...character.lookedTiles],
 			visited_tiles: [...character.visitedTiles],

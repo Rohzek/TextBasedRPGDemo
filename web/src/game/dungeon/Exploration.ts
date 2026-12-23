@@ -486,12 +486,12 @@ export class Exploration {
       for (const name of this.townField.skyeStock) {
         const item = Items.byName(name);
         if (item != null) {
-          const price = this.townField.skyePriceCopper(item);
+          const price = this.townField.skyeEffectivePriceCopper(item);
           const afford =
             this.character.inventory.coins().totalCopper() >= price;
           choices.push({ kind: "buyback", label: item.name,
             command: "buy " + item.name.toLowerCase(),
-            detail: Money.describeCopper(price),
+            detail: (price === 0 ? "FREE" : Money.describeCopper(price)),
             disabled: !afford,
             disabledReason: afford ? undefined : "can't afford it" });
         }
@@ -2646,7 +2646,7 @@ export class Exploration {
           const item = Items.byName(town.skyeStock[i]);
           if (item != null) {
             await Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name + " -- "
-              + Money.describeCopper(town.skyePriceCopper(item)), Style.PRICE);
+              + (town.skyeEffectivePriceCopper(item) === 0 ? "FREE" : Money.describeCopper(town.skyePriceCopper(item))), Style.PRICE);
           }
         }
       }
@@ -2659,10 +2659,10 @@ export class Exploration {
         .map((name) => Items.byName(name))
         .filter((item): item is Item => item != null)
         .map((item) => {
-          const price = town.skyePriceCopper(item);
+          const price = town.skyeEffectivePriceCopper(item);
           return {
             label: "Buy " + item.name,
-            detail: Money.describeCopper(price),
+            detail: (price === 0 ? "FREE" : Money.describeCopper(price)),
             command: "buy " + item.name.toLowerCase(),
             disabled: purseCopper < price,
             disabledReason: purseCopper < price
@@ -2945,6 +2945,7 @@ export class Exploration {
         const pool = town.lootPool("gate");
         pool.items.push(...town.skyeStock);
         town.skyeStock.length = 0;
+        town.skyeStockSources.length = 0;
         town.skyeStockFrom = "";
         pool.coins.addAll(town.skyeTill);
         town.skyeTill.clear();

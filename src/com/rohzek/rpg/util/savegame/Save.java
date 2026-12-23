@@ -63,6 +63,7 @@ public class Save
 		json.addProperty("deepest_floor", character.deepestFloor);
 		json.addProperty("bosses_beaten", character.bossesBeaten);
 		json.addProperty("inn_room_access", character.innRoomAccess);
+		json.addProperty("bank_access", character.bankAccess);
 		json.addProperty("town_tile", character.townTile);
 		JsonArray lookedTiles = new JsonArray();
 		for (String tile : character.lookedTiles)

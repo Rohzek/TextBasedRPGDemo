@@ -740,6 +740,11 @@ public class Game
 	/** Description state for a tile: who/what is here right now. */
 	private Descriptions.TownState townDescriptionState(TownMap.Tile tile)
 	{
+		String catLine = Quests.catLine(town(), this.character, tile.id);
+		if (catLine != null)
+		{
+			Typewriter.Type(catLine, Style.NPC);
+		}
 		Town.LootPool pool = town().lootPools.get(tile.id);
 		return new Descriptions.TownState(town().name, tile.id,
 				tile.npc == null ? null : tile.npc.name,
@@ -797,16 +802,20 @@ public class Game
 		{
 			choices.add(new GameIO.ContextChoice("npc", TownNpc.SKYE.fullName(),
 					"talk to skye", Town.opinionLabel(town().opinion(TownNpc.SKYE))));
-			for (String name : town().skyeStock)
+			for (Map.Entry<String, Integer> entry : town().skyeStockGrouped().entrySet())
 			{
-				Item item = Items.byName(name);
+				Item item = Items.byName(entry.getKey());
 				if (item != null)
 				{
-					choices.add(new GameIO.ContextChoice("buyback", item.name,
+					List<String> sources = town().skyeStockSourcesFor(item.name);
+					choices.add(new GameIO.ContextChoice("buyback",
+							item.name + (entry.getValue() > 1
+									? " x" + entry.getValue() : ""),
 							"buy " + item.name.toLowerCase(Locale.ROOT),
-							Money.describeCopper(town().skyePriceCopper(item))
-									+ (town().skyeStockFrom.isEmpty() ? ""
-											: " -- recovered from " + town().skyeStockFrom)));
+							(town().skyeEffectivePriceCopper(item) == 0 ? "FREE" : Money.describeCopper(town().skyePriceCopper(item)) + " each")
+									+ (sources.isEmpty() ? ""
+											: " -- recovered from "
+													+ String.join(", ", sources))));
 				}
 			}
 		}
@@ -837,6 +846,13 @@ public class Game
 						"turn in " + quest.title.toLowerCase(Locale.ROOT),
 						"to " + quest.giver));
 			}
+		}
+		if (Quests.catHere(town(), this.character, tile.id))
+		{
+			Quests.Quest catQuest = Quests.catQuest(town(), this.character);
+			choices.add(new GameIO.ContextChoice("quest",
+					"Coax " + catQuest.target + " the cat", "coax cat",
+					catQuest.catColor + ", answers to nothing"));
 		}
 		choices.add(new GameIO.ContextChoice("quest", "Quest log", "quests",
 				town().activeQuests.size() + " active"));
@@ -938,10 +954,8 @@ public class Game
 		{
 			Typewriter.Type("Skye the Recovery Broker keeps a blanket stall by the stairs"
 					+ (town().skyeStock.isEmpty() ? " -- bare just now."
-							: town().skyeStockFrom.isEmpty()
-									? " -- one lesser potion on it, priced like they mean it."
-									: " -- " + town().skyeStockFrom
-											+ "'s recovered gear, priced at a markup.")
+							: " -- " + town().skyeStock.size()
+									+ " recovered item(s) on it, priced at a markup.")
 					+ " Opinion of you: " + Town.opinionLabel(town().opinion(TownNpc.SKYE))
 					+ ". ('buyback' to browse, 'talk to Skye' to talk.)", Style.NPC);
 		}
@@ -1001,7 +1015,7 @@ public class Game
 		if (tile.npc == TownNpc.ELIOR && town().alive(TownNpc.ELIOR))
 		{
 			actions.add("bank");
-			if (!town().bankAccountOpen)
+			if (!this.character.bankAccess)
 			{
 				actions.add("open account");
 			} else
@@ -1065,6 +1079,10 @@ public class Game
 				|| town().skyeHere(tile.id))
 		{
 			actions.add("tip");
+		}
+		if (Quests.catHere(town(), this.character, tile.id))
+		{
+			actions.add("coax cat");
 		}
 		actions.add("quests");
 		Town.LootPool actionPool = town().lootPools.get(tile.id);
@@ -1384,11 +1402,8 @@ public class Game
 				targets.add(new Examine.Target("blanket", List.of("stall", "buyback"),
 						town().skyeStock.isEmpty()
 								? "Skye's blanket, bare just now. A new run restocks their one potion."
-								: "On Skye's blanket: " + String.join(", ", town().skyeStock)
-										+ (town().skyeStockFrom.isEmpty()
-												? ". One potion, finite as everything here."
-												: ". Recovered from " + town().skyeStockFrom
-														+ ", at a markup. 'buyback' to browse.")));
+								: "On Skye's blanket: " + town().skyeStockSummary()
+									+ ". Finite as everything here; 'buyback' to browse."));
 			}
 			targets.add(new Examine.Target("sign", List.of("welcome sign"),
 					"WELCOME TO " + town().name + ". Underneath, smaller: MIND THE STAIRS."));
@@ -1523,6 +1538,13 @@ public class Game
 		{
 			this.greetedCharacter = this.character.name;
 			this.knownFace = town().noteCharacterSeen(this.character.name);
+			if (this.knownFace && town().bankAccountOpen
+					&& !this.character.bankAccess)
+			{
+				// Migration: faces Elior already knew when access was
+				// once-ever keep their access; new faces pay 5 gp.
+				this.character.bankAccess = true;
+			}
 			if (!this.knownFace && this.character.isFallenPaladin()
 					&& town().alive(TownNpc.ERIKA))
 			{
@@ -2267,6 +2289,16 @@ public class Game
 	 */
 	private boolean handleQuestCommand(String choice, TownMap.Tile tile)
 	{
+		if (choice.equals("coax") || choice.equals("coax cat")
+				|| choice.equals("call cat") || choice.equals("pick up cat")
+				|| choice.equals("carry cat")
+				|| choice.startsWith("coax "))
+		{
+			Typewriter.Type(Quests.coaxCat(town(), this.character, tile.id,
+					Rng.roll("d20")), Style.NPC);
+			town().save();
+			return true;
+		}
 		if (choice.equals("quests") || choice.equals("journal")
 				|| choice.equals("quest log") || choice.equals("quest"))
 		{
@@ -2345,8 +2377,9 @@ public class Game
 					Style.NPC);
 			return;
 		}
+		// Numbered as the grouped blanket listing shows them.
 		List<Item> stock = new ArrayList<>();
-		for (String name : town().skyeStock)
+		for (String name : town().skyeStockGrouped().keySet())
 		{
 			Item item = Items.byName(name);
 			if (item != null)
@@ -2411,18 +2444,29 @@ public class Game
 						+ ". The rest restocks the sad way.\"", Style.WARNING);
 			} else
 			{
-				Typewriter.TypeInstant(town().skyeStockFrom.isEmpty()
-						? "On the blanket (one potion, finite):"
-						: "Recovered from " + town().skyeStockFrom
-								+ ", at a markup (150% of value, opinion-adjusted):",
-						Style.TITLE);
-				for (int i = 0; i < town().skyeStock.size(); i++)
+				if (town().skyeFreeCount() > 0)
 				{
-					Item item = Items.byName(town().skyeStock.get(i));
+					Typewriter.TypeInstant(town().skyeGenerosityLine(), Style.NPC);
+				}
+				Typewriter.TypeInstant("On the blanket, at a markup "
+						+ "(150% of value, opinion-adjusted; price is each):",
+						Style.TITLE);
+				int listing = 0;
+				for (Map.Entry<String, Integer> entry : town().skyeStockGrouped()
+						.entrySet())
+				{
+					Item item = Items.byName(entry.getKey());
 					if (item != null)
 					{
-						Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name + " -- "
-								+ Money.describeCopper(town().skyePriceCopper(item)),
+						listing++;
+						List<String> sources = town().skyeStockSourcesFor(item.name);
+						Typewriter.TypeInstant("  " + listing + ". " + item.name
+								+ (entry.getValue() > 1
+										? " x" + entry.getValue() : "")
+								+ " -- "
+								+ (town().skyeEffectivePriceCopper(item) == 0 ? "FREE" : Money.describeCopper(town().skyePriceCopper(item)) + " each")
+								+ (sources.isEmpty() ? ""
+										: " (from " + String.join(", ", sources) + ")"),
 								Style.PRICE);
 					}
 				}
@@ -2573,7 +2617,7 @@ public class Game
 			Typewriter.TypeInstant(line, Style.ITEM);
 		}
 		Typewriter.Type("- Lost: one cat. Answers to nothing. -- the alley");
-		Typewriter.Type("- Bank accounts outlive account holders. Five gold, once. -- E.");
+		Typewriter.Type("- Bank balances outlive account holders. Access is five gold a face. -- E.");
 		if (town().deaths > 0)
 		{
 			Typewriter.Type("- In memory of " + town().lastDeathName + ". "
@@ -3566,6 +3610,7 @@ public class Game
 		case SKYE:
 			pool.items.addAll(town().skyeStock);
 			town().skyeStock.clear();
+			town().skyeStockSources.clear();
 			town().skyeStockFrom = "";
 			pool.coins.addAll(town().skyeTill);
 			town().skyeTill.clear();
@@ -3863,18 +3908,22 @@ public class Game
 			}
 			Typewriter.TypeInstant("\nYour purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
-			if (town().bankAccountOpen)
+			if (this.character.bankAccess)
 			{
 				Typewriter.TypeInstant("Account balance: " + town().bankBalance.describe()
 						+ " (" + town().bankBalance.describeWeight() + ")", Style.CURRENCY);
 			} else
 			{
-				Typewriter.TypeInstant("No account. Opening one costs "
+				Typewriter.TypeInstant((town().bankAccountOpen
+						? "The vault holds what earlier faces stored, "
+								+ this.character.name + ". Access for a new face costs "
+						: "No account yet. Opening one costs ")
 						+ Money.describeCopper(town().feeCopper(TownNpc.ELIOR,
 								Town.BANK_ACCOUNT_FEE_COPPER))
-						+ ", once, ever -- it outlives characters.", Style.PRICE);
+						+ " -- per character, like Erika's room. "
+						+ "The balance itself outlives characters.", Style.PRICE);
 			}
-			printActionOptions(town().bankAccountOpen
+			printActionOptions(this.character.bankAccess
 					? "[deposit <coins|all> / withdraw <coins|all> / convert all / "
 							+ "convert <coins> to <unit> / talk / leave]"
 					: "[open account / convert all / convert <coins> to <unit> / "
@@ -3936,10 +3985,10 @@ public class Game
 
 	private void openBankAccount()
 	{
-		if (town().bankAccountOpen)
+		if (this.character.bankAccess)
 		{
-			Typewriter.Type("\"The account is already open, " + this.character.name
-					+ ". It was paid for once. Once is the whole point.\"", Style.NPC);
+			Typewriter.Type("\"You already have access, " + this.character.name
+					+ ". Your fee is paid; the balance is yours to use.\"", Style.NPC);
 			return;
 		}
 		int fee = town().feeCopper(TownNpc.ELIOR, Town.BANK_ACCOUNT_FEE_COPPER);
@@ -3953,8 +4002,9 @@ public class Game
 			return;
 		}
 		this.character.inventory.setCoins(purse);
+		this.character.bankAccess = true;
 		town().bankAccountOpen = true;
-		Typewriter.Type("Account opened for " + Money.describeCopper(fee) + ". "
+		Typewriter.Type("Bank access granted for " + Money.describeCopper(fee) + ". "
 				+ transaction.describe("You hand over")
 				+ " Whatever you store here survives you, " + this.character.name + ".",
 				Style.CURRENCY);
@@ -3962,10 +4012,11 @@ public class Game
 
 	private void bankDeposit(String argument)
 	{
-		if (!town().bankAccountOpen)
+		if (!this.character.bankAccess)
 		{
-			Typewriter.Type("\"No account, no deposits, " + this.character.name
-					+ ". Five gold, once. Conversion is free either way.\"", Style.WARNING);
+			Typewriter.Type("\"No access, no deposits, " + this.character.name
+					+ ". Five gold for your face; the balance keeps. "
+					+ "Conversion is free either way.\"", Style.WARNING);
 			return;
 		}
 		Coins purse = this.character.inventory.coins();
@@ -3991,9 +4042,10 @@ public class Game
 
 	private void bankWithdraw(String argument)
 	{
-		if (!town().bankAccountOpen)
+		if (!this.character.bankAccess)
 		{
-			Typewriter.Type("\"No account, nothing to withdraw, " + this.character.name + ".\"",
+			Typewriter.Type("\"No access, nothing to withdraw, " + this.character.name
+					+ ". Five gold opens the vault to you.\"",
 					Style.WARNING);
 			return;
 		}
@@ -4934,7 +4986,8 @@ public class Game
 			this.character = new Character();
 			String halfElfBonus = null;
 
-			Typewriter.Type("\nWhat is your character's gender? (Leave blank for random gender)");
+			Typewriter.Type("\nWhat is your character's gender?");
+			Typewriter.Type("[1. Female / 2. Male / 3. Non-Binary / leave blank for random / or type your own]");
 			String gender = readLine();
 			if (gender == null)
 			{

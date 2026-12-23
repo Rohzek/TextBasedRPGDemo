@@ -89,10 +89,12 @@ and sells at value (opinion-adjusted), paid in real till coins.
   into highest denominations; `convert 1 pp to ep`, `convert 100 sp to
   gp`, `break 1 gp into sp` do exact swaps against his reserve. He does
   not round. If his reserve is short on a denomination, he says so.
-- **Account**: 5 gp, **once ever** (not per character). `deposit 10 gp`,
-  `deposit all`, `withdraw 5 ep`, `withdraw all`. The balance is
-  individual coins, survives death, and future characters can withdraw
-  it. Withdrawing denominations the balance doesn't hold pays the same
+- **Account access**: 5 gp **per character** (like Erika's inn room;
+  flag on the .char). `deposit 10 gp`, `deposit all`, `withdraw 5 ep`,
+  `withdraw all`. The balance is individual coins, survives death, and
+  keeps earning interest regardless -- but each new face pays Elior
+  the 5 gp access fee before drawing on what earlier faces stored.
+  Characters Elior already knew before this rule keep their access. Withdrawing denominations the balance doesn't hold pays the same
   value, breaking coins against the reserve.
 - **Interest**: the stored balance earns **2% per boss floor
   cleared** (paid when you descend or leave after the boss;
@@ -274,12 +276,12 @@ Elf Wizard 6, Neutral Good, HP 32, quarterstaff and spellbook, no
 armor (AC 12 -- fragile, and the spellbook is the prize). `spells`
 lists finite scroll stock, one per spell at first: cantrips 5 gp,
 1st level 10 gp, 2nd 25 gp, 3rd 50 gp (opinion-adjusted, exact
-coins/change from his till). Learning is permanent and decrements
+coins/change from her till). Learning is permanent and decrements
 stock; better shipments (2nd/3rd level, a few repeats) arrive at
-the same boss thresholds as Rose's. He refuses spells not on your
+the same boss thresholds as Rose's. She refuses spells not on your
 class list or above your slot level; non-casters may browse. There
 is no consumable scroll-casting -- learning only (veto point).
-Killing Ali loots his till and gear; the scroll stock burns with
+Killing Ali loots her till and gear; the scroll stock burns with
 the shop's magic and does not drop as loot (veto point).
 
 ## Mousey the Cleric (east, the Church)

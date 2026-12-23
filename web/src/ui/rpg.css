@@ -1615,6 +1615,15 @@ body {
 
 	.context-actions {
 		min-height: 2.6rem;
+		/* Wrap instead of scrolling sideways: every choice (e.g.
+		   female / male / non-binary / random) stays visible. */
+		flex-wrap: wrap;
+		overflow-x: hidden;
+	}
+
+	.context-actions .action-button {
+		flex: 1 1 40%;
+		min-width: 0;
 	}
 
 	#game-controls {
