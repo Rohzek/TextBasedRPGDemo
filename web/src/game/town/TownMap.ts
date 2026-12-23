@@ -123,10 +123,27 @@ export class Tile {
 }
 
 export class TownMap {
+  /**
+   * Dynamic button for a tile feature, or null for ordinary
+   * scenery. Only readable/interactive features get one; trees,
+   * flowers, beds, and hearths are examine-flavor, never a bogus
+   * "read <scenery>" command.
+   */
+  static featureAction(feature: string | null): string | null {
+    switch (feature) {
+      case "well": return "drink";
+      case "notice board": return "read notice board";
+      case "gravestones": return "read gravestones";
+      case "market stalls": return "browse";
+      case "for sale sign": return "examine sign";
+      default: return null;
+    }
+  }
+
   static readonly GATE = new Tile("gate", "Town Gate", 1, 3, null, true, "notice board",
     "A weathered sign over the gate reads: WELCOME TO {town}. Beside it, the dungeon entrance: a staircase going down into "
-    + "the dark, sealed by old stone and older warnings. A notice board leans "
-    + "against the gatepost.",
+    + "the dark, sealed by old stone and older warnings. The dungeon "
+    + "notice board leans against the gatepost.",
     "The gate is more symbol than defense; nothing has come up those stairs in "
     + "living memory, which everyone agrees is exactly what the last town said. "
     + "The notice board is layered with handwriting -- bounties, lost cats, and "
@@ -331,7 +348,7 @@ export class TownMap {
     "The mayor's hall: a tidy civic building with a flag, flower boxes, "
     + "and a door that is always, pointedly, open. Mayor Liefling keeps "
     + "office here -- house deeds, upgrades, and moving the whole town.",
-    "Inside: a big desk, a bigger map of {town} that never quite matches "
+    "Inside: a big desk, the civic notice board, a bigger map of {town} that never quite matches "
     + "the streets, and a charter under glass. Liefling knows every "
     + "resident by name, including the ones who arrive with new faces. "
     + "His prices are posted, his memory is longer than the charter, and "
@@ -349,12 +366,14 @@ export class TownMap {
     + "reads: PLEASE ENJOY. THE BEES INSIST.",
     null, null);
   static readonly WOODS_EDGE = new Tile("woods-edge", "Woods Edge", 0, 2,
-    null, false, "trees",
+    null, false, "notice board",
     "The edge of the woods, where the town stops pretending it is in "
-    + "charge. Shade, birdsong, and a path that thinks about continuing.",
+    + "charge. Shade, birdsong, a path that thinks about continuing, "
+    + "and the woods notice board nailed to a post.",
     "Mushrooms ring a stump, squirrels conduct surveillance, and the "
-    + "trees get serious quickly past the first row. Town sounds are "
-    + "still audible here, softened to a murmur.",
+    + "trees get serious quickly past the first row. The woods board "
+    + "posts forage, pelts, herbs, and one escaped kobold. Town sounds "
+    + "are still audible here, softened to a murmur.",
     null, null);
   static readonly HOUSE_PLOT = new Tile("house-plot", "House Plot", 1, 5,
     null, false, "for sale sign",

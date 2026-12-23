@@ -5,54 +5,44 @@ Worker B web UI + packaging. Everything below is a **design
 default chosen to be vetoed** — the veto points are collected at
 the end. Erika merges/deploys.
 
-## The board
+## The three boards
 
-- The notice board at the town gate is the bounty board.
-  `read notice board` (or `board`) lists the postings plus the old
-  flavor notices.
-- The board normally posts **4** quests (it can hold **5** after
-  abandon/death returns). A character may hold **3 active quests**.
-- `accept <number|title|giver|template>` — at the gate only.
-  Typed names match flexibly (substring, case-insensitive); an
-  ambiguous match asks for the number.
-- `abandon <quest>` — anywhere. The posting returns to the board
-  with progress reset.
-- `quests` / `journal` / `quest log` — the journal, anywhere in
-  town, in service menus, upstairs at the inn, and in the dungeon.
-- `turn in <quest>` — to the giver **in person**: Rose/Elior/Erika/
-  Ali/Mousey on their tiles, Lamp wherever he is standing, Skye at
-  the gate **or in the dungeon entrance room**. If the giver is
-  dead, the board at the gate pays the coins only (no opinion).
-- Board generation is seeded and deterministic (FNV-1a + a small
-  LCG, identical in Java and TypeScript; seed inputs are town name,
-  quest serial, town boss count, board size, active count). It
-  prefers distinct givers and templates not already posted/active,
-  and only posts work from living givers.
-- Completing a quest refills the board. A boss milestone
-  (`noteBossesBeaten`) rerolls all unaccepted postings at the new
-  scale. Accepting leaves three postings up until turn-in/abandon.
-- Goals scale with the town's boss count: slay +1 per boss, explore
-  +2 rooms per boss, depth +1 floor per boss. Rewards gain up to
-  +3 gp with boss milestones.
+- **Dungeon board** at the town gate / dungeon entrance: delving
+  work (retrieve, boss, depth, explore, dungeon slays, wounded
+  adventurers, Skye's ledger).
+- **Woods board** at the woods edge: forage, herbs, mushrooms,
+  pelts, venison, berries, and the escaped kobold.
+- **Civic board** at the mayor's hall: town work (lost cat,
+  donations, bank balance, supplies, learning, Lamp, Liefling's
+  trade/solvency postings).
+- Each board normally posts **3** quests (it can hold **4** after
+  abandon/death returns). Pools never overlap: no template is
+  posted on two boards at once.
+- A character may hold **3 active quests total across all boards**
+  (shared journal limit).
+- `read notice board` (or `board`) lists only the board you are
+  standing at, labeled by pool. `accept <number|title|giver|template>`
+  accepts from that board only; numbers are per-board.
+- `abandon <quest>` — anywhere. The posting returns to its own
+  board with progress reset.
+- `quests` / `journal` / `quest log` — the journal, anywhere.
+- `turn in <quest>` — to the giver **in person**. If the giver is
+  dead, the board that posted it pays the coins only (no opinion).
+- Board generation is seeded per pool and prefers distinct givers
+  on that board and templates not already posted/active.
+- Existing saves migrate by template: active quests keep giver,
+  progress, and accepted-by; each gains its board classification.
+- Completing a quest refills its board. Boss milestones reroll
+  unaccepted postings at the new scale. Goals/rewards scale as
+  before.
 
-## Quest types (21 templates, every NPC has work)
+## Quest types (31 templates)
 
-| Giver | Work |
-|---|---|
-| Rose | Retrieve Gleaming Ore; sell 15 gp of merchandise; slay goblins |
-| Elior | Hold the larger of a 20 gp balance or +10 gp deposited; retrieve the Stolen Coin Pouch; reach a deeper floor |
-| Erika | Defeat a boss; bring 2 Lesser Potions of Healing; explore new rooms |
-| Ali | Retrieve a Sealed Scroll; learn 2 spells; retrieve the Dusty Tome (potion reward) |
-| Mousey | Fully heal a wounded adventurer (+8 opinion, potion reward); donate 5 gp; slay gnolls; **find the missing cat** |
-| Lamp | Bring a Bottle of Cheap Wine; give 3 coins; retrieve the Lute String |
-| Skye | Retrieve a Torn Ledger Page; slay kobolds |
-
-Progress is auto-tracked: kills (by enemy base name), boss kills,
-deepest floor, newly entered rooms, wounded adventurers fully
-healed (partial stabilization does not count), merchandise sold to
-Rose (by sell price), donations, Lamp coins, and recounts of pack
-items / bank balance / spells known. Updates print as
-`(Quest updated: ...)` / `(Quest complete: ... -- turn in to X.)`.
+Dungeon, woods, and civic pools as above; every town NPC incl.
+Mayor Liefling has work. Progress is auto-tracked: kills (dungeon
+and woods), boss kills, deepest floor, new rooms, heals, sales,
+donations, Lamp coins, and recounts of pack items (forage/pelts/
+meat included) / bank balance / spells known.
 
 ## Rewards and opinion
 
