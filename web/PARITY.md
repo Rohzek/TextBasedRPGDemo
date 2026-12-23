@@ -1,5 +1,9 @@
 # Parity checklist (Java 0.3.0-alpha @ PR #11 -> web)
 
+> **2026-12-23:** `main` is web-only. The Java version is frozen on the
+> `java_version` branch; this document is kept as architecture/save-format
+> history. New features land in the TypeScript web version only.
+
 Feature freeze: the web port matches the downloadable game, plus word
 seeds in both. Java is the reference implementation.
 

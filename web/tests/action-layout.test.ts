@@ -359,15 +359,15 @@ describe("context popup choices", () => {
 				detail: "heals 1d8+2 HP \u00b7 level 1 \u00b7 0 slots left",
 				disabled: true, disabledReason: "No level 1 slots left" },
 			{ kind: "item", label: "No healing available", command: "heal",
-				detail: "No potions or healing magic available",
+				detail: "No potions, food, or healing magic available",
 				disabled: true,
-				disabledReason: "No potions or healing magic available" },
+				disabledReason: "No potions, food, or healing magic available" },
 		]);
 		const plan = planActions({ actions: COMBAT, context });
 		const heal = plan.core.find((b) => b.id === "heal");
 		assert.equal(heal?.enabled, false);
 		assert.equal(heal?.popup, "heal");
-		assert.match(heal?.title ?? "", /No potions or healing magic/);
+		assert.match(heal?.title ?? "", /No potions, food, or healing magic/);
 		// No engine context at all: snapshot fallback / generic reason.
 		const bare = planActions({ actions: COMBAT, snapshot: snapshot() });
 		assert.equal(bare.core.find((b) => b.id === "heal")?.enabled, true,
@@ -378,7 +378,7 @@ describe("context popup choices", () => {
 		});
 		assert.equal(empty.core.find((b) => b.id === "heal")?.enabled, false);
 		assert.match(empty.core.find((b) => b.id === "heal")?.title ?? "",
-			/No potions or healing magic/);
+			/No potions, food, or healing magic/);
 	});
 
 	test("free-text fallback prefixes the verb, full commands pass through", () => {

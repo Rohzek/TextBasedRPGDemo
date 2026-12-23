@@ -16,7 +16,9 @@ import { Dungeon } from "./dungeon/Dungeon.js";
 import { Exploration } from "./dungeon/Exploration.js";
 import { Enemies } from "./enemies/Enemies.js";
 import { Enemy } from "./enemies/Enemy.js";
+import { Gear } from "./items/Gear.js";
 import { Item } from "./items/Item.js";
+import { ItemPotion } from "./items/ItemPotion.js";
 import { Items } from "./items/Items.js";
 import { Spells } from "./magic/Spells.js";
 import { Dialogue, Topic, Tone } from "./npc/Dialogue.js";
@@ -116,6 +118,7 @@ export class Game {
 	/** Description state for a tile: who/what is here right now. */
 	private townDescriptionState(tile: TownMap.Tile): TownDescriptionState {
 		const pool = this.town().lootPools.get(tile.id) ?? null;
+		const catQuest = Quests.catQuest(this.town(), this.character);
 		return {
 			townName: this.town().name,
 			tileId: tile.id,
@@ -125,6 +128,12 @@ export class Game {
 			lampMood: this.town().lampMood,
 			lootState: pool == null ? "none" : pool.isEmpty() ? "empty" : "present",
 			feature: tile.feature,
+			catState: catQuest == null ? "none"
+				: catQuest.catCarried ? "carried"
+				: catQuest.catTile === tile.id ? "here" : "none",
+			catName: catQuest == null ? null : catQuest.target,
+			catColor: catQuest == null ? null : catQuest.catColor,
+			skyeHere: this.town().skyeHere(tile.id),
 		};
 	}
 
@@ -847,7 +856,7 @@ export class Game {
 			await this.saveCharacter();
 			await RunSave.deleteRun(this.character.name);
 			let shipment: boolean = this.town().noteBossesBeaten(this.character.bossesBeaten);
-			this.town().noteRunEnded();
+			let restocked: boolean = this.town().noteRunEnded();
 			await this.town().save();
 			await Typewriter.Type("\nYou emerge into daylight at " + this.character.health.current
 					+ "/" + this.character.health.max + " HP -- no free patch-up. "
@@ -860,6 +869,15 @@ export class Game {
 			{
 				await Typewriter.Type("A shipment has arrived at Rose's shop -- new stock on the shelves.",
 						Style.ITEM);
+			}
+			if (restocked && this.town().pendingRestockNotice)
+			{
+				this.town().pendingRestockNotice = false;
+				await Typewriter.Type("Rose has turned her shelves over -- "
+						+ "all-new stock, and Erika's inn menu is fresh too. "
+						+ this.town().restockAnnouncement(this.character.name),
+						Style.ITEM);
+				await this.town().save();
 			}
 			await this.printQuestMessages(Quests.refreshProgress(this.town(), this.character));
 			await this.printBankInterestNotice();
@@ -912,6 +930,9 @@ export class Game {
 		// excluded). Bank and inn storage are never touched.
 		Quests.onDeath(this.town(), name);
 		this.town().stockSkyeFromDeath(this.character);
+		// A death is a completed run for Rose's restock cadence;
+		// the announcement waits for whoever comes next.
+		this.town().noteRunEnded();
 		// The town persists: it remembers the death, and everything
 		// stored with Elior and Erika stays stored.
 		this.town().noteDeath(name);
@@ -1657,6 +1678,16 @@ export class Game {
 				this.town().adjustOpinion(TownNpc.ERIKA, -5);
 			}
 			await this.printBankInterestNotice();
+			if (this.town().pendingRestockNotice)
+			{
+				this.town().pendingRestockNotice = false;
+				await Typewriter.Type("Word in town: Rose has turned her "
+						+ "shelves over -- all-new stock, and Erika's inn menu "
+						+ "is fresh too. "
+						+ this.town().restockAnnouncement(this.character.name),
+						Style.ITEM);
+				await this.pauseAndClear();
+			}
 			let shipmentNote: boolean = this.town().noteBossesBeaten(this.character.bossesBeaten)
 					&& this.town().alive(TownNpc.ROSE);
 			if (shipmentNote)
@@ -2011,6 +2042,20 @@ export class Game {
 				continue;
 			}
 
+			if (choice.startsWith("use ") || choice.startsWith("eat")
+					|| choice.startsWith("drink "))
+			{
+				let wanted: string = choice.replace(/^(use|eat|drink)\s+/, "")
+						.replace(/^the /, "").trim();
+				await this.useTownItem(wanted);
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
 			if (await this.handleQuestCommand(choice, tile))
 			{
 				await this.saveCharacter();
@@ -3458,7 +3503,8 @@ export class Game {
 		let dc: number = npc.stealDc + Math.max(0, Math.trunc(-this.town().opinion(npc) / 10));
 		let bonus: number = this.character.stats.core.GetDexterityMod()
 				+ (this.character.character_class!.getName().toLowerCase() === ("rogue").toLowerCase()
-						? this.character.CalculateProficiency() : 0);
+						? this.character.CalculateProficiency() : 0)
+				+ Gear.stealBonus(this.character.inventory.items);
 		let roll: number = Rng.roll("d20") + bonus;
 		await Typewriter.Type("You try to steal from " + npc.fullName() + "... (stealth "
 				+ roll + " vs DC " + dc + ")");
@@ -3766,6 +3812,104 @@ export class Game {
 				Style.ITEM);
 	}
 
+	/**
+	 * "use/eat/drink <item>" in town: food, drink, potions, healer's
+	 * kit, antitoxin, and poison application work anywhere; dungeon
+	 * gear (torch, bedroll, chalk...) explains itself instead.
+	 */
+	private async useTownItem(wanted: string): Promise<void> {
+		let pack: Item[] = this.character.inventory.items;
+		let item: Item | null = null;
+		if (wanted === "" || wanted === "eat") {
+			item = pack.find((candidate) => Gear.isFood(candidate)) ?? null;
+			if (item === null) {
+				await Typewriter.Type("Nothing edible in your pack. "
+						+ "Erika's inn and Rose both sell food.", Style.WARNING);
+				return;
+			}
+		} else {
+			let match: Items.Match = Items.matchIn(pack, wanted);
+			if (match.item === null) {
+				await Typewriter.Type(match.ambiguous.length === 0
+						? "Nothing by that name in your pack."
+						: "Which one? " + Game.namesOf(match.ambiguous)
+								+ " -- be more specific.", Style.WARNING);
+				return;
+			}
+			item = match.item;
+		}
+		let before: number = this.character.health.current;
+		if (item instanceof ItemPotion) {
+			removeValue(pack, item);
+			item.onUse(this.character);
+			await Typewriter.Type("You drink the " + item.name + " and recover "
+					+ (this.character.health.current - before) + " HP. ("
+					+ this.character.health.current + "/"
+					+ this.character.health.max + ")", Style.HEALING);
+			return;
+		}
+		let def: Gear.Def | null = Gear.def(item.name);
+		if (def === null) {
+			await Typewriter.Type("You can't think of a use for the "
+					+ item.name + " here.", Style.WARNING);
+			return;
+		}
+		switch (def.kind) {
+		case "food":
+		case "drink": {
+			let bonus: number = def.kind === "food" ? Gear.foodBonus(pack) : 0;
+			this.character.health.Restore(Rng.roll(def.heal as string) + bonus);
+			if (Gear.spendCharge(item) !== "spent") {
+				removeValue(pack, item);
+			}
+			await Typewriter.Type("You " + (def.kind === "drink" ? "drink" : "eat")
+					+ " the " + item.name + " and recover "
+					+ (this.character.health.current - before) + " HP. ("
+					+ this.character.health.current + "/"
+					+ this.character.health.max + ")", Style.HEALING);
+			return;
+		}
+		case "healer":
+			this.character.health.Restore(Rng.roll("1d4+1"));
+			if (Gear.spendCharge(item) === "empty") {
+				removeValue(pack, item);
+			}
+			await Typewriter.Type("You patch yourself up with the healer's kit "
+					+ "and recover " + (this.character.health.current - before)
+					+ " HP. (" + (item.charges ?? 0) + " charges left)",
+					Style.HEALING);
+			return;
+		case "antitoxin":
+			removeValue(pack, item);
+			if (this.character.poisoned) {
+				this.character.poisoned = false;
+				await Typewriter.Type("You take the antitoxin. The poison "
+						+ "loosens its grip and lets go.", Style.HEALING);
+			} else {
+				this.character.poisonGuard = true;
+				await Typewriter.Type("You take the antitoxin. The next "
+						+ "poisoning will find no purchase.", Style.HEALING);
+			}
+			return;
+		case "poison":
+			if (this.character.poisonedWeapon) {
+				await Typewriter.Type("Your weapon is already poisoned.",
+						Style.WARNING);
+				return;
+			}
+			removeValue(pack, item);
+			this.character.poisonedWeapon = true;
+			await Typewriter.Type("You coat your weapon with basic poison. "
+					+ "The next landed hit deals +2d4 poison damage.",
+					Style.ITEM);
+			return;
+		default:
+			await Typewriter.Type(def.detail
+					+ " -- that's dungeon work, not town work.", Style.WARNING);
+			return;
+		}
+	}
+
 	// ------------------------------------------------------------------
 	// Rose's shop
 	// ------------------------------------------------------------------
@@ -3782,6 +3926,13 @@ export class Game {
 				TownDialogue.greeting(TownNpc.ROSE, this.town(), this.knownFace), this.town(),
 				this.character.name), Style.NPC);
 		await Typewriter.Type(this.town().tierHint(this.character), Style.NPC);
+		if (this.town().pendingRestockNotice)
+		{
+			this.town().pendingRestockNotice = false;
+			await Typewriter.Type(this.town().restockAnnouncement(this.character.name),
+					Style.NPC);
+			await this.town().save();
+		}
 		while (true)
 		{
 			if (!this.town().alive(TownNpc.ROSE) || this.character.health.current < 1)
@@ -3828,7 +3979,8 @@ export class Game {
 				shopItems.push({
 					label: "Buy " + item.name,
 					detail: this.town().stockNotation(name) + " -- "
-						+ Money.describeCopper(price),
+						+ Money.describeCopper(price)
+						+ (Gear.def(item.name) === null ? "" : " \u00b7 " + (Gear.def(item.name) as Gear.Def).detail),
 					command: "buy " + item.name.toLowerCase(),
 					disabled: stock <= 0 || purseCopper < price,
 					disabledReason: stock <= 0 ? "sold out"
@@ -4317,14 +4469,62 @@ export class Game {
 			}
 			await Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
+			// Erika's menu: finite food/drink, refreshed whenever
+			// Rose restocks. Food heals less than potions, costs
+			// far less, and travels in the pack.
+			let menuNames: string[] = [...this.town().innFoodStock.keys()];
+			await Typewriter.TypeInstant("\"Kitchen's open, " + this.character.name
+					+ ". Eat here or take it downstairs with you.\"",
+					Style.NPC);
+			for (let i = 0; i < menuNames.length; i++)
+			{
+				let dish: Item = Items.byName(menuNames[i])!;
+				let def: Gear.Def | null = Gear.def(dish.name);
+				await Typewriter.TypeInstant("  " + (i + 1) + ". " + dish.name
+						+ " " + this.town().innFoodNotation(dish.name) + " -- "
+						+ Money.describeCopper(this.town().innFoodPriceCopper(dish))
+						+ (def === null ? "" : " (" + def.detail + ")"),
+						Style.PRICE);
+			}
 			await this.printActionOptions(this.character.innRoomAccess
-					? "[enter room / rest / talk / leave]"
-					: "[enter room / rent room / rest / talk / leave]");
+					? "[buy <food> / eat <food> / enter room / rest / talk / leave]"
+					: "[buy <food> / eat <food> / enter room / rent room / rest / talk / leave]");
 			this.setActions(this.character.innRoomAccess
-				? ["enter room", "rest", "talk", "leave"]
-				: ["enter room", "rent room", "rest", "talk", "leave"]);
-			this.setClickable("", null);
-			this.emitServiceContext(TownNpc.ERIKA, []);
+					? ["enter room", "rest", "talk", "leave"]
+					: ["enter room", "rent room", "rest", "talk", "leave"]);
+			let innItems: ClickableItem[] = [];
+			let innPurse: number = this.character.inventory.coins().totalCopper();
+			for (const name of menuNames)
+			{
+				let dish: Item = Items.byName(name)!;
+				let price: number = this.town().innFoodPriceCopper(dish);
+				let stock: number = this.town().innFoodQuantity(name);
+				let def: Gear.Def | null = Gear.def(name);
+				innItems.push({
+					label: "Buy " + dish.name,
+					detail: this.town().innFoodNotation(name) + " -- "
+							+ Money.describeCopper(price)
+							+ (def === null ? "" : " \u00b7 " + def.detail),
+					command: "buy " + dish.name.toLowerCase(),
+					disabled: stock <= 0 || innPurse < price,
+					disabledReason: stock <= 0 ? "sold out"
+							: innPurse < price ? "can't afford it" : undefined,
+				});
+			}
+			for (const item of this.character.inventory.items)
+			{
+				if (Gear.isFood(item))
+				{
+					innItems.push({
+						label: "Eat " + item.name,
+						detail: "in your pack \u00b7 "
+								+ (Gear.def(item.name)?.detail ?? ""),
+						command: "eat " + item.name.toLowerCase(),
+					});
+				}
+			}
+			this.setClickable("Erika's inn -- kitchen menu", innItems);
+			this.emitServiceContext(TownNpc.ERIKA, innItems);
 			this.emitTownMap();
 			let input: string | null = await this.readLine();
 			if (input === null)
@@ -4354,6 +4554,38 @@ export class Game {
 			} else if (text === "examine" || text === "sheet")
 			{
 				await this.printNpcSheet(TownNpc.ERIKA);
+			} else if (text.startsWith("buy "))
+			{
+				let wanted: string = text.substring(4).replace(/^the /, "").trim();
+				let menu: Item[] = [...this.town().innFoodStock.keys()]
+						.map((name) => Items.byName(name)!);
+				let dish: Item | null = null;
+				try
+				{
+					let index: number = parseIntStrict(wanted) - 1;
+					if (index >= 0 && index < menu.length)
+					{
+						dish = menu[index];
+					}
+				} catch
+				{
+					dish = Items.matchIn(menu, wanted).item;
+				}
+				if (dish !== null)
+				{
+					await Typewriter.Type(this.town().buyFromInn(this.character, dish),
+							Style.ITEM);
+				} else
+				{
+					await Typewriter.Type("\"Not on the menu, " + this.character.name
+							+ ". What you see is what the pot holds.\"",
+							Style.WARNING);
+				}
+			} else if (text.startsWith("eat") || text.startsWith("use ")
+					|| text.startsWith("drink "))
+			{
+				await this.useTownItem(text.replace(/^(eat|use|drink)\s+/, "")
+						.replace(/^the /, "").trim());
 			} else if (text === "rest" || text === "long rest" || text === "sleep")
 			{
 				await this.restAtInn();
@@ -4378,7 +4610,7 @@ export class Game {
 						+ this.character.name + " -- 'enter room'.\"", Style.WARNING);
 			} else
 			{
-				await Typewriter.Type("Try: enter room, rent room, rest, talk, leave.",
+				await Typewriter.Type("Try: buy hearty stew, eat rations, enter room, rent room, rest, talk, leave.",
 						Style.WARNING);
 			}
 			await this.saveCharacter();
@@ -4729,9 +4961,11 @@ export class Game {
 							+ "it to you. No rest to be had here.", Style.WARNING);
 			return;
 		}
+		let wasPoisoned: boolean = this.character.poisoned;
 		this.character.longRest();
 		await Typewriter.Type("You rest upstairs. Spell slots, Lay on Hands, and features are "
-				+ "restored. HP stays " + this.character.health.current + "/"
+				+ (wasPoisoned ? "restored, and the poison sweats out of you" : "restored")
+				+ ". HP stays " + this.character.health.current + "/"
 				+ this.character.health.max + " -- Mousey heals wounds, for a sum.",
 				Style.HEALING);
 		await this.saveCharacter();
@@ -5041,6 +5275,28 @@ export class Game {
 	private async churchHeal(amount: number): Promise<void> {
 		let missing: number = this.character.health.max - this.character.health.current;
 		let heal: number = Math.max(0, Math.min(amount, missing));
+		if (heal <= 0 && this.character.poisoned)
+		{
+			// Whole but poisoned: Mousey purges it for 5 sp.
+			heal = 0;
+			let purgePrice: number = this.town().feeCopper(TownNpc.MOUSEY, 50);
+			let purgePurse: Coins = this.character.inventory.coins();
+			let purge: Coins.Transaction | null = Coins.pay(purgePurse,
+					this.town().churchTill, purgePrice);
+			if (purge === null)
+			{
+				await Typewriter.Type("\"That poison wants purging, "
+						+ this.character.name + " -- " + Money.describeCopper(purgePrice)
+						+ ". Antitoxin or a long rest would also do.\"", Style.WARNING);
+				return;
+			}
+			this.character.inventory.setCoins(purgePurse);
+			this.character.poisoned = false;
+			await Typewriter.Type("Mousey's hands glow; the poison leaves "
+					+ "you in a rush of clean sweat. Cured. "
+					+ purge.describe("You donate"), Style.HEALING);
+			return;
+		}
 		if (heal <= 0)
 		{
 			await Typewriter.Type("\"You're whole already, " + this.character.name
@@ -5059,7 +5315,10 @@ export class Game {
 		}
 		this.character.inventory.setCoins(purse);
 		this.character.health.Restore(heal);
-		await Typewriter.Type("Mousey's hands glow; wounds close. +" + heal + " HP ("
+		let curedPoison: boolean = this.character.poisoned;
+		this.character.poisoned = false;
+		await Typewriter.Type("Mousey's hands glow; wounds close"
+				+ (curedPoison ? " and the poison leaves you" : "") + ". +" + heal + " HP ("
 				+ this.character.health.current + "/" + this.character.health.max + "). "
 				+ transaction.describe("You donate"), Style.HEALING);
 	}
@@ -5076,14 +5335,24 @@ export class Game {
 		{
 			this.io.setCharacterSnapshot?.(this.characterSnapshot());
 			await Exploration.printInventory(this.character);
-			await this.printActionOptions("[equip <item> / equip <item> off hand / unequip <item> / back]");
+			await this.printActionOptions("[equip <item> / equip <item> off hand / unequip <item> / use <item> / back]");
 			this.setActions(["back"]);
 			let gearItems: ClickableItem[] = [];
 			for (const item of this.character.inventory.items)
 			{
-				gearItems.push({ label: "Equip " + item.name,
-					detail: "in your pack",
-					command: "equip " + item.name.toLowerCase() });
+				let def: Gear.Def | null = Gear.def(item.name);
+				if (def !== null || item instanceof ItemPotion)
+				{
+					gearItems.push({ label: (def !== null && def.kind === "food"
+							? "Eat " : "Use ") + Gear.displayName(item),
+						detail: def === null ? "potion" : def.detail,
+						command: "use " + item.name.toLowerCase() });
+				} else
+				{
+					gearItems.push({ label: "Equip " + item.name,
+						detail: "in your pack",
+						command: "equip " + item.name.toLowerCase() });
+				}
 			}
 			for (const item of this.character.inventory.equipped())
 			{
@@ -5132,9 +5401,14 @@ export class Game {
 				let wanted: string = text.substring(8).trim();
 				await Typewriter.Type(this.character.inventory.unequip(wanted), Style.ITEM);
 				this.character.recalculateAC();
+			} else if (text.startsWith("use ") || text.startsWith("eat")
+					|| text.startsWith("drink "))
+			{
+				await this.useTownItem(text.replace(/^(use|eat|drink)\s+/, "")
+						.replace(/^the /, "").trim());
 			} else
 			{
-				await Typewriter.Type("Try: equip shortsword, equip wooden buckler off hand, unequip dagger, back.",
+				await Typewriter.Type("Try: equip shortsword, equip wooden buckler off hand, unequip dagger, use rations, back.",
 						Style.WARNING);
 			}
 			await this.saveCharacter();

@@ -63,6 +63,9 @@ export class Save
 			feature_uses: character.featureUses,
 			arcane_recovery_used: character.arcaneRecoveryUsed,
 			mage_armor: character.mageArmor,
+			poisoned: character.poisoned,
+			poison_guard: character.poisonGuard,
+			poisoned_weapon: character.poisonedWeapon,
 		};
 
 		return JSON.stringify(json, null, 2);
@@ -166,10 +169,14 @@ export class Save
 
 	private static inventory(character: Character): object
 	{
-		const items: string[] = [];
+		// Plain names, except charge-based gear which carries its
+		// remaining charges as {name, charges}. Load accepts both,
+		// so old saves (all names) still read exactly as before.
+		const items: (string | { name: string; charges: number })[] = [];
 		for (const item of character.inventory.items)
 		{
-			items.push(item.name);
+			items.push(item.charges == null ? item.name
+				: { name: item.name, charges: item.charges });
 		}
 
 		const armors: string[] = [];

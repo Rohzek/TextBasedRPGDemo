@@ -58,11 +58,14 @@ export class Proficiencies
 	static readonly ArmorCategory = ArmorCategory;
 
 	private static readonly SIMPLE_WEAPONS = new Set(["dagger", "quarterstaff", "mace",
-		"light hammer", "spear", "sling", "short bow"]);
+		"light hammer", "spear", "sling", "short bow",
+		"club", "javelin", "handaxe", "light crossbow"]);
 	private static readonly MARTIAL_WEAPONS = new Set(["shortsword", "longsword",
-		"greatsword", "warhammer", "scimitar", "longbow"]);
-	/** Martial weapons Rogues are also proficient with (5e list, existing tables). */
-	private static readonly ROGUE_WEAPONS = new Set(["longsword", "shortsword"]);
+		"greatsword", "warhammer", "scimitar", "longbow",
+		"battleaxe", "rapier", "greataxe"]);
+	/** Martial weapons Rogues are also proficient with (5e list). */
+	private static readonly ROGUE_WEAPONS = new Set(["longsword", "shortsword",
+		"rapier"]);
 
 	private constructor()
 	{

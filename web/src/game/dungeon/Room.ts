@@ -115,6 +115,29 @@ export class Room {
   searched = false;
   featureResolved = false;
   npcTalked = false;
+  /** Chalk-marked by the player: shows as x on the dungeon map. */
+  marked = false;
+  /** Chest feature with a lock (thieves' tools/crowbar/Strength). */
+  featureLocked = false;
+  /** Scattered hazard waiting for a fight: "ball bearings" etc. */
+  hazard: string | null = null;
+  /** Herbalism forage already gathered here this run. */
+  foraged = false;
+  /**
+   * Dark room: description stays terse/non-visual until lit
+   * (Light cantrip sets lit). Generated seeded by hash (see
+   * Descriptions.darkForRoom); both flags persist in the run save.
+   * Non-dark rooms are simply lit from the start.
+   */
+  dark = false;
+  lit = true;
+  /** Player brought light here: search/mimic bonuses apply. */
+  illuminated = false;
+
+  /** Dark and not yet lit: only terse description is shown. */
+  darkUnlit(): boolean {
+    return this.dark && !this.lit;
+  }
 
   constructor(id: number, x: number, y: number) {
     this.id = id;

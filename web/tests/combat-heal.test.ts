@@ -103,9 +103,9 @@ test("combat heal context: nothing available carries the disabled reason", async
 		kind: "item",
 		label: "No healing available",
 		command: "heal",
-		detail: "No potions or healing magic available",
+		detail: "No potions, food, or healing magic available",
 		disabled: true,
-		disabledReason: "No potions or healing magic available",
+		disabledReason: "No potions, food, or healing magic available",
 	}]);
 });
 
@@ -127,5 +127,5 @@ test("combat heal context: healing spell out of slots is greyed with reason", as
 	assert.equal(cure?.disabled, true);
 	assert.equal(cure?.disabledReason, "No level 1 slots left");
 	assert.ok(first.some(c => c.disabled === true
-		&& c.disabledReason === "No potions or healing magic available"));
+		&& c.disabledReason === "No potions, food, or healing magic available"));
 });

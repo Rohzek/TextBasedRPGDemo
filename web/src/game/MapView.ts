@@ -83,6 +83,9 @@ export class MapView {
         icon = "N";
       } else if (room.hasLiveEnemy()) {
         icon = "E";
+      } else if (room.marked) {
+        icon = "x";
+        label = "Chalk mark";
       }
       const exits: string[] = [];
       for (const direction of Direction.values()) {

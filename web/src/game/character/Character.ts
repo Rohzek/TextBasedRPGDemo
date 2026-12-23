@@ -91,6 +91,16 @@ export class Character
 	public arcaneRecoveryUsed = false;
 	/** Mage Armor active (AC floor 13+Dex while unarmored). */
 	public mageArmor = false;
+	/**
+	 * Poisoned (foul fountain, gnoll/mimic bite): ticks in combat
+	 * and while walking the dungeon until cured by Antitoxin, a
+	 * long rest, or Mousey. Persisted in .char/run saves.
+	 */
+	public poisoned = false;
+	/** Antitoxin taken while healthy: negates the next poisoning. */
+	public poisonGuard = false;
+	/** Basic Poison applied: next landed weapon hit adds 2d4. */
+	public poisonedWeapon = false;
 
 	constructor();
 	constructor(name: string, gender: string, health: Health, mana: Mana, ac: number,
@@ -147,6 +157,9 @@ export class Character
 		copied.featureUses = this.featureUses;
 		copied.arcaneRecoveryUsed = this.arcaneRecoveryUsed;
 		copied.mageArmor = this.mageArmor;
+		copied.poisoned = this.poisoned;
+		copied.poisonGuard = this.poisonGuard;
+		copied.poisonedWeapon = this.poisonedWeapon;
 		return copied;
 	}
 
@@ -600,6 +613,7 @@ export class Character
 		this.featureUses = -1;
 		this.arcaneRecoveryUsed = false;
 		this.mageArmor = false;
+		this.poisoned = false; // a long rest sweats the poison out
 		this.restorePaladinResources();
 		this.mana.Restore(this.mana.max);
 	}

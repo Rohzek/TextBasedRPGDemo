@@ -1,21 +1,7 @@
-# Gradle
-.gradle/
-build/
-out/
-
-# Compiled classes and packages
-*.class
-*.jar
-*.war
-*.ear
-*.zip
-*.tar.gz
-*.rar
-!gradle/wrapper/gradle-wrapper.jar
-
-# Runtime data (created next to the jar / in the working directory)
-characters/
-settings/
+# Node / web build
+web/node_modules/
+web/dist/
+web/dist-js/
 
 # IDEs
 .idea/
