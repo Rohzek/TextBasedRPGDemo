@@ -661,3 +661,48 @@ test("dynamic feature buttons are valid commands, never read scenery", () => {
       "read notice board", id);
   }
 });
+
+test("typed accept/read/board work at all three boards (scripted)", async () => {
+  const { Save } = await import("../src/util/savegame/Save.js");
+  const runAt = async (tileId: string, inputs: string[]) => {
+    Storage.current = new MemorySaveStorage();
+    const town = new Town();
+    town.name = "Velior";
+    town.save();
+    const hero = character("Boardy");
+    hero.townTile = tileId;
+    hero.visitedTiles = [tileId];
+    await Save.write(hero, "Boardy");
+    const io = new ScriptedIO(["load", "Boardy", ...inputs,
+      "save and quit", "quit"]);
+    RPGGame.setIO(io);
+    await RPGGame.main({ seed: "Velior" });
+    return io;
+  };
+  // Mayor's hall: the reported bug -- accept 3 said walk to gate.
+  let io = await runAt("mayor-hall",
+    ["read civic board", "accept 3", "quests", "abandon 1",
+     "mayor", "accept 2"]);
+  let out = io.transcript();
+  assert.match(out, /Civic board \(mayor's hall\)/);
+  assert.match(out, /Accepted from the Civic board/);
+  assert.doesNotMatch(out, /town gate\. Walk there first/);
+  assert.match(out, /Abandoned/);
+  // Quest-popup rows at the mayor tile carry civic accept commands.
+  const mayorRows = io.contextSeen.flatMap((c) => c ?? [])
+    .filter((c) => c.kind === "quest" && c.command.startsWith("accept "));
+  assert.ok(mayorRows.some((c) => /Civic board/.test(c.detail ?? "")),
+    JSON.stringify(mayorRows));
+  // Woods edge and gate accept their own pools by number.
+  io = await runAt("woods-edge", ["board", "accept 1", "quests"]);
+  out = io.transcript();
+  assert.match(out, /Woods board \(woods edge\)/);
+  assert.match(out, /Accepted from the Woods board/);
+  io = await runAt("gate", ["read notice board", "accept 1"]);
+  assert.match(io.transcript(), /Accepted from the Dungeon board/);
+  // Away from any board, accept names all three locations.
+  io = await runAt("square", ["accept 1"]);
+  out = io.transcript();
+  assert.match(out, /dungeon work at the town gate, woods work at the woods edge, civic work at the mayor's hall/);
+  assert.doesNotMatch(out, /Accepted from/);
+});

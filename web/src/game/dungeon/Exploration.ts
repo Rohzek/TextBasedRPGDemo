@@ -1118,7 +1118,7 @@ export class Exploration {
     await Typewriter.Type("  lay on hands [amount]  paladin healing pool (restores at inn rest)");
     await Typewriter.Type("  cast <spell>           cast a known spell (heals work on wounded NPCs)");
     await Typewriter.Type("  descend / leave        after the boss: go deeper, or bank your loot");
-    await Typewriter.Type("  quests / journal       bounty-board quest log (accept at the town gate)");
+    await Typewriter.Type("  quests / journal       bounty-board quest log (accept at a town notice board)");
     await Typewriter.Type("  buy <item>             at the entrance room, buy back from Skye");
     await Typewriter.Type("  map                    discovered rooms only ('map off' swaps in your paper sheet)");
     await Typewriter.Type("  save / quit            save the run and stop; resume later");
@@ -3549,7 +3549,7 @@ export class Exploration {
       return;
     }
     if (text.startsWith("accept")) {
-      await Typewriter.Type("Postings are accepted at the notice board in town. "
+      await Typewriter.Type("Postings are accepted at the notice boards in town -- dungeon at the gate, woods at the woods edge, civic at the mayor's hall. "
         + "Skye can sell you a potion, though.", Style.WARNING);
       return;
     }
