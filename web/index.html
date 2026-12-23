@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<meta name="description" content="TextBasedRPGDemo in the browser: a text RPG with a persistent town, a randomly generated dungeon, and permadeath.">
+	<meta name="theme-color" content="#05070f">
+	<title>RPG</title>
+	<link rel="stylesheet" href="rpg.css">
+	<script src="rpg.js" defer></script>
+</head>
+<body>
+	<header id="toolbar">
+		<span class="game-name">RPG</span>
+		<span id="seed-display" hidden>seed: <span class="seed-value" id="seed-value"></span></span>
+		<button type="button" class="toolbar-button" id="copy-seed-link" hidden>Copy seed link</button>
+		<button type="button" class="toolbar-button" id="export-saves">Export saves</button>
+		<button type="button" class="toolbar-button" id="import-saves">Import saves</button>
+		<input type="file" id="import-file" accept="application/json,.json" class="visually-hidden" aria-label="Choose a save bundle file to import">
+		<span id="toolbar-status" role="status" aria-live="polite"></span>
+	</header>
+
+	<main id="terminal" role="log" aria-live="polite" aria-label="Game output"></main>
+
+	<nav id="actions" aria-label="Suggested actions" hidden></nav>
+
+	<form id="input-form" autocomplete="off">
+		<label class="visually-hidden" for="command-input">Type a command</label>
+		<span class="prompt" aria-hidden="true">&gt;</span>
+		<input id="command-input" type="text" autocomplete="off" autocapitalize="off"
+			autocorrect="off" spellcheck="false" enterkeyhint="send"
+			placeholder="Type a command...">
+		<button type="submit" id="send-button">Send</button>
+	</form>
+
+	<noscript>
+		<p>This game is a text RPG that runs entirely in your browser; it needs JavaScript enabled to play.</p>
+	</noscript>
+</body>
+</html>

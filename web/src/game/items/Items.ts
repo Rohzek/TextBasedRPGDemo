@@ -1,0 +1,345 @@
+import { Armor } from "./Armor.js";
+import { Item } from "./Item.js";
+import { ItemPotion } from "./ItemPotion.js";
+import { Shield } from "./Shield.js";
+import { Weapon } from "./Weapon.js";
+
+export class Items
+{
+	static readonly LEATHER_HELMET: Armor = new Armor("Leather Helmet", 3.0, 2.0, 2, Armor.ArmorMaterial.LEATHER, Armor.ArmorSlot.HEAD);
+	static readonly LEATHER_PAULDRONS: Armor = new Armor("Leather Pauldrons", 3.0, 2.0, 2, Armor.ArmorMaterial.LEATHER,
+					Armor.ArmorSlot.SHOULDERS);
+	static readonly LEATHER_BREASTPLATE: Armor = new Armor("Leather Breastplate", 8.0, 10.0, 2, Armor.ArmorMaterial.LEATHER,
+					Armor.ArmorSlot.CHEST);
+	static readonly LEATHER_COUTER: Armor = new Armor("Leather Couter", 3.0, 2.0, 2, Armor.ArmorMaterial.LEATHER, Armor.ArmorSlot.ARMS);
+	static readonly LEATHER_BRACERS: Armor = new Armor("Leather Bracers", 3.0, 1.0, 2, Armor.ArmorMaterial.LEATHER,
+					Armor.ArmorSlot.WRISTS);
+	static readonly LEATHER_GLOVES: Armor = new Armor("Leather Gloves", 3.0, 1.0, 2, Armor.ArmorMaterial.LEATHER, Armor.ArmorSlot.HANDS);
+	static readonly LEATHER_GREAVES: Armor = new Armor("Leather Greaves", 6.0, 5.0, 2, Armor.ArmorMaterial.LEATHER,
+					Armor.ArmorSlot.LEGS);
+	static readonly LEATHER_BOOTS: Armor = new Armor("Leather Boots", 3.0, 2.0, 2, Armor.ArmorMaterial.LEATHER, Armor.ArmorSlot.FEET);
+	static readonly LEATHER_SET: Armor[] = [Items.LEATHER_HELMET, Items.LEATHER_PAULDRONS, Items.LEATHER_BREASTPLATE, Items.LEATHER_COUTER,
+					Items.LEATHER_BRACERS, Items.LEATHER_GLOVES, Items.LEATHER_GREAVES, Items.LEATHER_BOOTS];
+	static readonly ARMORS: Armor[] = [Items.LEATHER_HELMET, Items.LEATHER_PAULDRONS, Items.LEATHER_BREASTPLATE, Items.LEATHER_COUTER, Items.LEATHER_BRACERS,
+					Items.LEATHER_GLOVES, Items.LEATHER_GREAVES, Items.LEATHER_BOOTS];
+	static readonly NOTHING: Weapon = new Weapon("", 0.0, 0.0, "", Weapon.DamageType.NONE, Weapon.Enchantment.NONE, 1, true);
+		// The starting weapon: every new character begins with just this
+		// and a randomized purse (see Character.grantStartingLoadout).
+	static readonly DAGGER: Weapon = new Weapon("Dagger", 2.0, 1.0, "d4", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 1,
+					true);
+	static readonly SHORTSWORD: Weapon = new Weapon("Shortsword", 10.0, 2.0, "d6", Weapon.DamageType.PIERCING,
+					Weapon.Enchantment.NONE, 1, true);
+	static readonly LONGSWORD: Weapon = new Weapon("Longsword", 15.0, 3.0, "d8", Weapon.DamageType.SLASHING, Weapon.Enchantment.NONE, 1,
+					true);
+	static readonly LONGSWORD_1: Weapon = new Weapon("Longsword+1", 20.0, 3.0, "d8+1", Weapon.DamageType.SLASHING,
+					Weapon.Enchantment.NONE, 1, true);
+	static readonly LONGSWORD_2: Weapon = new Weapon("Longsword+2", 25.0, 3.0, "d8+2", Weapon.DamageType.SLASHING,
+					Weapon.Enchantment.NONE, 1, true);
+	static readonly LONGSWORD_3: Weapon = new Weapon("Longsword+3", 30.0, 3.0, "d8+3", Weapon.DamageType.SLASHING,
+					Weapon.Enchantment.NONE, 1, true);
+	static readonly IRON_BUCKLER: Shield = new Shield("Iron Buckler", 10.0, 8.0, Shield.ShieldMaterial.IRON, 3);
+	static readonly LEATHER_BUCKLER: Shield = new Shield("Leather Buckler", 5.0, 6.0, Shield.ShieldMaterial.LEATHER, 2);
+	static readonly WOODEN_BUCKLER: Shield = new Shield("Wooden Buckler", 2.0, 4.0, Shield.ShieldMaterial.WOODEN, 1);
+	static readonly IRON_HEATER: Shield = new Shield("Iron Heater Shield", 15.0, 15.0, Shield.ShieldMaterial.IRON, 4);
+	static readonly LEATHER_HEATER: Shield = new Shield("Leather Heater Shield", 10.0, 9.0, Shield.ShieldMaterial.LEATHER, 3);
+	static readonly WOODEN_HEATER: Shield = new Shield("Wooden Heater Shield", 8.0, 10.0, Shield.ShieldMaterial.WOODEN, 2);
+	static readonly IRON_KITE: Shield = new Shield("Iron Kite Shield", 20.0, 20.0, Shield.ShieldMaterial.IRON, 5);
+	static readonly LEATHER_KITE: Shield = new Shield("Leather Kite Shield", 15.0, 14.0, Shield.ShieldMaterial.LEATHER, 4);
+	static readonly WOODEN_KITE: Shield = new Shield("Wooden Kite Shield", 10.0, 15.0, Shield.ShieldMaterial.WOODEN, 3);
+	static readonly IRON_GREATSHIELD: Shield = new Shield("Iron Greatshield", 50.0, 25.0, Shield.ShieldMaterial.IRON, 8);
+	static readonly LEATHER_GREATSHIELD: Shield = new Shield("Leather Greatshield", 45.0, 15.0, Shield.ShieldMaterial.LEATHER, 7);
+	static readonly WOODEN_GREATSHIELD: Shield = new Shield("Wooden Greatshield", 40.0, 20.0, Shield.ShieldMaterial.WOODEN, 6);
+	static readonly BUCKLER_SET: Shield[] = [Items.IRON_BUCKLER, Items.LEATHER_BUCKLER, Items.WOODEN_BUCKLER];
+	static readonly HEATER_SET: Shield[] = [Items.IRON_HEATER, Items.LEATHER_HEATER, Items.WOODEN_HEATER];
+	static readonly KITE_SET: Shield[] = [Items.IRON_KITE, Items.LEATHER_KITE, Items.WOODEN_KITE];
+	static readonly GREATSHIELD_SET: Shield[] = [Items.IRON_GREATSHIELD, Items.LEATHER_GREATSHIELD, Items.WOODEN_GREATSHIELD];
+	static readonly LESSER_POTION_OF_HEALING: ItemPotion = new ItemPotion("Lesser Potion of Healing", 3.0, 1.0,
+					ItemPotion.PotionType.HEALTH_POTION, ItemPotion.PotionLevel.LESSER);
+	static readonly SMALL_POTION_OF_HEALING: ItemPotion = new ItemPotion("Small Potion of Healing", 6.0, 1.0,
+					ItemPotion.PotionType.HEALTH_POTION, ItemPotion.PotionLevel.SMALL);
+	static readonly POTION_OF_HEALING: ItemPotion = new ItemPotion("Potion of Healing", 12.0, 1.0, ItemPotion.PotionType.HEALTH_POTION,
+					ItemPotion.PotionLevel.MEDIUM);
+	static readonly LARGE_POTION_OF_HEALING: ItemPotion = new ItemPotion("Large Potion of Healing", 25.0, 1.0,
+					ItemPotion.PotionType.HEALTH_POTION, ItemPotion.PotionLevel.LARGE);
+	static readonly GREATER_POTION_OF_HEALING: ItemPotion = new ItemPotion("Greater Potion of Healing", 50.0, 1.0,
+					ItemPotion.PotionType.HEALTH_POTION, ItemPotion.PotionLevel.GREATER);
+	static readonly LESSER_POTION_OF_MANA: ItemPotion = new ItemPotion("Lesser Potion of Mana", 3.0, 1.0, ItemPotion.PotionType.MANA_POTION,
+					ItemPotion.PotionLevel.LESSER);
+	static readonly SMALL_POTION_OF_MANA: ItemPotion = new ItemPotion("Small Potion of Mana", 6.0, 1.0, ItemPotion.PotionType.MANA_POTION,
+					ItemPotion.PotionLevel.SMALL);
+	static readonly POTION_OF_MANA: ItemPotion = new ItemPotion("Potion of Mana", 12.0, 1.0, ItemPotion.PotionType.MANA_POTION,
+					ItemPotion.PotionLevel.MEDIUM);
+	static readonly LARGE_POTION_OF_MANA: ItemPotion = new ItemPotion("Large Potion of Mana", 25.0, 1.0, ItemPotion.PotionType.MANA_POTION,
+					ItemPotion.PotionLevel.LARGE);
+	static readonly GREATER_POTION_OF_MANA: ItemPotion = new ItemPotion("Greater Potion of Mana", 50.0, 1.0, ItemPotion.PotionType.MANA_POTION,
+					ItemPotion.PotionLevel.GREATER);
+				// Enemy weapons: an enemy carries exactly one weapon, and
+				// these exist so its loot can be that weapon.
+				// Innkeeper Erika's, worn openly: she is a paladin, and
+				// the symbol is part of the reward for anyone foolish
+				// enough to take it off her.
+				// Lamp the wandering drunk's whole estate, roughly.
+	static readonly ITEMS: Item[] = [Items.DAGGER, Items.SHORTSWORD, Items.LEATHER_HELMET, Items.LEATHER_PAULDRONS, Items.LEATHER_BREASTPLATE, Items.LEATHER_COUTER, Items.LEATHER_BRACERS, Items.LEATHER_GLOVES,
+					Items.LEATHER_GREAVES, Items.LEATHER_BOOTS, Items.LONGSWORD, Items.LONGSWORD_1, Items.LONGSWORD_2, Items.LONGSWORD_3, Items.IRON_BUCKLER,
+					Items.LEATHER_BUCKLER, Items.WOODEN_BUCKLER, Items.IRON_HEATER, Items.LEATHER_HEATER, Items.WOODEN_HEATER, Items.IRON_KITE, Items.LEATHER_KITE,
+					Items.WOODEN_KITE, Items.IRON_GREATSHIELD, Items.LEATHER_GREATSHIELD, Items.WOODEN_GREATSHIELD, Items.LESSER_POTION_OF_HEALING,
+					Items.SMALL_POTION_OF_HEALING, Items.POTION_OF_HEALING, Items.LARGE_POTION_OF_HEALING, Items.GREATER_POTION_OF_HEALING,
+					Items.LESSER_POTION_OF_MANA, Items.SMALL_POTION_OF_MANA, Items.POTION_OF_MANA, Items.LARGE_POTION_OF_MANA,
+					Items.GREATER_POTION_OF_MANA,
+					new Armor("Studded Leather Helmet", 6.0, 3.0, 3, Armor.ArmorMaterial.LEATHER_STUDDED,
+							Armor.ArmorSlot.HEAD),
+					new Armor("Studded Leather Pauldrons", 6.0, 3.0, 3, Armor.ArmorMaterial.LEATHER_STUDDED,
+							Armor.ArmorSlot.SHOULDERS),
+					new Armor("Studded Leather Breastplate", 16.0, 16.0, 3, Armor.ArmorMaterial.LEATHER_STUDDED,
+							Armor.ArmorSlot.CHEST),
+					new Armor("Studded Leather Couter", 6.0, 3.0, 3, Armor.ArmorMaterial.LEATHER_STUDDED,
+							Armor.ArmorSlot.ARMS),
+					new Armor("Studded Leather Bracers", 6.0, 2.0, 3, Armor.ArmorMaterial.LEATHER_STUDDED,
+							Armor.ArmorSlot.WRISTS),
+					new Armor("Studded Leather Gloves", 6.0, 2.0, 3, Armor.ArmorMaterial.LEATHER_STUDDED,
+							Armor.ArmorSlot.HANDS),
+					new Armor("Studded Leather Greaves", 12.0, 8.0, 3, Armor.ArmorMaterial.LEATHER_STUDDED,
+							Armor.ArmorSlot.LEGS),
+					new Armor("Studded Leather Boots", 6.0, 3.0, 3, Armor.ArmorMaterial.LEATHER_STUDDED,
+							Armor.ArmorSlot.FEET),
+					new Armor("Iron Helmet", 12.0, 5.0, 5, Armor.ArmorMaterial.IRON, Armor.ArmorSlot.HEAD),
+					new Armor("Iron Pauldrons", 12.0, 5.0, 5, Armor.ArmorMaterial.IRON, Armor.ArmorSlot.SHOULDERS),
+					new Armor("Iron Breastplate", 32.0, 20.0, 5, Armor.ArmorMaterial.IRON, Armor.ArmorSlot.CHEST),
+					new Armor("Iron Couter", 12.0, 5.0, 5, Armor.ArmorMaterial.IRON, Armor.ArmorSlot.ARMS),
+					new Armor("Iron Bracers", 12.0, 3.0, 5, Armor.ArmorMaterial.IRON, Armor.ArmorSlot.WRISTS),
+					new Armor("Iron Gauntlets", 12.0, 3.0, 5, Armor.ArmorMaterial.IRON, Armor.ArmorSlot.HANDS),
+					new Armor("Iron Greaves", 24.0, 10.0, 5, Armor.ArmorMaterial.IRON, Armor.ArmorSlot.LEGS),
+					new Armor("Iron Sabaton", 12.0, 5.0, 5, Armor.ArmorMaterial.IRON, Armor.ArmorSlot.FEET),
+					new Weapon("Shortsword+1", 12.0, 2.0, "d6+1", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 1,
+							true),
+					new Weapon("Shortsword+2", 14.0, 2.0, "d6+2", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 1,
+							true),
+					new Weapon("Shortsword+3", 18.0, 2.0, "d6+3", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 1,
+							true),
+					new Weapon("Greatsword", 50.0, 6.0, "2d6", Weapon.DamageType.SLASHING, Weapon.Enchantment.NONE, 2,
+							false),
+					new Weapon("Greatsword+1", 75.0, 6.0, "2d6+1", Weapon.DamageType.SLASHING, Weapon.Enchantment.NONE, 2,
+							false),
+					new Weapon("Greatsword+2", 100.0, 6.0, "2d6+2", Weapon.DamageType.SLASHING, Weapon.Enchantment.NONE,
+							2, false),
+					new Weapon("Greatsword+3", 150.0, 6.0, "2d6+3", Weapon.DamageType.SLASHING, Weapon.Enchantment.NONE,
+							2, false),
+					new Weapon("Quarterstaff", 2.0, 6.0, "1d6", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE, 2,
+							false),
+					new Weapon("Quarterstaff+1", 5.0, 6.0, "1d6+1", Weapon.DamageType.BLUDGEONING,
+							Weapon.Enchantment.NONE, 2, false),
+					new Weapon("Quarterstaff+2", 10.0, 6.0, "1d6+2", Weapon.DamageType.BLUDGEONING,
+							Weapon.Enchantment.NONE, 2, false),
+					new Weapon("Quarterstaff+3", 15.0, 6.0, "1d6+3", Weapon.DamageType.BLUDGEONING,
+							Weapon.Enchantment.NONE, 2, false),
+					new Weapon("Mace", 5.0, 4.0, "1d6", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE, 1, false),
+					new Weapon("Mace+1", 7.0, 4.0, "1d6+1", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE, 1,
+							false),
+					new Weapon("Mace+2", 10.0, 4.0, "1d6+2", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE, 1,
+							false),
+					new Weapon("Mace+3", 15.0, 4.0, "1d6+3", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE, 1,
+							false),
+					new Weapon("Light Hammer", 2.0, 2.0, "1d4", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE, 1,
+							false),
+					new Weapon("Light Hammer+1", 4.0, 2.0, "1d4+1", Weapon.DamageType.BLUDGEONING,
+							Weapon.Enchantment.NONE, 1, false),
+					new Weapon("Light Hammer+2", 6.0, 2.0, "1d4+2", Weapon.DamageType.BLUDGEONING,
+							Weapon.Enchantment.NONE, 1, false),
+					new Weapon("Light Hammer+3", 8.0, 2.0, "1d4+3", Weapon.DamageType.BLUDGEONING,
+							Weapon.Enchantment.NONE, 1, false),
+					new Weapon("Warhammer", 2.0, 2.0, "1d8", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE, 2,
+							false),
+					new Weapon("Warhammer+1", 4.0, 2.0, "1d8+1", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE,
+							2, false),
+					new Weapon("Warhammer+2", 6.0, 2.0, "1d8+2", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE,
+							2, false),
+					new Weapon("Warhammer+3", 8.0, 2.0, "1d8+3", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE,
+							2, false),
+					// Enemy weapons: an enemy carries exactly one weapon, and
+					// these exist so its loot can be that weapon.
+					new Weapon("Sling", 1.0, 1.0, "1d4", Weapon.DamageType.BLUDGEONING, Weapon.Enchantment.NONE, 1, false),
+					new Weapon("Scimitar", 25.0, 3.0, "1d6", Weapon.DamageType.SLASHING, Weapon.Enchantment.NONE, 1, false),
+					new Weapon("Short Bow", 25.0, 2.0, "1d6", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 2, false),
+					new Weapon("Longbow", 50.0, 2.0, "1d8", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 2, false),
+					new Weapon("Spear", 1.0, 3.0, "1d6", Weapon.DamageType.PIERCING, Weapon.Enchantment.NONE, 1, false),
+					// Innkeeper Erika's, worn openly: she is a paladin, and
+					// the symbol is part of the reward for anyone foolish
+					// enough to take it off her.
+					new Item("Holy Symbol", 25.0, 1.0),
+					new Item("Spellbook", 50.0, 3.0),
+					new Item("Arcane Focus", 10.0, 1.0),
+					new Item("Lute", 35.0, 2.0),
+					// Lamp the wandering drunk's whole estate, roughly.
+					new Item("Cracked Lute", 6.0, 2.0),
+					new Item("Bottle of Cheap Wine", 1.0, 1.0)];
+
+	private constructor()
+	{
+	}
+
+	static Get(name: string): Item | null
+	{
+		for (const item of Items.ITEMS)
+		{
+			if (item.name.toLowerCase().includes(name))
+			{
+				return item;
+			}
+		}
+
+		return null;
+	}
+
+	/** Exact-name lookup (case-insensitive), for save files and loot tables. */
+	static byName(name: string | null): Item | null
+	{
+		if (name === null || name === "")
+		{
+			return Items.NOTHING;
+		}
+		for (const item of Items.ITEMS)
+		{
+			if (item.name.toLowerCase() === name.toLowerCase())
+			{
+				return item;
+			}
+		}
+		return null;
+	}
+
+	private static readonly SYNONYMS = new Map<string, string>([
+		["plate", "breastplate"],
+		["chestplate", "breastplate"], ["chest", "breastplate"],
+		["helm", "helmet"], ["cap", "helmet"],
+		["gauntlets", "gloves"], ["gauntlet", "gloves"],
+		["heal", "healing"], ["health", "healing"],
+		["mp", "mana"],
+	]);
+
+	/** Normalize a typed or catalog name into comparable tokens. */
+	static nameTokens(name: string): string[]
+	{
+		const cleaned = name.toLowerCase()
+			.replace(/\s*\+\s*/g, "+")
+			.replace(/[^a-z0-9+ ]/g, " ")
+			.trim().replace(/\s+/g, " ");
+		const tokens: string[] = [];
+		for (const token of cleaned.split(" "))
+		{
+			if (token === "" || token === "the" || token === "of" || token === "a")
+			{
+				continue;
+			}
+			// "breast plate" typed as two words means breastplate.
+			if (token === "breast")
+			{
+				tokens.push("breastplate");
+				continue;
+			}
+			if (token === "plate" && tokens.includes("breastplate"))
+			{
+				continue;
+			}
+			tokens.push(Items.SYNONYMS.get(token) ?? token);
+		}
+		return tokens;
+	}
+
+	private static tokensMatch(wanted: string[], name: string[]): boolean
+	{
+		if (wanted.length === 0)
+		{
+			return false;
+		}
+		// Every typed word must match a name word (equal or prefix),
+		// in any order: "breastplate leather" finds Leather Breastplate.
+		for (const word of wanted)
+		{
+			let matched = false;
+			for (const nameWord of name)
+			{
+				if (nameWord === word || nameWord.startsWith(word) || nameWord.endsWith(word)
+					|| word.startsWith(nameWord))
+				{
+					matched = true;
+					break;
+				}
+			}
+			if (!matched)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Player-typed lookup within a candidate list. Case-insensitive,
+	 * word-order independent, partial words and common synonyms work
+	 * ("leather breastplate", "breast plate", "heal potion"). Exact
+	 * name wins; several distinct matches come back as ambiguous so
+	 * the caller can ask which one instead of guessing.
+	 */
+	static matchIn(candidates: Item[], name: string | null): Items.Match
+	{
+		if (name === null || name.trim() === "")
+		{
+			return new Items.Match(null, []);
+		}
+		const wanted = name.trim();
+		for (const item of candidates)
+		{
+			if (item.name.toLowerCase() === wanted.toLowerCase())
+			{
+				return new Items.Match(item, []);
+			}
+		}
+		const wantedTokens = Items.nameTokens(wanted);
+		const distinct = new Map<string, Item>();
+		for (const item of candidates)
+		{
+			if (Items.tokensMatch(wantedTokens, Items.nameTokens(item.name)))
+			{
+				const key = item.name.toLowerCase();
+				if (!distinct.has(key))
+				{
+					distinct.set(key, item);
+				}
+			}
+		}
+		if (distinct.size === 1)
+		{
+			return new Items.Match(distinct.values().next().value as Item, []);
+		}
+		return new Items.Match(null, [...distinct.values()]);
+	}
+
+	/** Unique match or null (ambiguous counts as null). Prefer matchIn. */
+	static findIn(candidates: Item[], name: string | null): Item | null
+	{
+		return Items.matchIn(candidates, name).item;
+	}
+}
+
+export namespace Items
+{
+	/** Result of a player-typed lookup: one item, several, or none. */
+	export class Match
+	{
+		/** The unique match, or null when ambiguous/none. */
+		public readonly item: Item | null;
+		/** Distinct candidate items when the typed name is ambiguous. */
+		public readonly ambiguous: Item[];
+
+		constructor(item: Item | null, ambiguous: Item[])
+		{
+			this.item = item;
+			this.ambiguous = ambiguous;
+		}
+
+		found(): boolean
+		{
+			return this.item !== null;
+		}
+	}
+}

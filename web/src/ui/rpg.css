@@ -1,0 +1,309 @@
+/* TextBasedRPGDemo web terminal: Night City neon on near-black.
+   No inline styles anywhere; index.html links this file so a strict
+   Content-Security-Policy (style-src 'self') keeps working. */
+
+:root {
+	--bg: #05070f;
+	--panel: #0a0e1d;
+	--panel-edge: #1d2b4d;
+	--text: #d7e3f4;
+	--muted: #8fa3c4;
+	--cyan: #00e5ff;
+	--magenta: #ff2ea6;
+	--green: #39ff88;
+	--gold: #ffbf3f;
+	--red: #ff3860;
+	--radius: 10px;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	height: 100%;
+}
+
+body {
+	margin: 0;
+	background:
+		radial-gradient(60rem 30rem at 15% -10%, rgba(0, 229, 255, 0.14), transparent 60%),
+		radial-gradient(50rem 26rem at 90% 110%, rgba(255, 46, 166, 0.12), transparent 60%),
+		var(--bg);
+	color: var(--text);
+	font-family: ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas,
+		"Liberation Mono", monospace;
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr) auto auto;
+	height: 100dvh;
+	max-width: 62rem;
+	margin-inline: auto;
+	padding: max(0.5rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right))
+		max(0.5rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
+	gap: 0.5rem;
+}
+
+/* -- Toolbar -------------------------------------------------------- */
+
+#toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+#toolbar .game-name {
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	color: var(--cyan);
+	text-shadow: 0 0 8px rgba(0, 229, 255, 0.65);
+	margin-right: auto;
+}
+
+#seed-display {
+	color: var(--muted);
+	font-size: 0.875rem;
+	overflow-wrap: anywhere;
+}
+
+#seed-display .seed-value {
+	color: var(--magenta);
+}
+
+.toolbar-button {
+	appearance: none;
+	background: transparent;
+	border: 1px solid var(--panel-edge);
+	border-radius: var(--radius);
+	color: var(--muted);
+	font: inherit;
+	font-size: 0.875rem;
+	min-height: 2.75rem;
+	padding: 0.4rem 0.8rem;
+	cursor: pointer;
+}
+
+.toolbar-button:hover,
+.toolbar-button:focus-visible {
+	border-color: var(--cyan);
+	color: var(--cyan);
+}
+
+#toolbar-status {
+	flex-basis: 100%;
+	color: var(--gold);
+	font-size: 0.875rem;
+	min-height: 1.1em;
+	overflow-wrap: anywhere;
+}
+
+#toolbar-status:empty {
+	display: none;
+}
+
+/* -- Terminal output -------------------------------------------------- */
+
+#terminal {
+	background:
+		repeating-linear-gradient(
+			to bottom,
+			rgba(255, 255, 255, 0.016) 0,
+			rgba(255, 255, 255, 0.016) 1px,
+			transparent 1px,
+			transparent 3px
+		),
+		var(--panel);
+	border: 1px solid var(--panel-edge);
+	border-radius: var(--radius);
+	box-shadow:
+		0 0 0 1px rgba(0, 229, 255, 0.08),
+		0 0 24px rgba(0, 229, 255, 0.10),
+		inset 0 0 60px rgba(0, 0, 0, 0.55);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 0.9rem 1rem;
+	line-height: 1.5;
+	font-size: 1rem;
+	scrollbar-color: var(--panel-edge) transparent;
+}
+
+#terminal .line {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	min-height: 1.5em;
+}
+
+#terminal .echo {
+	opacity: 0.85;
+}
+
+/* Semantic styles, mirroring the Java Style enum's ANSI colors.
+   Color off in Settings renders everything as .style-default. */
+.style-default { color: var(--text); }
+.style-title {
+	color: var(--cyan);
+	font-weight: 700;
+	text-shadow: 0 0 8px rgba(0, 229, 255, 0.55);
+}
+.style-exit { color: var(--green); font-weight: 700; }
+.style-item { color: #ffe74c; }
+.style-currency { color: var(--gold); }
+.style-price { color: var(--gold); }
+.style-enemy {
+	color: var(--red);
+	font-weight: 700;
+	text-shadow: 0 0 8px rgba(255, 56, 96, 0.45);
+}
+.style-npc { color: #ff5fd2; }
+.style-damage-taken { color: #ff5252; }
+.style-damage-dealt { color: #4ade80; }
+.style-healing { color: var(--green); font-weight: 700; }
+.style-xp {
+	color: #ff7bff;
+	text-shadow: 0 0 8px rgba(255, 46, 166, 0.5);
+}
+.style-command { color: var(--cyan); }
+.style-warning { color: #ffd60a; font-weight: 700; }
+
+/* -- Tap-button action row -------------------------------------------- */
+
+#actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+#actions[hidden] {
+	display: none;
+}
+
+.action-button {
+	appearance: none;
+	flex: 1 1 auto;
+	min-height: 3rem;
+	padding: 0.6rem 1rem;
+	background: rgba(0, 229, 255, 0.06);
+	border: 1px solid rgba(0, 229, 255, 0.55);
+	border-radius: var(--radius);
+	color: var(--cyan);
+	font: inherit;
+	font-size: 1rem;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.action-button:hover,
+.action-button:focus-visible {
+	background: rgba(0, 229, 255, 0.16);
+	box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+}
+
+.action-button:active {
+	background: rgba(0, 229, 255, 0.28);
+}
+
+.continue-button {
+	border-color: rgba(255, 46, 166, 0.7);
+	background: rgba(255, 46, 166, 0.08);
+	color: #ff7ac4;
+	font-weight: 700;
+}
+
+.continue-button:hover,
+.continue-button:focus-visible {
+	background: rgba(255, 46, 166, 0.18);
+	box-shadow: 0 0 12px rgba(255, 46, 166, 0.4);
+}
+
+/* -- Command input ------------------------------------------------------ */
+
+#input-form {
+	display: flex;
+	gap: 0.5rem;
+	align-items: stretch;
+}
+
+#input-form .prompt {
+	align-self: center;
+	color: var(--magenta);
+	font-weight: 700;
+	text-shadow: 0 0 8px rgba(255, 46, 166, 0.6);
+}
+
+#command-input {
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 3rem;
+	padding: 0.6rem 0.8rem;
+	background: var(--panel);
+	border: 1px solid var(--panel-edge);
+	border-radius: var(--radius);
+	color: var(--text);
+	font: inherit;
+	/* 16px minimum: anything smaller makes iOS Safari zoom on focus. */
+	font-size: 16px;
+	caret-color: var(--cyan);
+}
+
+#command-input:focus {
+	outline: none;
+	border-color: var(--cyan);
+	box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+}
+
+#send-button {
+	appearance: none;
+	min-height: 3rem;
+	min-width: 4.5rem;
+	padding: 0.6rem 1rem;
+	background: rgba(255, 46, 166, 0.10);
+	border: 1px solid rgba(255, 46, 166, 0.65);
+	border-radius: var(--radius);
+	color: #ff7ac4;
+	font: inherit;
+	font-size: 1rem;
+	font-weight: 700;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+#send-button:hover,
+#send-button:focus-visible {
+	background: rgba(255, 46, 166, 0.22);
+	box-shadow: 0 0 12px rgba(255, 46, 166, 0.4);
+}
+
+:focus-visible {
+	outline: 2px solid var(--cyan);
+	outline-offset: 2px;
+}
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+	border: 0;
+}
+
+@media (max-width: 36rem) {
+	#terminal {
+		padding: 0.7rem 0.75rem;
+		font-size: 0.95rem;
+	}
+
+	.action-button {
+		flex-basis: calc(50% - 0.25rem);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	* {
+		text-shadow: none !important;
+	}
+}

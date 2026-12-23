@@ -1,0 +1,135 @@
+import { GameIO } from "../util/GameIO.js";
+import { Settings } from "../util/Settings.js";
+import { Style } from "../util/Style.js";
+import { Typewriter } from "../util/Typewriter.js";
+
+/**
+ * In-game settings screen: text speed, dynamic text, units, color.
+ * Listed on the title menu and reachable unlisted during
+ * exploration ("settings", "text speed", "speed fast",
+ * "dynamic off", ...), because web players can't edit
+ * settings.json by hand. Changes apply immediately and persist via
+ * the SaveStorage seam (see Settings).
+ */
+export class SettingsMenu {
+  private constructor() {
+  }
+
+  /** True if the input is a settings command (any exploration). */
+  static isSettingsCommand(choice: string): boolean {
+    return choice === "settings" || choice === "options"
+      || choice === "text speed" || choice === "textspeed"
+      || choice === "speed" || choice.startsWith("speed ")
+      || choice.startsWith("text speed ")
+      || choice === "units" || choice.startsWith("units ")
+      || choice === "metric" || choice === "imperial"
+      || choice === "dynamic" || choice.startsWith("dynamic ")
+      || choice === "dynamic text"
+      || choice.startsWith("dynamic text ");
+  }
+
+  /**
+   * Open the settings screen. An initial command like "speed fast"
+   * or "text speed instant" applies first, then the screen shows.
+   * False only on EOF.
+   */
+  static async open(io: GameIO, initialCommand: string | null): Promise<boolean> {
+    if (initialCommand != null) {
+      await SettingsMenu.apply(initialCommand.trim().toLowerCase());
+    }
+    while (true) {
+      await Typewriter.Type("\n=== Settings ===", Style.TITLE);
+      await Typewriter.Type("Text speed: " + Settings.speedName()
+        + " (" + Settings.typeSpeed + " ms per character)");
+      await Typewriter.Type("Units: " + Settings.measurements
+        + " (height/weight display only)");
+      await Typewriter.Type("Color: " + (Settings.color ? "on" : "off")
+        + " (VT terminals only; NO_COLOR still wins)");
+      await Typewriter.Type("Dynamic text: " + (Settings.dynamicText ? "on" : "off")
+        + " (known places describe faster; first visits at base speed)");
+      await Typewriter.Type("[speed instant/fast/normal/slow, speed <0-200 ms>, "
+        + "dynamic on/off, units imperial/metric, color on/off, back]",
+        Style.COMMAND);
+      io.setActions?.(["speed instant", "speed fast", "speed normal", "speed slow",
+        "dynamic on", "dynamic off", "units imperial", "units metric",
+        "color on", "color off", "back"]);
+      const input = await io.readLine();
+      if (input == null) {
+        return false;
+      }
+      const choice = input.trim().toLowerCase();
+      if (choice === "back" || choice === "leave"
+        || choice === "done" || choice === "exit"
+        || choice === "quit" || choice === "") {
+        return true;
+      }
+      if (!await SettingsMenu.apply(choice)) {
+        await Typewriter.Type("Try: speed instant, speed fast, speed normal, "
+          + "speed slow, speed 10, units metric, units imperial, "
+          + "color on, color off, back.",
+          Style.WARNING);
+      }
+    }
+  }
+
+  /** Apply one settings command; true if recognized. */
+  static async apply(choice: string): Promise<boolean> {
+    let value: string | null = null;
+    if (choice.startsWith("text speed ")) {
+      value = choice.substring("text speed ".length).trim();
+    } else if (choice.startsWith("speed ")) {
+      value = choice.substring("speed ".length).trim();
+    } else if (choice === "instant" || choice === "fast"
+      || choice === "normal" || choice === "slow") {
+      value = choice;
+    }
+    if (value != null) {
+      if (!Settings.setSpeed(value)) {
+        await Typewriter.Type("Speed is instant, fast, normal, slow, "
+          + "or 0-200 (ms per character).", Style.WARNING);
+        return true;
+      }
+      await Typewriter.Type("Text speed: " + Settings.speedName()
+        + " (" + Settings.typeSpeed + " ms per character).",
+        Style.COMMAND);
+      return true;
+    }
+    const units = choice.startsWith("units ")
+      ? choice.substring("units ".length).trim()
+      : choice === "metric" || choice === "imperial" ? choice : null;
+    if (units != null) {
+      if (!Settings.setUnits(units)) {
+        await Typewriter.Type("Units are imperial or metric.", Style.WARNING);
+        return true;
+      }
+      await Typewriter.Type("Units: " + Settings.measurements + ".", Style.COMMAND);
+      return true;
+    }
+    const dynamic = choice.startsWith("dynamic text ")
+      ? choice.substring("dynamic text ".length).trim()
+      : choice.startsWith("dynamic ")
+        ? choice.substring("dynamic ".length).trim() : null;
+    if (dynamic != null) {
+      if (!Settings.setDynamic(dynamic)) {
+        await Typewriter.Type("Dynamic text is on or off.", Style.WARNING);
+        return true;
+      }
+      await Typewriter.Type("Dynamic text: " + (Settings.dynamicText ? "on" : "off") + ".",
+        Style.COMMAND);
+      return true;
+    }
+    if (choice === "color on" || choice === "color off"
+      || choice === "color toggle" || choice === "color") {
+      Settings.color = choice === "color on" ? true
+        : choice === "color off" ? false : !Settings.color;
+      Settings.Save();
+      await Typewriter.Type("Color: " + (Settings.color ? "on" : "off") + ".",
+        Style.COMMAND);
+      return true;
+    }
+    return choice === "settings" || choice === "options"
+      || choice === "text speed" || choice === "speed"
+      || choice === "units" || choice === "dynamic"
+      || choice === "dynamic text";
+  }
+}

@@ -1,0 +1,1049 @@
+import { JavaRandom } from "../../util/JavaRandom.js";
+import { Rng } from "../../util/Rng.js";
+import { Storage } from "../../util/savegame/SaveStorage.js";
+import { Character } from "../character/Character.js";
+import { Coins } from "../character/Coins.js";
+import { Money } from "../character/Money.js";
+import { Proficiencies } from "../character/classes/Proficiencies.js";
+import { Item } from "../items/Item.js";
+import { Items } from "../items/Items.js";
+import { NpcRegistry } from "../npc/NpcRegistry.js";
+import { TownMap } from "./TownMap.js";
+import { TownName } from "./TownName.js";
+import { TownNpc } from "./TownNpc.js";
+
+/**
+ * The town, persistent across characters and runs. One JSON document
+ * (town.json in Java; the Storage seam's town document on the web)
+ * holds everything that outlives a character:
+ *
+ * - Rose's finite stock and till. Buying depletes, selling adds --
+ *   forever, across characters. Better stock arrives as one-time
+ *   shipments when the town's best-ever boss count crosses thresholds
+ *   (the old per-character merchant tiers, made persistent), then is
+ *   finite like everything else. There is exactly one longsword in
+ *   her shop unless somebody sells her another.
+ * - Elior's bank: a one-time 5 gp account (once ever, not per
+ *   character), the stored balance as individual coins, and his
+ *   conversion reserve. Conversion itself needs no account.
+ * - Erika's inn room storage. Access is 2 gp per character for
+ *   that character's lifetime (flag on the .char); the stored items
+ *   themselves persist across deaths.
+ * - Each NPC's life, current HP, and opinion of "you" -- opinion
+ *   persists across characters, because they know. Low opinion means
+ *   higher prices and fees and worse sell-back.
+ * - Town history: who has been seen, who died, how many bosses
+ *   the town has watched fall. Fuel for fourth-wall dialogue.
+ *
+ * Killing an NPC is permanent: their services and store are gone
+ * until the player deletes town.json (documented in the README --
+ * that file IS the town). A corrupt town document is backed up
+ * (Storage.backupCorrupt) and a fresh town starts, never silently
+ * wiped.
+ *
+ * The tile exploration loop and the NPC service screens (bank, inn,
+ * Ali, Mousey, steal/attack/defuse, loot taking) live in Game, as
+ * in Java; this class is the persistent state they operate on.
+ */
+
+/** Loot pool for one tile (Java nested class Town.LootPool). */
+export class LootPool {
+  readonly items: string[] = [];
+  coins: Coins = new Coins();
+
+  isEmpty(): boolean {
+    return this.items.length === 0 && this.coins.isEmpty();
+  }
+}
+
+/** One gravestone: random old stones + memorials for the fallen. */
+export class Gravestone {
+  readonly name: string;
+  readonly epitaph: string;
+  readonly memorial: boolean;
+
+  constructor(name: string, epitaph: string, memorial: boolean) {
+    this.name = name;
+    this.epitaph = epitaph;
+    this.memorial = memorial;
+  }
+}
+
+/** Per-NPC persistent state (Java nested class Town.NpcState). */
+export class NpcState {
+  alive = true;
+  opinion = 0;
+  currentHp: number;
+  /**
+   * Erika's paladin resources remaining (-1 = full). Same rules
+   * as player paladins; persist across fights, restore when she
+   * rests (run ends / character death, like her HP).
+   */
+  layOnHandsPool = -1;
+  smiteUses = -1;
+  greaterSmiteUses = -1;
+
+  constructor(maxHp: number) {
+    this.currentHp = maxHp;
+  }
+}
+
+type JsonObject = Record<string, unknown>;
+
+export class Town {
+  /**
+   * Save format version. v2: NPC class/gear upgrade (Erika the
+   * Paladin, geared NPCs). Class and gear live in the TownNpc enum,
+   * not the save, so a v1 town migrates by simply loading: stock,
+   * opinions, deaths, and loot pools are untouched, dead NPCs stay
+   * dead, and living NPCs pick up the new sheet (current HP clamped
+   * to the new maximum).
+   */
+  static readonly VERSION = 3;
+  static readonly BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp, once ever
+  static readonly INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
+
+  /** Shipments by tier: item name -> quantity delivered, once. */
+  private static readonly SHIPMENTS: [string, number][][] = [
+    // Tier 1: opening stock. Basics, finite.
+    [["Lesser Potion of Healing", 10], ["Lesser Potion of Mana", 10],
+      ["Dagger", 3], ["Shortsword", 2], ["Leather Breastplate", 1],
+      ["Leather Greaves", 1], ["Leather Helmet", 1], ["Wooden Buckler", 2]],
+    // Tier 2: after the town's first boss falls.
+    [["Small Potion of Healing", 10], ["Lesser Potion of Healing", 10],
+      ["Small Potion of Mana", 5], ["Longsword", 1], ["Mace", 1],
+      ["Leather Pauldrons", 1], ["Leather Gloves", 1], ["Leather Boots", 1],
+      ["Leather Buckler", 1]],
+    // Tier 3: after the second boss.
+    [["Potion of Healing", 5], ["Small Potion of Healing", 5],
+      ["Studded Leather Breastplate", 1], ["Studded Leather Greaves", 1],
+      ["Studded Leather Helmet", 1], ["Iron Buckler", 1],
+      ["Wooden Kite Shield", 1], ["Light Hammer", 1], ["Quarterstaff", 1]],
+    // Tier 4: after the third boss. Still not endgame.
+    [["Large Potion of Healing", 5], ["Potion of Healing", 5],
+      ["Longsword+1", 1], ["Iron Breastplate", 1], ["Iron Greaves", 1],
+      ["Iron Helmet", 1], ["Leather Kite Shield", 1],
+      ["Studded Leather Boots", 1]],
+  ];
+  static readonly MAX_TIER = Town.SHIPMENTS.length;
+
+  private static readonly TIER_HINTS: string[] = [
+    "\"That's the lot, {name}. Everything on these shelves is everything there is. "
+    + "Kill a boss down there and I'll order in the good stock.\"",
+    "\"Better, eh, {name}? One boss down. Another and I'll show you what I keep in the back.\"",
+    "\"One more boss, {name}, and you get the top shelf. Mind you don't die first. "
+    + "Again.\"",
+    "\"Top shelf, {name}. Anything finer than this, you'll have to pry off something dead.\"",
+  ];
+
+  /** Generated once at town creation; persisted, never renamed. */
+  name: string = TownName.generate();
+
+  // Rose's shop.
+  readonly roseStock: Map<string, number> = new Map();
+  /**
+   * Most of each listing Rose has ever held at once (the denominator
+   * in "(7/10 in stock)"). Shipments and sell-backs raise it when
+   * stock passes the old peak, so the fraction never exceeds 1.
+   */
+  readonly roseStockMax: Map<string, number> = new Map();
+  roseTill: Coins = new Coins(100, 50, 10, 20, 0);
+  /** Highest shipment tier delivered (1-based). */
+  shipmentsDelivered = 0;
+
+  // Elior's bank.
+  bankAccountOpen = false;
+  bankBalance: Coins = new Coins();
+  /** Elior's own coin stock, swapped against for conversions/change. */
+  bankReserve: Coins = new Coins(500, 200, 50, 50, 5);
+
+  // Erika's inn.
+  readonly innStorage: string[] = [];
+  innTill: Coins = new Coins(50, 20, 4, 5, 0);
+  /** Ali's finite spell scrolls (spell name -> count) and till. */
+  readonly aliStock: Map<string, number> = new Map();
+  /** Ali's version of roseStockMax, per spell scroll. */
+  readonly aliStockMax: Map<string, number> = new Map();
+  aliTill: Coins = new Coins(50, 30, 5, 10, 0);
+  aliShipmentsDelivered = 0;
+  /** Mousey's donation box: church healing payments land here. */
+  churchTill: Coins = new Coins(100, 40, 5, 5, 0);
+
+  /**
+   * Lamp the wandering drunk: where he is, what he's doing, and the
+   * few coins to his name. All persist across characters and
+   * deaths, like everything else in town.json.
+   */
+  lampTileId = "square";
+  /** 0 mumbling, 1 asleep, 2 singing. Rerolled when he moves. */
+  lampMood = 0;
+  lampCoins: Coins = new Coins(23, 4, 0, 0, 0);
+  /** Coins players have given Lamp, ever. He remembers. */
+  lampGifts = 0;
+
+  /**
+   * Loot pools by tile id: everything a dead NPC had -- gear, coins,
+   * store stock and till, vault contents, inn storage -- lands here
+   * and stays, across characters and deaths, until a player chooses
+   * to take it piece by piece. Nothing is auto-looted.
+   */
+  readonly lootPools: Map<string, LootPool> = new Map();
+
+  lootPool(tileId: string): LootPool {
+    let pool = this.lootPools.get(tileId);
+    if (pool === undefined) {
+      pool = new LootPool();
+      this.lootPools.set(tileId, pool);
+    }
+    return pool;
+  }
+
+  // NPC state, keyed by TownNpc name.
+  readonly npcs: Map<string, NpcState> = new Map();
+
+  // History the town remembers.
+  readonly charactersSeen: string[] = [];
+  lastCharacterName = "";
+  lastDeathName = "";
+  deaths = 0;
+
+  /**
+   * Church graveyard stones, persisted in town.json. Random stones
+   * are generated once per town; every permadeath (and every town
+   * NPC killed) appends a memorial stone. Town reset clears both
+   * and regenerates the random set.
+   */
+  readonly gravestones: Gravestone[] = [];
+  /** Best bosses-beaten count of any character the town has seen. */
+  townBossesBeaten = 0;
+
+  constructor() {
+    for (const npc of TownNpc.values()) {
+      this.npcs.set(npc.name, new NpcState(npc.maxHp));
+    }
+    this.deliverShipmentsUpTo(1);
+    this.deliverAliShipmentsUpTo(1);
+    this.gravestones.push(...Town.randomGravestones(this.name));
+  }
+
+  /** Java String.hashCode (32-bit, over UTF-16 code units). */
+  private static javaHashCode(text: string): number {
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) {
+      hash = (Math.imul(31, hash) + text.charCodeAt(i)) | 0;
+    }
+    return hash;
+  }
+
+  /** Seeded random old stones for a fresh town. */
+  static randomGravestones(townName: string): Gravestone[] {
+    const first = ["Bram", "Odessa", "Fenwick", "Marla", "Tobias", "Ines",
+      "Corin", "Alba", "Rurik", "Selma", "Hob", "Verity"];
+    const last = ["Thistledown", "Marsh", "Underbough", "Fenner", "Galloway",
+      "Rook", "Holloway", "Bramble", "Sorn", "Millow"];
+    const epitaphs = [
+      "Went downstairs. Came back up. Mostly.",
+      "Beloved. Stubborn. Right about the well.",
+      "She kept the gate. The gate keeps her.",
+      "Third time lucky was not.",
+      "He owed everyone money and everyone forgave him.",
+      "Resting. Do not knock.",
+      "She read the warnings. All of them. Twice.",
+      "A good neighbor, a terrible delver.",
+      "The dungeon sends its regards.",
+      "Gone to see what's down there."];
+    // Java: new Random(townName.hashCode() * 31L + 7)
+    const random = new JavaRandom(BigInt(Town.javaHashCode(townName)) * 31n + 7n);
+    const stones: Gravestone[] = [];
+    const used = new Set<string>();
+    while (stones.length < 6) {
+      const name = first[random.nextInt(first.length)] + " "
+        + last[random.nextInt(last.length)];
+      if (!used.has(name)) {
+        used.add(name);
+        stones.push(new Gravestone(name,
+          epitaphs[random.nextInt(epitaphs.length)], false));
+      }
+    }
+    return stones;
+  }
+
+  /** Append a memorial stone for a fallen character or town NPC. */
+  addMemorial(name: string, epitaph: string): void {
+    this.gravestones.push(new Gravestone(name, epitaph, true));
+  }
+
+  /** Most recent memorial stone, or null. */
+  newestMemorial(): Gravestone | null {
+    for (let i = this.gravestones.length - 1; i >= 0; i--) {
+      if (this.gravestones[i].memorial) {
+        return this.gravestones[i];
+      }
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------------
+  // NPC state and opinion
+  // ------------------------------------------------------------------
+
+  state(npc: TownNpc): NpcState {
+    return this.npcs.get(npc.name) as NpcState;
+  }
+
+  alive(npc: TownNpc): boolean {
+    return this.state(npc).alive;
+  }
+
+  opinion(npc: TownNpc): number {
+    return this.state(npc).opinion;
+  }
+
+  adjustOpinion(npc: TownNpc, delta: number): void {
+    const state = this.state(npc);
+    state.opinion = Math.max(-100, Math.min(100, state.opinion + delta));
+  }
+
+  static opinionLabel(opinion: number): string {
+    if (opinion >= 20) {
+      return "fond of you";
+    }
+    if (opinion >= 0) {
+      return "neutral";
+    }
+    if (opinion >= -19) {
+      return "wary of you";
+    }
+    if (opinion >= -49) {
+      return "hostile to you";
+    }
+    return "furious with you";
+  }
+
+  /**
+   * Price multiplier from opinion: fond -5%, neutral list price,
+   * wary +10%, hostile +25%, furious +50%. Applies to Rose's prices
+   * and to bank/inn fees.
+   */
+  priceMultiplier(npc: TownNpc): number {
+    const opinion = this.opinion(npc);
+    if (opinion >= 20) {
+      return 0.95;
+    }
+    if (opinion >= 0) {
+      return 1.0;
+    }
+    if (opinion >= -19) {
+      return 1.10;
+    }
+    if (opinion >= -49) {
+      return 1.25;
+    }
+    return 1.50;
+  }
+
+  /** Sell-back fraction of value: 50% at neutral, worse when disliked. */
+  sellFraction(npc: TownNpc): number {
+    const opinion = this.opinion(npc);
+    if (opinion >= 20) {
+      return 0.55;
+    }
+    if (opinion >= 0) {
+      return 0.50;
+    }
+    if (opinion >= -19) {
+      return 0.45;
+    }
+    if (opinion >= -49) {
+      return 0.35;
+    }
+    return 0.25;
+  }
+
+  buyPriceCopper(item: Item): number {
+    return Math.max(1, Math.ceil(Money.priceCopper(item) * this.priceMultiplier(TownNpc.ROSE) - 1e-9));
+  }
+
+  sellPriceCopper(item: Item): number {
+    return Math.max(1, Math.floor(Money.priceCopper(item) * this.sellFraction(TownNpc.ROSE) + 1e-9));
+  }
+
+  feeCopper(npc: TownNpc, baseCopper: number): number {
+    return Math.max(1, Math.ceil(baseCopper * this.priceMultiplier(npc) - 1e-9));
+  }
+
+  // ------------------------------------------------------------------
+  // Rose's finite stock and shipments
+  // ------------------------------------------------------------------
+
+  /** Deliver any shipments the town's boss count has earned. */
+  deliverShipmentsUpTo(tier: number): void {
+    const target = Math.max(1, Math.min(Town.MAX_TIER, tier));
+    while (this.shipmentsDelivered < target) {
+      this.shipmentsDelivered++;
+      for (const entry of Town.SHIPMENTS[this.shipmentsDelivered - 1]) {
+        const name = entry[0];
+        const quantity = entry[1];
+        this.roseStock.set(name, (this.roseStock.get(name) ?? 0) + quantity);
+        Town.noteStockPeak(this.roseStock, this.roseStockMax, name);
+      }
+    }
+  }
+
+  private static readonly ALI_SHIPMENTS: string[][] = [
+    ["Fire Bolt", "Eldritch Blast", "Sacred Flame", "Produce Flame", "Vicious Mockery",
+      "Ray of Frost", "Light", "Cure Wounds", "Healing Word", "Magic Missile",
+      "Shield", "Mage Armor", "Guiding Bolt", "Thunderwave", "Hunter's Mark",
+      "Hex"],
+    ["Scorching Ray", "Hold Person", "Prayer of Healing", "Moonbeam", "Cure Wounds",
+      "Magic Missile"],
+    ["Fireball", "Lightning Bolt", "Mass Healing Word"],
+    ["Fireball", "Hold Person", "Scorching Ray"],
+  ];
+
+  deliverAliShipmentsUpTo(tier: number): void {
+    const target = Math.max(1, Math.min(Town.ALI_SHIPMENTS.length, tier));
+    while (this.aliShipmentsDelivered < target) {
+      this.aliShipmentsDelivered++;
+      for (const spell of Town.ALI_SHIPMENTS[this.aliShipmentsDelivered - 1]) {
+        this.aliStock.set(spell, (this.aliStock.get(spell) ?? 0) + 1);
+        Town.noteStockPeak(this.aliStock, this.aliStockMax, spell);
+      }
+    }
+  }
+
+  /** Note a character's progress; may trigger a shipment. True if one arrived. */
+  noteBossesBeaten(bossesBeaten: number): boolean {
+    if (bossesBeaten <= this.townBossesBeaten) {
+      return false;
+    }
+    this.townBossesBeaten = bossesBeaten;
+    const before = this.shipmentsDelivered;
+    this.deliverShipmentsUpTo(1 + bossesBeaten);
+    this.deliverAliShipmentsUpTo(1 + bossesBeaten);
+    return this.shipmentsDelivered > before;
+  }
+
+  tierHint(character: Character): string {
+    const tier = Math.max(1, Math.min(Town.MAX_TIER, this.shipmentsDelivered));
+    return Town.TIER_HINTS[tier - 1].replaceAll("{name}", character.name);
+  }
+
+  // ------------------------------------------------------------------
+  // Lamp, wandering
+  // ------------------------------------------------------------------
+
+  /**
+   * Tiles Lamp drifts through, weighted: inn/square/alley most,
+   * streets/well/market often, gate and church porch rarely. The
+   * shop, bank, spell shop, and graveyard stay Lamp-free -- their
+   * keepers shoo him out, and even Lamp respects the graveyard.
+   * He never enters the dungeon.
+   */
+  private static readonly LAMP_TILES: Map<string, number> = new Map([
+    ["inn", 3], ["square", 3], ["alley", 3], ["well", 2], ["market", 2],
+    ["north-street", 2], ["south-street", 2], ["gate", 1], ["church", 1],
+  ]);
+
+  lampHere(tileId: string): boolean {
+    return this.alive(TownNpc.LAMP) && this.lampTileId === tileId;
+  }
+
+  /**
+   * One step of Lamp's random walk, called as the player moves and
+   * acts around town. Usually he stays put; sometimes he ambles to
+   * an adjacent Lamp tile and his mood rerolls. True if he moved.
+   */
+  wanderLamp(): boolean {
+    if (!this.alive(TownNpc.LAMP) || Rng.nextInt(100) >= 55) {
+      return false;
+    }
+    const options: TownMap.Tile[] = [];
+    for (const next of TownMap.exits(TownMap.byId(this.lampTileId)).values()) {
+      const weight = Town.LAMP_TILES.get(next.id) ?? 0;
+      for (let i = 0; i < weight; i++) {
+        options.push(next);
+      }
+    }
+    if (options.length === 0) {
+      return false;
+    }
+    this.lampTileId = options[Rng.nextInt(options.length)].id;
+    const mood = Rng.nextInt(100);
+    this.lampMood = mood < 30 ? 1 : mood < 50 ? 2 : 0;
+    return true;
+  }
+
+  /** How Lamp presents on this tile, for the tile description. */
+  lampPresenceLine(): string {
+    let where: string;
+    switch (this.lampTileId) {
+      case "well": where = "against the well"; break;
+      case "inn": where = "by the inn door, where the warm air spills out"; break;
+      case "alley": where = "among the alley crates"; break;
+      case "market": where = "under a market stall awning"; break;
+      case "church": where = "on the church steps"; break;
+      case "gate": where = "by the gatepost, watching the stairs"; break;
+      case "square": where = "on a square bench"; break;
+      default: where = "against a street wall"; break;
+    }
+    switch (this.lampMood) {
+      case 1:
+        return "Lamp the Drunk is asleep " + where + ", bottle cradled like a lute.";
+      case 2:
+        return "Lamp the Drunk is singing " + where
+          + ", cracked lute and all. It is almost in tune.";
+      default:
+        return "Lamp the Drunk is mumbling " + where
+          + ", mid-conversation with nobody. Opinion of you: "
+          + Town.opinionLabel(this.opinion(TownNpc.LAMP)) + ".";
+    }
+  }
+
+  /** Stock listings with quantity > 0, in shelf order. */
+  stockNames(): string[] {
+    const names: string[] = [];
+    for (const [name, quantity] of this.roseStock) {
+      if (quantity > 0) {
+        names.push(name);
+      }
+    }
+    return names;
+  }
+
+  stockQuantity(itemName: string): number {
+    return this.roseStock.get(itemName) ?? 0;
+  }
+
+  /** Every Rose listing ever stocked, sold-out ones included. */
+  stockListings(): string[] {
+    return [...this.roseStock.keys()];
+  }
+
+  private static noteStockPeak(stock: Map<string, number>,
+    peaks: Map<string, number>, name: string): void {
+    peaks.set(name, Math.max(peaks.get(name) ?? Number.MIN_SAFE_INTEGER,
+      stock.get(name) ?? 0));
+  }
+
+  /**
+   * "(7/10 in stock)" -- current over most-ever-held, so a listing
+   * reads as availability, never as a quantity handed over. Sold
+   * out says so: "(0/10 in stock -- sold out)".
+   */
+  stockNotation(itemName: string): string {
+    return Town.notation(this.stockQuantity(itemName),
+      this.roseStockMax.get(itemName) ?? this.stockQuantity(itemName));
+  }
+
+  /** Ali's scroll version of stockNotation. */
+  aliStockNotation(spellName: string): string {
+    const quantity = this.aliStock.get(spellName) ?? 0;
+    return Town.notation(quantity, this.aliStockMax.get(spellName) ?? quantity);
+  }
+
+  private static notation(quantity: number, peak: number): string {
+    const max = Math.max(peak, quantity);
+    return "(" + quantity + "/" + max + " in stock"
+      + (quantity <= 0 ? " -- sold out" : "") + ")";
+  }
+
+  /**
+   * Buy one of a stocked item. Real coins move purse -> till with
+   * accurate change; stock decrements. Returns a player message.
+   */
+  buyFromRose(character: Character, stockItem: Item): string {
+    if (!this.alive(TownNpc.ROSE)) {
+      return "The shop is empty. Rose is gone.";
+    }
+    if (this.stockQuantity(stockItem.name) < 1) {
+      return "\"Sold out, " + character.name + ". That was the last one there is.\"";
+    }
+    const price = this.buyPriceCopper(stockItem);
+    const purse = character.inventory.coins();
+    if (purse.totalCopper() < price) {
+      return "\"That's " + Money.describeCopper(price) + ", " + character.name
+        + ", and your purse says otherwise.\"";
+    }
+    const transaction = Coins.pay(purse, this.roseTill, price);
+    if (transaction == null) {
+      return "\"I can't make change for that, " + character.name
+        + ". Smaller coins, or see Elior about breaking them.\"";
+    }
+    character.inventory.setCoins(purse);
+    character.inventory.items.push(stockItem.copy());
+    this.roseStock.set(stockItem.name, (this.roseStock.get(stockItem.name) ?? 0) - 1);
+    let message = "You buy the " + stockItem.name + " for " + Money.describeCopper(price)
+      + ". " + transaction.describe("You hand over") + " Purse: "
+      + Money.describePurse(character.inventory) + ".";
+    // Buying is unrestricted; using it may not be. Rose says so.
+    if (!Proficiencies.canEquip(character.className(), stockItem)) {
+      message += " Rose raises an eyebrow. \"You know a " + character.className()
+        + " can't actually use that, " + character.name
+        + "? Your coin, your pack, your problem.\"";
+    }
+    return message;
+  }
+
+  /**
+   * Sell a backpack item to Rose. Paid in real coins from her till;
+   * the item joins her finite stock for the next character.
+   */
+  sellToRose(character: Character, item: Item): string {
+    if (!this.alive(TownNpc.ROSE)) {
+      return "The shop is empty. Rose is gone.";
+    }
+    if (!character.inventory.items.includes(item)) {
+      return "\"You'd have to unequip that first, " + character.name + ".\"";
+    }
+    const price = this.sellPriceCopper(item);
+    const purse = character.inventory.coins();
+    const transaction = Coins.payout(this.roseTill, purse, price);
+    if (transaction == null) {
+      return "\"My till can't cover that right now, " + character.name
+        + " -- not in coin I can actually hand you. Try me after someone buys something.\"";
+    }
+    character.inventory.setCoins(purse);
+    character.inventory.items.splice(character.inventory.items.indexOf(item), 1);
+    this.roseStock.set(item.name, (this.roseStock.get(item.name) ?? 0) + 1);
+    Town.noteStockPeak(this.roseStock, this.roseStockMax, item.name);
+    return "You sell the " + item.name + " for " + Money.describeCopper(price) + ". "
+      + transaction.describe("Rose pays") + " Purse: "
+      + Money.describePurse(character.inventory) + ".";
+  }
+
+  // ------------------------------------------------------------------
+  // History
+  // ------------------------------------------------------------------
+
+  /** Record a character arriving in town. True if the town knows this face. */
+  noteCharacterSeen(name: string): boolean {
+    const known = this.charactersSeen.includes(name);
+    if (!known) {
+      this.charactersSeen.push(name);
+    }
+    this.lastCharacterName = name;
+    return known;
+  }
+
+  noteDeath(name: string): void {
+    this.deaths++;
+    this.lastDeathName = name;
+    // Time passes while the next character is rolled up: wounds close.
+    for (const npc of TownNpc.values()) {
+      const state = this.state(npc);
+      if (state.alive) {
+        state.currentHp = npc.maxHp;
+        state.layOnHandsPool = -1;
+        state.smiteUses = -1;
+        state.greaterSmiteUses = -1;
+      }
+    }
+  }
+
+  /** A run ended (left the dungeon): NPCs rest and heal. */
+  noteRunEnded(): void {
+    for (const npc of TownNpc.values()) {
+      const state = this.state(npc);
+      if (state.alive) {
+        state.currentHp = npc.maxHp;
+        state.layOnHandsPool = -1;
+        state.smiteUses = -1;
+        state.greaterSmiteUses = -1;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Persistence: the Storage seam's town document
+  // ------------------------------------------------------------------
+
+  static load(): Town {
+    const text = Storage.current.readTown();
+    let town: Town;
+    if (text == null) {
+      town = new Town();
+    } else {
+      try {
+        town = Town.fromJson(text);
+      } catch (e) {
+        // Never silently wipe the town: keep the corrupt document.
+        Storage.current.backupCorrupt("town", "town.json", text);
+        console.error("town.json could not be read ("
+          + (e instanceof Error ? e.message : String(e))
+          + "); backed up to town.json.corrupt and a fresh town started.");
+        town = new Town();
+      }
+    }
+    town.syncNpcSheets();
+    return town;
+  }
+
+  /**
+   * Mirror Rose/Elior/Erika into npcs/town-<name>.npc. town.json
+   * stays authoritative for town services/state; these sheets are
+   * the registry copies every generated NPC gets.
+   */
+  syncNpcSheets(): void {
+    for (const npc of TownNpc.values()) {
+      const record = new NpcRegistry.Record();
+      record.id = "town-" + npc.name.toLowerCase();
+      record.origin = "town";
+      record.sheet = npc.toSheet();
+      const state = this.state(npc);
+      record.currentHp = state.currentHp;
+      record.opinion = state.opinion;
+      record.alive = state.alive;
+      switch (npc) {
+        case TownNpc.ROSE: record.coins = this.roseTill.copy(); break;
+        case TownNpc.ELIOR: record.coins = this.bankReserve.copy(); break;
+        case TownNpc.ERIKA: record.coins = this.innTill.copy(); break;
+        case TownNpc.ALI: record.coins = this.aliTill.copy(); break;
+        case TownNpc.MOUSEY: record.coins = this.churchTill.copy(); break;
+        case TownNpc.LAMP: record.coins = this.lampCoins.copy(); break;
+      }
+      const existing = NpcRegistry.byId(record.id);
+      if (existing != null) {
+        record.helped = existing.helped;
+        record.healed = existing.healed;
+        record.robbed = existing.robbed;
+        record.attacked = existing.attacked;
+        record.harmed = existing.harmed;
+        record.timesMet = existing.timesMet;
+        record.lastCharacter = existing.lastCharacter;
+      }
+      NpcRegistry.write(record);
+    }
+  }
+
+  save(): void {
+    Storage.current.writeTown(this.toJson());
+    this.syncNpcSheets();
+  }
+
+  toJson(): string {
+    const json: JsonObject = {};
+    json["version"] = Town.VERSION;
+    json["name"] = this.name;
+    const stock: JsonObject = {};
+    for (const [name, quantity] of this.roseStock) {
+      stock[name] = quantity;
+    }
+    json["rose_stock"] = stock;
+    const stockMax: JsonObject = {};
+    for (const [name, quantity] of this.roseStockMax) {
+      stockMax[name] = quantity;
+    }
+    json["rose_stock_max"] = stockMax;
+    json["rose_till"] = Town.coinsJson(this.roseTill);
+    json["shipments_delivered"] = this.shipmentsDelivered;
+    json["bank_account_open"] = this.bankAccountOpen;
+    json["bank_balance"] = Town.coinsJson(this.bankBalance);
+    json["bank_reserve"] = Town.coinsJson(this.bankReserve);
+    json["inn_storage"] = [...this.innStorage];
+    json["inn_till"] = Town.coinsJson(this.innTill);
+    const aliStockJson: JsonObject = {};
+    for (const [name, quantity] of this.aliStock) {
+      aliStockJson[name] = quantity;
+    }
+    json["ali_stock"] = aliStockJson;
+    const aliStockMaxJson: JsonObject = {};
+    for (const [name, quantity] of this.aliStockMax) {
+      aliStockMaxJson[name] = quantity;
+    }
+    json["ali_stock_max"] = aliStockMaxJson;
+    json["ali_till"] = Town.coinsJson(this.aliTill);
+    json["ali_shipments_delivered"] = this.aliShipmentsDelivered;
+    json["church_till"] = Town.coinsJson(this.churchTill);
+    json["lamp_tile"] = this.lampTileId;
+    json["lamp_mood"] = this.lampMood;
+    json["lamp_coins"] = Town.coinsJson(this.lampCoins);
+    json["lamp_gifts"] = this.lampGifts;
+    const npcsJson: JsonObject = {};
+    for (const npc of TownNpc.values()) {
+      const state = this.state(npc);
+      const npcJson: JsonObject = {};
+      npcJson["alive"] = state.alive;
+      npcJson["opinion"] = state.opinion;
+      npcJson["current_hp"] = state.currentHp;
+      npcJson["lay_on_hands_pool"] = state.layOnHandsPool;
+      npcJson["smite_uses"] = state.smiteUses;
+      npcJson["greater_smite_uses"] = state.greaterSmiteUses;
+      npcsJson[npc.name] = npcJson;
+    }
+    json["npcs"] = npcsJson;
+    const pools: JsonObject = {};
+    for (const [tileId, pool] of this.lootPools) {
+      const poolJson: JsonObject = {};
+      poolJson["items"] = [...pool.items];
+      poolJson["coins"] = Town.coinsJson(pool.coins);
+      pools[tileId] = poolJson;
+    }
+    json["loot_pools"] = pools;
+    json["characters_seen"] = [...this.charactersSeen];
+    json["last_character"] = this.lastCharacterName;
+    json["last_death"] = this.lastDeathName;
+    json["deaths"] = this.deaths;
+    json["town_bosses_beaten"] = this.townBossesBeaten;
+    json["gravestones"] = this.gravestones.map((stone) => {
+      const stoneJson: JsonObject = {};
+      stoneJson["name"] = stone.name;
+      stoneJson["epitaph"] = stone.epitaph;
+      stoneJson["memorial"] = stone.memorial;
+      return stoneJson;
+    });
+    return JSON.stringify(json, null, 2);
+  }
+
+  static fromJson(text: string): Town {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("town document is not a JSON object");
+    }
+    const json = parsed as JsonObject;
+    const town = new Town();
+    // Migration: towns saved before names existed get one on first
+    // load and keep it forever after (saved back on next save).
+    town.name = typeof json["name"] === "string" && (json["name"] as string).trim() !== ""
+      ? json["name"] as string : TownName.generate();
+    town.roseStock.clear();
+    const stock = Town.reqObject(json, "rose_stock");
+    for (const [name, quantity] of Object.entries(stock)) {
+      town.roseStock.set(name, Town.asInt(quantity, "rose_stock." + name));
+    }
+    town.roseTill = Town.coinsFromJson(Town.optObject(json, "rose_till"));
+    town.shipmentsDelivered = Town.reqInt(json, "shipments_delivered");
+    town.roseStockMax.clear();
+    if ("rose_stock_max" in json) {
+      for (const [name, quantity] of Object.entries(Town.reqObject(json, "rose_stock_max"))) {
+        town.roseStockMax.set(name, Town.asInt(quantity, "rose_stock_max." + name));
+      }
+    } else {
+      // Pre-notation save: rebuild peaks from every shipment the
+      // town has received, so "(3/10 in stock)" keeps its 10.
+      for (let tier = 0; tier < Math.min(town.shipmentsDelivered, Town.SHIPMENTS.length); tier++) {
+        for (const entry of Town.SHIPMENTS[tier]) {
+          town.roseStockMax.set(entry[0],
+            (town.roseStockMax.get(entry[0]) ?? 0) + entry[1]);
+        }
+      }
+    }
+    for (const name of town.roseStock.keys()) {
+      Town.noteStockPeak(town.roseStock, town.roseStockMax, name);
+    }
+    town.bankAccountOpen = Town.reqBool(json, "bank_account_open");
+    town.bankBalance = Town.coinsFromJson(Town.optObject(json, "bank_balance"));
+    town.bankReserve = Town.coinsFromJson(Town.optObject(json, "bank_reserve"));
+    town.innStorage.length = 0;
+    for (const element of Town.reqArray(json, "inn_storage")) {
+      town.innStorage.push(Town.asString(element, "inn_storage"));
+    }
+    town.innTill = Town.coinsFromJson(Town.optObject(json, "inn_till"));
+    if ("ali_stock" in json) {
+      town.aliStock.clear();
+      for (const [name, quantity] of Object.entries(Town.reqObject(json, "ali_stock"))) {
+        town.aliStock.set(name, Town.asInt(quantity, "ali_stock." + name));
+      }
+      town.aliTill = Town.coinsFromJson(Town.optObject(json, "ali_till"));
+      town.aliShipmentsDelivered = "ali_shipments_delivered" in json
+        ? Town.reqInt(json, "ali_shipments_delivered") : 1;
+      town.churchTill = Town.coinsFromJson(Town.optObject(json, "church_till"));
+      town.aliStockMax.clear();
+      if ("ali_stock_max" in json) {
+        for (const [name, quantity] of Object.entries(Town.reqObject(json, "ali_stock_max"))) {
+          town.aliStockMax.set(name, Town.asInt(quantity, "ali_stock_max." + name));
+        }
+      } else {
+        for (let tier = 0; tier < Math.min(town.aliShipmentsDelivered,
+          Town.ALI_SHIPMENTS.length); tier++) {
+          for (const spell of Town.ALI_SHIPMENTS[tier]) {
+            town.aliStockMax.set(spell, (town.aliStockMax.get(spell) ?? 0) + 1);
+          }
+        }
+      }
+      for (const spell of town.aliStock.keys()) {
+        Town.noteStockPeak(town.aliStock, town.aliStockMax, spell);
+      }
+    }
+    if ("lamp_tile" in json) {
+      town.lampTileId = Town.reqString(json, "lamp_tile");
+      town.lampMood = "lamp_mood" in json ? Town.reqInt(json, "lamp_mood") : 0;
+      if ("lamp_coins" in json) {
+        town.lampCoins = Town.coinsFromJson(Town.optObject(json, "lamp_coins"));
+      }
+      town.lampGifts = "lamp_gifts" in json ? Town.reqInt(json, "lamp_gifts") : 0;
+    }
+    const npcsJson = Town.reqObject(json, "npcs");
+    for (const npc of TownNpc.values()) {
+      const npcJson = Town.optObject(npcsJson, npc.name);
+      if (npcJson == null) {
+        continue;
+      }
+      const state = town.state(npc);
+      state.alive = Town.reqBool(npcJson, "alive");
+      state.opinion = Town.reqInt(npcJson, "opinion");
+      // Clamp to the (possibly rebalanced) maximum; a v1 Erika
+      // at 60 HP becomes a 44 HP paladin, not a 60 HP one.
+      state.currentHp = Math.min(Town.reqInt(npcJson, "current_hp"), npc.maxHp);
+      state.layOnHandsPool = Town.getOrMinusOne(npcJson, "lay_on_hands_pool");
+      state.smiteUses = Town.getOrMinusOne(npcJson, "smite_uses");
+      state.greaterSmiteUses = Town.getOrMinusOne(npcJson, "greater_smite_uses");
+    }
+    town.lootPools.clear();
+    if ("loot_pools" in json) {
+      const pools = Town.reqObject(json, "loot_pools");
+      for (const [tileId, value] of Object.entries(pools)) {
+        const pool = new LootPool();
+        if (value == null || typeof value !== "object" || Array.isArray(value)) {
+          throw new Error("loot_pools." + tileId + " is not an object");
+        }
+        const poolJson = value as JsonObject;
+        for (const element of Town.reqArray(poolJson, "items")) {
+          pool.items.push(Town.asString(element, "loot_pools." + tileId + ".items"));
+        }
+        pool.coins = Town.coinsFromJson(Town.optObject(poolJson, "coins"));
+        town.lootPools.set(tileId, pool);
+      }
+    }
+    town.charactersSeen.length = 0;
+    for (const element of Town.reqArray(json, "characters_seen")) {
+      town.charactersSeen.push(Town.asString(element, "characters_seen"));
+    }
+    town.lastCharacterName = Town.reqString(json, "last_character");
+    town.lastDeathName = Town.reqString(json, "last_death");
+    town.deaths = Town.reqInt(json, "deaths");
+    town.townBossesBeaten = Town.reqInt(json, "town_bosses_beaten");
+    if (Array.isArray(json["gravestones"])) {
+      town.gravestones.length = 0;
+      for (const element of json["gravestones"] as unknown[]) {
+        if (element == null || typeof element !== "object" || Array.isArray(element)) {
+          throw new Error("gravestones entry is not an object");
+        }
+        const stoneJson = element as JsonObject;
+        town.gravestones.push(new Gravestone(
+          Town.reqString(stoneJson, "name"),
+          Town.reqString(stoneJson, "epitaph"),
+          "memorial" in stoneJson && Town.reqBool(stoneJson, "memorial")));
+      }
+    }
+    return town;
+  }
+
+  static coinsJson(coins: Coins): JsonObject {
+    const json: JsonObject = {};
+    json["copper"] = coins.get(Coins.CP);
+    json["silver"] = coins.get(Coins.SP);
+    json["electrum"] = coins.get(Coins.EP);
+    json["gold"] = coins.get(Coins.GP);
+    json["platinum"] = coins.get(Coins.PP);
+    return json;
+  }
+
+  static coinsFromJson(json: JsonObject | null): Coins {
+    if (json == null) {
+      return new Coins();
+    }
+    return new Coins(Town.getOrZero(json, "copper"), Town.getOrZero(json, "silver"),
+      Town.getOrZero(json, "electrum"), Town.getOrZero(json, "gold"),
+      Town.getOrZero(json, "platinum"));
+  }
+
+  private static getOrMinusOne(json: JsonObject, key: string): number {
+    return key in json ? Town.asInt(json[key], key) : -1;
+  }
+
+  private static getOrZero(json: JsonObject, key: string): number {
+    return key in json ? Town.asInt(json[key], key) : 0;
+  }
+
+  // Gson getAsInt/getAsBoolean/getAsString/getAsJsonObject throw on
+  // missing or wrong-typed required fields; mirror that so a corrupt
+  // document takes the backup path instead of half-loading.
+  private static asInt(value: unknown, key: string): number {
+    if (typeof value === "number") {
+      return Math.trunc(value);
+    }
+    if (typeof value === "string" && /^-?\d+$/.test(value.trim())) {
+      return parseInt(value.trim(), 10);
+    }
+    throw new Error("town document field " + key + " is not an integer");
+  }
+
+  private static asString(value: unknown, key: string): string {
+    if (typeof value === "string") {
+      return value;
+    }
+    if (typeof value === "number" || typeof value === "boolean") {
+      return String(value);
+    }
+    throw new Error("town document field " + key + " is not a string");
+  }
+
+  private static reqInt(json: JsonObject, key: string): number {
+    if (!(key in json)) {
+      throw new Error("town document is missing " + key);
+    }
+    return Town.asInt(json[key], key);
+  }
+
+  private static reqBool(json: JsonObject, key: string): boolean {
+    if (!(key in json)) {
+      throw new Error("town document is missing " + key);
+    }
+    const value = json[key];
+    if (typeof value === "boolean") {
+      return value;
+    }
+    if (typeof value === "string") {
+      return value.toLowerCase() === "true";
+    }
+    throw new Error("town document field " + key + " is not a boolean");
+  }
+
+  private static reqString(json: JsonObject, key: string): string {
+    if (!(key in json)) {
+      throw new Error("town document is missing " + key);
+    }
+    return Town.asString(json[key], key);
+  }
+
+  private static reqObject(json: JsonObject, key: string): JsonObject {
+    const value = Town.optObject(json, key);
+    if (value == null) {
+      throw new Error("town document is missing " + key);
+    }
+    return value;
+  }
+
+  private static optObject(json: JsonObject, key: string): JsonObject | null {
+    const value = json[key];
+    if (value == null) {
+      return null;
+    }
+    if (typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("town document field " + key + " is not an object");
+    }
+    return value as JsonObject;
+  }
+
+  private static reqArray(json: JsonObject, key: string): unknown[] {
+    const value = json[key];
+    if (!Array.isArray(value)) {
+      throw new Error("town document field " + key + " is not an array");
+    }
+    return value as unknown[];
+  }
+
+  /** Resolve a stocked item name to the catalog item, or null. */
+  static catalogItem(name: string): Item | null {
+    return Items.byName(name);
+  }
+}
+
+// Java nested-type spellings for importers:
+// Town.LootPool, Town.NpcState, Town.Gravestone
+export namespace Town {
+  export type LootPool = import("./Town.js").LootPool;
+  export type NpcState = import("./Town.js").NpcState;
+  export type Gravestone = import("./Town.js").Gravestone;
+}

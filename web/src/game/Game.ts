@@ -1,0 +1,3719 @@
+import { RPGGame } from "../RPGGame.js";
+import { Character } from "./character/Character.js";
+import { Coins } from "./character/Coins.js";
+import { Inventory } from "./character/Inventory.js";
+import { Money } from "./character/Money.js";
+import { Alignments } from "./character/alignment/Alignments.js";
+import { Classes } from "./character/classes/Classes.js";
+import { Proficiencies } from "./character/classes/Proficiencies.js";
+import { Languages } from "./character/language/Languages.js";
+import { Races } from "./character/race/Races.js";
+import { Gods } from "./character/religion/Gods.js";
+import { Core } from "./character/stats/Core.js";
+import { StatAssignment } from "./creation/StatAssignment.js";
+import { Direction } from "./dungeon/Direction.js";
+import { Dungeon } from "./dungeon/Dungeon.js";
+import { Exploration } from "./dungeon/Exploration.js";
+import { Enemies } from "./enemies/Enemies.js";
+import { Enemy } from "./enemies/Enemy.js";
+import { Item } from "./items/Item.js";
+import { Items } from "./items/Items.js";
+import { Spells } from "./magic/Spells.js";
+import { NpcRegistry } from "./npc/NpcRegistry.js";
+import { Town } from "./town/Town.js";
+import { TownDialogue } from "./town/TownDialogue.js";
+import { TownMap } from "./town/TownMap.js";
+import { TownNpc } from "./town/TownNpc.js";
+import { Combat } from "./Combat.js";
+import { Examine } from "./Examine.js";
+import { SettingsMenu } from "./SettingsMenu.js";
+import { DynamicText } from "../util/DynamicText.js";
+import type { GameIO } from "../util/GameIO.js";
+import { Rng } from "../util/Rng.js";
+import { Style } from "../util/Style.js";
+import { Typewriter } from "../util/Typewriter.js";
+import { Load } from "../util/savegame/Load.js";
+import { RunSave } from "../util/savegame/RunSave.js";
+import { Save } from "../util/savegame/Save.js";
+import { Storage } from "../util/savegame/SaveStorage.js";
+import type { SaveStorage } from "../util/savegame/SaveStorage.js";
+
+/** Java Integer.parseInt: the whole string must be an integer. */
+function parseIntStrict(text: string): number {
+	if (!/^[+-]?\d+$/.test(text)) {
+		throw new Error("NumberFormatException: " + text);
+	}
+	return parseInt(text, 10);
+}
+
+/** Java List.remove(value): remove the first equal element, if any. */
+function removeValue<T>(list: T[], value: T): boolean {
+	const index = list.indexOf(value);
+	if (index < 0) {
+		return false;
+	}
+	list.splice(index, 1);
+	return true;
+}
+
+/**
+ * Game flow: title (new / load), then the town loop -- merchant, equip,
+ * enter the dungeon, save & quit. A character with a run in progress
+ * is offered resume; abandoning it is permadeath (no free escape with
+ * the loot). Combat-test mode keeps the original spawn-any-enemy
+ * loop with its test loadout.
+ *
+ * All input comes through GameIO and all output through Typewriter,
+ * which is what makes the web front end possible. Save slots are
+ * character names here (the Java Path list); documents live behind
+ * Storage.current.
+ */
+export class Game {
+	private io: GameIO;
+	private saves: string[];
+	private combatTestMode: boolean;
+	character!: Character;
+	/** The persistent town (town.json): Rose, Elior, Erika, and history. */
+	private townCache: Town | null = null;
+	/** Whether the town already knew this character's face on arrival. */
+	private knownFace = false;
+	private greetedCharacter: string = "";
+
+
+
+	constructor(io: GameIO, saves: string[], combatTestMode = false) {
+		this.io = io;
+		this.saves = [...saves];
+		this.combatTestMode = combatTestMode;
+	}
+
+	/** Tap-button hints for the web front end; text input always works. */
+	private setActions(actions: string[]): void {
+		this.io.setActions?.(actions);
+	}
+
+	private async readLine(): Promise<string | null> {
+		return this.io.readLine();
+	}
+
+	/**
+	 * Scene flow: result stays readable until Enter, then clear.
+	 * Skipped entirely for piped/scripted input. False on EOF.
+	 */
+	private async pauseAndClear(): Promise<boolean> {
+		if (!(this.io.interactive?.() ?? true))
+		{
+			return true;
+		}
+		await Typewriter.Type("\nPress Enter to continue...", Style.COMMAND);
+		if (await this.readLine() === null)
+		{
+			return false;
+		}
+		this.io.clearScreen();
+		return true;
+	}
+
+	public async StartGame(): Promise<void> {
+		await Typewriter.Type("Hello, and welcome to " + RPGGame.GAME_NAME);
+		await Typewriter.Type(RPGGame.GAME_NAME + " is a fantasy RPG dungeon crawler.");
+		// The title screen clears immediately; let the welcome be read.
+		if (!await this.pauseAndClear())
+		{
+			return;
+		}
+		while (true)
+		{
+			if (!await this.titleScreen())
+			{
+				return;
+			}
+			if (this.combatTestMode)
+			{
+				await this.CombatTest();
+				return;
+			}
+			if (await this.resumeOrAbandon())
+			{
+				await this.townLoop();
+			}
+			// Back to title after save & quit, permadeath, or abandoning.
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// Title
+	// ------------------------------------------------------------------
+
+	/** True when a character is ready; false to exit. */
+	private async titleScreen(): Promise<boolean> {
+		this.io.clearScreen();
+		this.io.setTitle("RPG " + RPGGame.VERSION);
+		await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
+		if (this.saves.length !== 0)
+		{
+			await Typewriter.Type("Saved characters: " + this.saveNames());
+		}
+		await Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
+		this.setActions(["new", "load", "manage saves", "settings", "quit"]);
+		while (true)
+		{
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				return false;
+			}
+			let choice: string = input.trim().toLowerCase();
+			if (choice === "quit" || choice === "exit" || choice === "q")
+			{
+				return false;
+			}
+			if (choice === "new" || choice === "new character" || choice === "create")
+			{
+				return await this.GenerateCharacter();
+			}
+			if (SettingsMenu.isSettingsCommand(choice))
+			{
+				if (!await SettingsMenu.open(this.io, choice))
+				{
+					return false;
+				}
+				this.io.clearScreen();
+				await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
+				if (this.saves.length !== 0)
+				{
+					await Typewriter.Type("Saved characters: " + this.saveNames());
+				}
+				await Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
+		this.setActions(["new", "load", "manage saves", "settings", "quit"]);
+				continue;
+			}
+			if (choice === "manage saves" || choice === "manage"
+					|| choice === "saves")
+			{
+				if (!await this.manageSavesMenu())
+				{
+					return false;
+				}
+				this.io.clearScreen();
+				await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
+				if (this.saves.length !== 0)
+				{
+					await Typewriter.Type("Saved characters: " + this.saveNames());
+				}
+				await Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
+		this.setActions(["new", "load", "manage saves", "settings", "quit"]);
+				continue;
+			}
+			if (choice === "load")
+			{
+				if (this.saves.length === 0)
+				{
+					await Typewriter.Type("No saved characters yet. Type 'new' to create one.");
+					continue;
+				}
+				await Typewriter.Type("Which character? " + this.saveNames());
+				let name: string | null = await this.readLine();
+				if (name === null)
+				{
+					return false;
+				}
+				if (await this.loadByName(name.trim()))
+				{
+					return true;
+				}
+				await Typewriter.Type("No save by that name. [new / load / manage saves / settings / quit]");
+				continue;
+			}
+			if (await this.loadByName(input.trim()))
+			{
+				return true;
+			}
+			await Typewriter.Type("Type 'new' to create a character, 'load' to load one, "
+					+ "'manage saves' to delete saves, 'settings', or 'quit'.");
+		}
+	}
+
+
+	// ------------------------------------------------------------------
+	// Manage saves (title screen): delete characters, clear dungeon
+	// runs, reset the persistent town. Every destructive action warns
+	// exactly what is lost, requires confirmation, and can be
+	// cancelled. Storage goes through SaveStorage so the web port can
+	// offer the same menu over browser storage.
+	// ------------------------------------------------------------------
+
+	/** False only on EOF (exit the game). */
+	private async manageSavesMenu(): Promise<boolean> {
+		let storage: SaveStorage = Storage.current;
+		while (true)
+		{
+			this.io.clearScreen();
+			await Typewriter.Type("\n=== Manage saves ===", Style.TITLE);
+			let names: string[] = storage.characterNames();
+			await Typewriter.Type("Characters: " + (names.length === 0 ? "none" : names.join(", ")));
+			let runs: string[] = storage.charactersWithRuns();
+			await Typewriter.Type("Dungeon runs in progress: "
+					+ (runs.length === 0 ? "none" : runs.join(", ")));
+			await Typewriter.Type("Persistent town: " + (storage.townExists() ? "saved" : "not saved yet"));
+			await Typewriter.Type("NPC registry (npcs/ sheets): " + storage.npcRegistryCount() + " NPC(s)");
+			await Typewriter.Type("[delete character / clear dungeon / reset town / clear npc registry / back]",
+					Style.COMMAND);
+			this.setActions(["delete character", "clear dungeon", "reset town", "clear npc registry", "back"]);
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				return false;
+			}
+			let choice: string = input.trim().toLowerCase();
+			if (choice === "back" || choice === "cancel" || choice === "done")
+			{
+				return true;
+			}
+			let keepGoing: boolean;
+			if (choice.startsWith("delete"))
+			{
+				keepGoing = await this.deleteCharacterMenu(storage, names);
+			} else if (choice.startsWith("clear"))
+			{
+				keepGoing = await this.clearDungeonMenu(storage, runs);
+			} else if (choice.includes("npc") || choice.includes("registry"))
+			{
+				keepGoing = await this.clearNpcRegistryMenu(storage);
+			} else if (choice.startsWith("reset"))
+			{
+				keepGoing = await this.resetTownMenu(storage);
+			} else
+			{
+				await Typewriter.Type("Try: delete character, clear dungeon, reset town, "
+						+ "clear npc registry, or back.",
+						Style.WARNING);
+				keepGoing = true;
+			}
+			if (!keepGoing)
+			{
+				return false;
+			}
+			if (!await this.pauseAndClear())
+			{
+				return false;
+			}
+		}
+	}
+
+	/** Pick a name from a list by typing it or its number; null = cancel. */
+	private async pickName(names: string[], prompt: string): Promise<string | null> {
+		for (let i = 0; i < names.length; i++)
+		{
+			await Typewriter.Type("  " + (i + 1) + ". " + names[i]);
+		}
+		await Typewriter.Type(prompt + " (or 'cancel')", Style.COMMAND);
+		let input: string | null = await this.readLine();
+		if (input === null)
+		{
+			return null;
+		}
+		let text: string = input.trim();
+		if (text.toLowerCase() === ("cancel").toLowerCase() || text.length === 0)
+		{
+			return null;
+		}
+		try
+		{
+			let index: number = parseIntStrict(text) - 1;
+			if (index >= 0 && index < names.length)
+			{
+				return names[index];
+			}
+		} catch
+		{
+			for (const name of names)
+			{
+				if (name.toLowerCase() === (text).toLowerCase())
+				{
+					return name;
+				}
+			}
+		}
+		await Typewriter.Type("No save by that name. Nothing changed.", Style.WARNING);
+		return null;
+	}
+
+	private async deleteCharacterMenu(storage: SaveStorage, names: string[]): Promise<boolean> {
+		if (names.length === 0)
+		{
+			await Typewriter.Type("No characters to delete.");
+			return true;
+		}
+		let name: string | null = await this.pickName(names, "Delete which character?");
+		if (name === null)
+		{
+			await Typewriter.Type("Cancelled. Nothing deleted.");
+			return true;
+		}
+		await Typewriter.Type("\nWARNING: this permanently deletes " + name
+				+ " -- the character, everything they carry, and any dungeon run in "
+				+ "progress. The town (bank, inn storage, Rose's stock) is NOT affected. "
+				+ "This cannot be undone.", Style.WARNING);
+		await Typewriter.Type("Type the character's name to confirm, or 'cancel':", Style.COMMAND);
+		let confirm: string | null = await this.readLine();
+		if (confirm === null)
+		{
+			return false;
+		}
+		if (confirm.trim().toLowerCase() !== (name).toLowerCase())
+		{
+			await Typewriter.Type("Cancelled. " + name + " is safe.");
+			return true;
+		}
+		let deleted: boolean = storage.deleteCharacter(name);
+		this.saves = this.saves.filter(save => save.toLowerCase() !== name.toLowerCase());
+		await Typewriter.Type(deleted ? name + " deleted." : "Could not delete " + name + ".",
+				Style.WARNING);
+		return true;
+	}
+
+	private async clearDungeonMenu(storage: SaveStorage, runs: string[]): Promise<boolean> {
+		if (runs.length === 0)
+		{
+			await Typewriter.Type("No dungeon runs in progress to clear.");
+			return true;
+		}
+		let options: string[] = [...runs];
+		options.push("ALL runs");
+		let pick: string | null = await this.pickName(options, "Clear which dungeon run?");
+		if (pick === null)
+		{
+			await Typewriter.Type("Cancelled. Nothing cleared.");
+			return true;
+		}
+		let all: boolean = pick === "ALL runs";
+		await Typewriter.Type("\nWARNING: this clears "
+				+ (all ? "every dungeon run in progress" : pick + "'s dungeon run")
+				+ ". The character(s) stay, exactly as last saved in town, but everything "
+				+ "found since entering the dungeon is lost. This cannot be undone.",
+				Style.WARNING);
+		await Typewriter.Type("Type 'yes' to confirm, or 'cancel':", Style.COMMAND);
+		let confirm: string | null = await this.readLine();
+		if (confirm === null)
+		{
+			return false;
+		}
+		if (confirm.trim().toLowerCase() !== ("yes").toLowerCase())
+		{
+			await Typewriter.Type("Cancelled. Nothing cleared.");
+			return true;
+		}
+		if (all)
+		{
+			await Typewriter.Type("Cleared " + storage.clearAllRuns() + " dungeon run(s).",
+					Style.WARNING);
+		} else
+		{
+			await Typewriter.Type(storage.clearRun(pick) ? pick + "'s run cleared."
+					: "No run found for " + pick + ".", Style.WARNING);
+		}
+		return true;
+	}
+
+	private async resetTownMenu(storage: SaveStorage): Promise<boolean> {
+		if (!storage.townExists())
+		{
+			await Typewriter.Type("No town save yet -- nothing to reset.");
+			return true;
+		}
+		await Typewriter.Type("\nWARNING: this resets the persistent town completely. Rose's "
+				+ "stock and till, Elior's bank account and balance, Erika's inn storage, "
+				+ "NPC opinions, loot pools, town history, and graveyard memorials all " + "reset -- and any NPC who "
+				+ "died comes back. Characters and dungeon runs are NOT affected. "
+				+ "This cannot be undone.", Style.WARNING);
+		await Typewriter.Type("Type 'reset town' to confirm, or 'cancel':", Style.COMMAND);
+		let confirm: string | null = await this.readLine();
+		if (confirm === null)
+		{
+			return false;
+		}
+		if (confirm.trim().toLowerCase() !== ("reset town").toLowerCase())
+		{
+			await Typewriter.Type("Cancelled. The town remembers everything, as usual.");
+			return true;
+		}
+		let reset: boolean = storage.resetTown();
+		this.townCache = null;
+		this.greetedCharacter = "";
+		await Typewriter.Type(reset ? "Town reset. Rose, Elior, and Erika are... themselves again."
+				: "Could not reset the town.", Style.WARNING);
+		return true;
+	}
+
+	private async clearNpcRegistryMenu(storage: SaveStorage): Promise<boolean> {
+		let count: number = storage.npcRegistryCount();
+		if (count === 0)
+		{
+			await Typewriter.Type("NPC registry is empty -- no sheets to clear.");
+			return true;
+		}
+		await Typewriter.Type("\nWARNING: this deletes every NPC sheet in npcs/ (" + count
+				+ " NPC(s)). Dungeon NPCs will be forgotten and never return; their opinions "
+				+ "and history are gone. Rose, Elior, and Erika's sheets are recreated from "
+				+ "town.json on next town load/save -- clearing the registry does NOT reset "
+				+ "the town, its stock, bank, or inn storage. Characters and runs are NOT "
+				+ "affected. This cannot be undone.", Style.WARNING);
+		await Typewriter.Type("Type 'clear npc registry' to confirm, or 'cancel':", Style.COMMAND);
+		let confirm: string | null = await this.readLine();
+		if (confirm === null)
+		{
+			return false;
+		}
+		if (confirm.trim().toLowerCase() !== ("clear npc registry").toLowerCase())
+		{
+			await Typewriter.Type("Cancelled. Everyone remembers everything, as usual.");
+			return true;
+		}
+		await Typewriter.Type("Cleared " + storage.clearNpcRegistry() + " NPC sheet(s).",
+				Style.WARNING);
+		return true;
+	}
+
+	private saveNames(): string {
+		let names: string[] = [];
+		for (const save of this.saves)
+		{
+			names.push(save);
+		}
+		return names.join(", ");
+	}
+
+	private async loadByName(name: string): Promise<boolean> {
+		for (const save of this.saves)
+		{
+			if (save.toLowerCase() === name.toLowerCase())
+			{
+				let loaded: Character | null = await Load.read(save);
+				if (loaded === null)
+				{
+					return false;
+				}
+				this.character = loaded;
+				await Typewriter.Type("\nWelcome back, " + this.character.name + ".");
+				for (const notice of this.character.loadNotices)
+				{
+					await Typewriter.Type(notice, Style.WARNING);
+				}
+				this.character.loadNotices.length = 0;
+				this.character.recalculateAC();
+				// Welcome-back + notices stay readable before town clears.
+				await this.pauseAndClear();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private async saveCharacter(): Promise<void> {
+		await Save.write(this.character, this.character.name);
+		await this.refreshSaves(this.character.name);
+	}
+
+	private async refreshSaves(name: string): Promise<void> {
+		for (const save of this.saves)
+		{
+			if (save === name)
+			{
+				return;
+			}
+		}
+		this.saves.push(name);
+	}
+
+	// ------------------------------------------------------------------
+	// Resume / abandon / permadeath
+	// ------------------------------------------------------------------
+
+	/** True to continue into town; false back to title. */
+	private async resumeOrAbandon(): Promise<boolean> {
+		if (!await RunSave.runExists(this.character.name))
+		{
+			return true;
+		}
+		let run: RunSave | null = await RunSave.read(this.character.name);
+		if (run === null)
+		{
+			await Typewriter.Type("Your saved run could not be read and has been cleared.");
+			await RunSave.deleteRun(this.character.name);
+			await this.pauseAndClear();
+			return true;
+		}
+		await Typewriter.Type("\n" + this.character.name + " is mid-run on floor " + run.floor
+				+ " of the dungeon. [resume / abandon]");
+		while (true)
+		{
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				return false;
+			}
+			let choice: string = input.trim().toLowerCase();
+			if (choice.startsWith("resume") || choice === "r" || choice === "yes")
+			{
+				this.character = run.character;
+				for (const notice of this.character.loadNotices)
+				{
+					await Typewriter.Type(notice, Style.WARNING);
+				}
+				let hadNotices: boolean = this.character.loadNotices.length !== 0;
+				this.character.loadNotices.length = 0;
+				if (hadNotices)
+				{
+					await this.pauseAndClear();
+				}
+				let result: Exploration.Result = await new Exploration(this.io, this.character, run.dungeon,
+						run.currentRoomId, run.previousRoomId, run.bossDefeated, run.enteredFrom).run();
+				return await this.afterRun(result);
+			}
+			if (choice.startsWith("abandon"))
+			{
+				await Typewriter.Type("Abandoning the run means " + this.character.name
+						+ " never comes back. This deletes the character forever. [yes / no]");
+				let confirm: string | null = await this.readLine();
+				if (confirm !== null && confirm.trim().toLowerCase() === ("yes").toLowerCase())
+				{
+					await this.permadeath(" never returned from the dungeon.");
+					return false;
+				}
+				await Typewriter.Type("Then resume, when you're ready. [resume / abandon]");
+				continue;
+			}
+			await Typewriter.Type("[resume / abandon]");
+			this.setActions(["resume", "abandon"]);
+		}
+	}
+
+	/** Handle a finished run. True = back to town, false = to title. */
+	private async afterRun(result: Exploration.Result): Promise<boolean> {
+		switch (result)
+		{
+		case Exploration.Result.LEFT:
+			await this.saveCharacter();
+			await RunSave.deleteRun(this.character.name);
+			let shipment: boolean = this.town().noteBossesBeaten(this.character.bossesBeaten);
+			this.town().noteRunEnded();
+			await this.town().save();
+			await Typewriter.Type("\nYou emerge into daylight at " + this.character.health.current
+					+ "/" + this.character.health.max + " HP -- no free patch-up. "
+					+ "Mousey's church (east of the market) heals for a small sum; "
+					+ "inn rest restores slots/pool. Loot banked and character saved. "
+					+ (this.town().alive(TownNpc.ROSE) ? "Rose is already eyeing your pack."
+							: "The town is quieter than you left it."),
+					Style.XP);
+			if (shipment && this.town().alive(TownNpc.ROSE))
+			{
+				await Typewriter.Type("A shipment has arrived at Rose's shop -- new stock on the shelves.",
+						Style.ITEM);
+			}
+			// Emerge text stays readable before the town tile clears it.
+			await this.pauseAndClear();
+			return true;
+		case Exploration.Result.DIED:
+			await this.permadeath(" has died in the dungeon.");
+			return false;
+		default:
+			// Quit saved mid-run: back to title, run resumes later.
+			return false;
+		}
+	}
+
+	private async permadeath(fate: string): Promise<void> {
+		let name: string = this.character.name;
+		// The town persists: it remembers the death, and everything
+		// stored with Elior and Erika stays stored.
+		this.town().noteDeath(name);
+		let cause: string = this.character.deathCause === null
+				|| this.character.deathCause.trim().length === 0 ? fate.trim()
+						: "Killed by " + this.character.deathCause + ".";
+		this.town().addMemorial(name, "Level " + this.character.level + " "
+				+ (this.character.race === null ? "" : this.character.race.name + " ")
+				+ this.character.className() + ". " + cause + " Deepest floor "
+				+ Math.max(1, this.character.deepestFloor) + ", "
+				+ this.character.bossesBeaten + " boss"
+				+ (this.character.bossesBeaten === 1 ? "" : "es") + " beaten.");
+		await this.town().save();
+		await RunSave.deleteCharacterAndRun(name);
+		this.saves = this.saves.filter(save => save !== name);
+		await Typewriter.Type("\n*** GAME OVER ***", Style.ENEMY);
+		await Typewriter.Type(name + fate);
+		if (this.character.deathCause !== null && this.character.deathCause.trim().length !== 0)
+		{
+			await Typewriter.Type("Killed by " + this.character.deathCause + ".");
+		}
+		await Typewriter.Type(name + " was level " + this.character.level + ", reached floor "
+				+ Math.max(1, this.character.deepestFloor) + ", and beat "
+				+ this.character.bossesBeaten + " boss"
+				+ (this.character.bossesBeaten === 1 ? "" : "es") + ".");
+		await Typewriter.Type("Death is permanent: the character and everything they carried "
+				+ "are gone. " + name + " is buried in the " + this.town().name
+				+ " church graveyard, under a fresh stone.");
+		// Let them read it. Interactive only -- piped/scripted input
+		// skips like every other pause, and this is the single pause
+		// on every death path (combat returns straight here).
+		await this.pauseAndClear();
+	}
+
+	// ------------------------------------------------------------------
+	// Town
+	// ------------------------------------------------------------------
+
+	private town(): Town {
+		if (this.townCache === null)
+		{
+			this.townCache = Town.load();
+		}
+		return this.townCache;
+	}
+
+	private currentTile(): TownMap.Tile {
+		return TownMap.byId(this.character.townTile);
+	}
+
+	/**
+	 * Describe a town tile at its dynamic-text tier: first visit at
+	 * base speed, repeat visits faster, looked-around/examined
+	 * tiles fastest (the expanded description is the big one).
+	 * Familiarity is per character on the .char save.
+	 */
+	private async describeTile(tile: TownMap.Tile, enteredFrom: Direction | null, full: boolean): Promise<void> {
+		let tier: DynamicText.Tier = DynamicText.townTier(
+				this.character.visitedTiles.includes(tile.id),
+				this.character.lookedTiles.includes(tile.id),
+				this.character.examinedTiles.includes(tile.id));
+		if (!this.character.visitedTiles.includes(tile.id))
+		{
+			this.character.visitedTiles.push(tile.id);
+			await this.saveCharacter();
+		}
+		await Typewriter.pushDelay(DynamicText.delayMs(tier));
+		try
+		{
+			await this.describeTileBody(tile, enteredFrom, full);
+		} finally
+		{
+			await Typewriter.popDelay();
+		}
+	}
+
+	private async describeTileBody(tile: TownMap.Tile, enteredFrom: Direction | null, full: boolean): Promise<void> {
+		this.io.setTitle("RPG " + RPGGame.VERSION + " -- " + this.town().name + ": " + tile.name + " -- "
+				+ this.character.name + " HP: " + this.character.health.current + "/"
+				+ this.character.health.max);
+		await Typewriter.Type("\n=== " + tile.name + " -- " + this.town().name + " ===", Style.TITLE);
+		await Typewriter.Type(tile.describe(this.town()) ?? "");
+		if (full || this.character.lookedTiles.includes(tile.id))
+		{
+			await Typewriter.Type(tile.describeLook(this.town()) ?? "");
+			if (tile.id === "graveyard" && this.town().newestMemorial() !== null)
+			{
+				await Typewriter.Type("The newest stone is fresh: "
+						+ this.town().newestMemorial()!.name + ". "
+						+ this.town().newestMemorial()!.epitaph, Style.NPC);
+			}
+		}
+		if (enteredFrom !== null)
+		{
+			await Typewriter.Type("You came from the " + enteredFrom.label + " (the way back).",
+					Style.EXIT);
+		}
+		if (tile.npc !== null && this.town().alive(tile.npc))
+		{
+			await Typewriter.Type(tile.npc.fullName() + " is here. Opinion of you: "
+					+ Town.opinionLabel(this.town().opinion(tile.npc)) + ".", Style.NPC);
+		}
+		if (this.town().lampHere(tile.id))
+		{
+			await Typewriter.Type(this.town().lampPresenceLine(), Style.NPC);
+		}
+		let pool: Town.LootPool | null = (this.town().lootPools.get(tile.id) ?? null);
+		if (pool !== null && !pool.isEmpty())
+		{
+			let visible: string[] = [];
+			let counts: Map<string, number> = new Map();
+			for (const name of pool.items)
+			{
+				counts.set(name, (counts.get(name) ?? 0) + (1));
+			}
+			for (const entry of counts.entries())
+			{
+				visible.push(entry[1] > 1
+						? entry[1] + "x " + entry[0] : entry[0]);
+			}
+			if (!pool.coins.isEmpty())
+			{
+				visible.push(pool.coins.describe() + " in coins");
+			}
+			await Typewriter.Type("Lying here, unclaimed: " + visible.join(", ") + ".",
+					Style.ITEM);
+		}
+		let exits: string[] = [];
+		for (const exit of TownMap
+				.exits(tile).entries())
+		{
+			exits.push(exit[0].label + " to " + exit[1].name
+					+ (enteredFrom === exit[0] ? " (back)" : ""));
+		}
+		await Typewriter.Type("Exits: " + exits.join(", ") + ".", Style.EXIT);
+		await Typewriter.Type(this.character.name + " -- HP " + this.character.health.current + "/"
+				+ this.character.health.max + ", AC " + this.character.recalculateAC()
+				+ ", purse " + Money.describe(this.character.inventory));
+		let actions: string[] = [];
+		actions.push("walk <direction>");
+		if (enteredFrom !== null)
+		{
+			actions.push("back");
+		}
+		actions.push("look around");
+		actions.push("examine <thing>");
+		if (tile.npc === TownNpc.ROSE && this.town().alive(TownNpc.ROSE))
+		{
+			actions.push("shop");
+			actions.push("talk");
+		}
+		if (tile.npc === TownNpc.ELIOR && this.town().alive(TownNpc.ELIOR))
+		{
+			actions.push("bank");
+			actions.push("talk");
+		}
+		if (tile.npc === TownNpc.ERIKA && this.town().alive(TownNpc.ERIKA))
+		{
+			actions.push("inn");
+			actions.push("rest");
+			actions.push("talk");
+		}
+		if (tile.npc === TownNpc.ALI && this.town().alive(TownNpc.ALI))
+		{
+			actions.push("spells");
+			actions.push("talk");
+		}
+		if (tile.npc === TownNpc.MOUSEY && this.town().alive(TownNpc.MOUSEY))
+		{
+			actions.push("church");
+			actions.push("heal");
+			actions.push("talk");
+		}
+		if (this.town().lampHere(tile.id))
+		{
+			if (!actions.includes("talk"))
+			{
+				actions.push("talk");
+			}
+			actions.push("give coin");
+		}
+		if (tile.feature !== null)
+		{
+			actions.push(tile.feature === "well" ? "drink" : "read " + tile.feature);
+		}
+		let actionPool: Town.LootPool | null = (this.town().lootPools.get(tile.id) ?? null);
+		if (actionPool !== null && !actionPool.isEmpty())
+		{
+			actions.push("take <item>");
+			actions.push("take coins");
+			actions.push("take all");
+		}
+		if (tile.dungeonEntrance)
+		{
+			actions.push("enter dungeon");
+		}
+		actions.push("equip");
+		actions.push("inventory");
+		actions.push("character");
+		actions.push("save and quit");
+		await Typewriter.Type("[" + actions.join(" / ") + "]", Style.COMMAND);
+		// Buttons submit exact commands: placeholders become real
+		// direction buttons; examine/take-item need a typed target.
+		let buttons: string[] = [];
+		for (const action of actions)
+		{
+			if (action === "walk <direction>")
+			{
+				for (const exit of TownMap.exits(tile).keys())
+				{
+					buttons.push(exit.label);
+				}
+			}
+			else if (action !== "examine <thing>" && action !== "take <item>")
+			{
+				buttons.push(action);
+			}
+		}
+		this.setActions(buttons);
+	}
+
+
+	/** "examine X" / "x X" / "look at X" / "look X"; null if not examine. */
+	private examineArgument(choice: string): string | null {
+		if (choice.startsWith("examine "))
+		{
+			return choice.substring("examine ".length).trim();
+		}
+		if (choice.startsWith("x "))
+		{
+			return choice.substring(2).trim();
+		}
+		if (choice.startsWith("look at "))
+		{
+			return choice.substring("look at ".length).trim();
+		}
+		if (choice.startsWith("look ") && choice !== "look around")
+		{
+			return choice.substring("look ".length).trim();
+		}
+		return null;
+	}
+
+	private async examineTown(tile: TownMap.Tile, query: string): Promise<void> {
+		let targets: Examine.Target[] = this.townExaminables(tile);
+		let result: Examine.Result = Examine.match(targets, query);
+		switch (result.kind())
+		{
+		case Examine.Kind.FOUND: {
+			await Typewriter.Type("\n" + result.target()!.text());
+			// Examining something makes the tile familiar:
+			// its description types fastest from now on.
+			if (!this.character.examinedTiles.includes(tile.id))
+			{
+				this.character.examinedTiles.push(tile.id);
+				await this.saveCharacter();
+			}
+		}
+			break;
+		case Examine.Kind.AMBIGUOUS: {
+			let names: string[] = [];
+			for (const candidate of result.candidates())
+			{
+				names.push(candidate.name());
+			}
+			await Typewriter.Type("Which do you mean: " + names.join(", ")
+					+ "? Examine one by its fuller name.", Style.WARNING);
+		}
+			break;
+		default: {
+			let names: string[] = [];
+			for (const target of targets)
+			{
+				names.push(target.name());
+			}
+			await Typewriter.Type("You don't see \"" + query + "\" here. Try 'look around', "
+					+ "or examine: " + names.join(", ") + ".", Style.WARNING);
+		}
+			break;
+		}
+	}
+
+	/** Everything examinable on a town tile, dynamic bits current. */
+	private townExaminables(tile: TownMap.Tile): Examine.Target[] {
+		let targets: Examine.Target[] = [];
+		let npcAlive: boolean = tile.npc !== null && this.town().alive(tile.npc);
+		let npcDead: boolean = tile.npc !== null && !npcAlive;
+		switch (tile.id)
+		{
+		case "shop": {
+			targets.push(new Examine.Target("Rose's shop",
+					["shop", "store", "general store", "building"],
+					npcDead ? "Rose's general store stands abandoned: shelves picked over, "
+							+ "counter bare, no merchant anymore. The sign has fallen face-down."
+							: "Rose's general store -- adventuring supplies for people who "
+							+ "go downstairs professionally: weapons, armor, shields, and "
+							+ "potions, all finite stock. When something sells, it's gone."));
+			targets.push(new Examine.Target("sign", ["shop sign"],
+					npcDead ? "The fallen sign reads, in cheerful paint: ROSE'S -- "
+							+ "WEAPONS, ARMOR, POTIONS. NO CREDIT. NO REFUNDS. NO EXCEPTIONS."
+							: "A hand-painted sign: ROSE'S -- WEAPONS, ARMOR, POTIONS. "
+							+ "NO CREDIT. NO REFUNDS. NO EXCEPTIONS."));
+			targets.push(new Examine.Target("window", ["window display", "display"],
+					npcDead ? "The window display is empty but for dust outlines where "
+							+ "the good stock used to sit."
+							: "In the window, Rose's current highlights: " + this.stockHighlights()
+							+ ". She rotates them like she rotates opinions."));
+			for (const item of this.town().stockNames())
+			{
+				targets.push(new Examine.Target(item, [],
+						item + " " + this.town().stockNotation(item) + " on Rose's shelves. "
+						+ "Finite, like everything here. 'shop' to buy."));
+			}
+		}
+			break;
+		case "spell-shop": {
+			targets.push(new Examine.Target("Ali's spell shop",
+					["spell shop", "shop", "building"],
+					npcDead ? "Ali's spell shop stands abandoned, pigeonholes empty. "
+							+ "No one left to teach the words."
+							: "Ali's spell shop: scrolls and tomes, spells taught permanently "
+							+ "for coin to casters whose class and level allow. Narrow, tall, "
+							+ "smelling of ozone and old paper."));
+			targets.push(new Examine.Target("sign", ["shop sign"],
+					"A sign in precise lettering: ALI -- SPELLS TAUGHT. SCROLLS SOLD. "
+					+ "NO REFUNDS ON EXPLOSIONS."));
+			targets.push(new Examine.Target("tomes", ["tome", "scrolls", "scroll", "books", "window"],
+					npcDead ? "Empty pigeonholes and a smell of old paper. The tomes are gone."
+							: "Scrolls in pigeonholes, catalogued by school and by trouble. "
+							+ "Currently teachable: " + this.aliHighlights() + ". 'spells' to learn."));
+		}
+			break;
+		case "bank": {
+			targets.push(new Examine.Target("Elior's bank", ["bank", "building"],
+					npcDead ? "The bank stands abandoned, great door hanging open, dust "
+							+ "on the ledger. No one keeps the town's money now."
+							: "Elior's bank: deposits and withdrawals for account holders, "
+							+ "and exact coin conversion for anyone. Squat stone, door like a shield."));
+			targets.push(new Examine.Target("sign", ["bank sign"],
+					"A painted sign: ELIOR'S BANK -- DEPOSITS, WITHDRAWALS, CONVERSION. "
+					+ "EVERY COIN ACCOUNTED FOR TWICE."));
+			targets.push(new Examine.Target("vault door", ["vault", "door"],
+					npcDead ? "The vault door hangs open on a heavy, empty room."
+							: "The vault door is iron-banded and smug about it. Elior opens "
+							+ "it the way other people blink: without thinking, and often."));
+			targets.push(new Examine.Target("ledger", ["book"],
+					"Elior's ledger: a page for every name the town has ever known, "
+					+ "including several that never opened an account."));
+			targets.push(new Examine.Target("window", ["windows"],
+					"Barred windows, thick glass. The bank does not trust the street, "
+					+ "and says so architecturally."));
+		}
+			break;
+		case "inn": {
+			targets.push(new Examine.Target("Erika's inn", ["inn", "building"],
+					npcDead ? "The inn stands abandoned, hearth cold, sign creaking. "
+							+ "No one rents the room upstairs anymore."
+							: "Erika's inn: a warm common room, long rest for the weary, and "
+							+ "a room upstairs where adventurers store what they can't bear "
+							+ "to lose -- it outlives them, if it comes to that."));
+			targets.push(new Examine.Target("sign", ["inn sign"],
+					"The sign just says INN, as if daring you to argue."));
+			targets.push(new Examine.Target("hearth", ["fireplace", "fire"],
+					npcDead ? "The hearth is cold ash and older ash."
+							: "A generous hearth, stew-scented and woodsmoke-warm. "
+							+ "Resting here restores spells and pools; wounds are Mousey's department."));
+			targets.push(new Examine.Target("guest book", ["book"],
+					"A guest book full of names in many handwritings. Some names appear "
+					+ "more than once, in different hands. Erika doesn't comment."));
+			targets.push(new Examine.Target("window", ["windows"],
+					npcDead ? "Dark windows. No warm light anymore."
+							: "Warm light, condensation, the silhouettes of people being "
+							+ "temporarily safe."));
+		}
+			break;
+		case "church": {
+			targets.push(new Examine.Target("the church", ["church", "building"],
+					npcDead ? "The church stands abandoned and cold. No Mousey, no "
+							+ "church healing."
+							: "A small stone church. Mousey the Cleric heals wounds here "
+							+ "for a small sum -- the dungeon doesn't patch you up for free."));
+			targets.push(new Examine.Target("altar", [],
+					"A plain altar, candles, and a donation box. The candles are lit "
+					+ "for delvers, mostly. Some have been burning a long time."));
+			targets.push(new Examine.Target("window", ["windows", "stained glass"],
+					"Warm stained glass: a hero descending stairs, halo optional, "
+					+ "torch mandatory."));
+			targets.push(new Examine.Target("sign", ["church sign"],
+					"A small sign: HEALING INSIDE. SMALL SUM. NO JUDGMENT."));
+			targets.push(new Examine.Target("side gate", ["gate", "graveyard gate"],
+					"An iron side gate north into the church graveyard, where "
+					+ this.town().name + " buries its delvers. 'walk north' through it."));
+		}
+			break;
+		case "gate": {
+			targets.push(new Examine.Target("gate", ["town gate"],
+					"More symbol than defense. The sign over it reads WELCOME TO "
+					+ this.town().name + ", in letters repainted often enough to have strata."));
+			targets.push(new Examine.Target("dungeon entrance",
+					["entrance", "stairs", "stair", "dungeon"],
+					"A stair going down into the dark, sealed by old stone and older "
+					+ "warnings. 'enter dungeon' when you're ready. Leaving needs a dead boss."));
+			targets.push(new Examine.Target("notice board", ["board", "notices"],
+					"Bounties, lost cats, and names crossed out in a careful hand. "
+					+ "'read notice board' for the current crop."));
+			targets.push(new Examine.Target("sign", ["welcome sign"],
+					"WELCOME TO " + this.town().name + ". Underneath, smaller: MIND THE STAIRS."));
+		}
+			break;
+		case "well": targets.push(new Examine.Target("well", ["bucket", "rope"],
+				"Rope, bucket, and a rim polished by a thousand hands. Coins glint at "
+				+ "the bottom -- wishes, mostly copper, one suspicious electrum. "
+				+ "Initials carved into the rim, same handwriting, different ages."));
+			break;
+		case "graveyard": {
+			let stoneNames: string[] = [];
+			for (const stone of this.town().gravestones)
+			{
+				stoneNames.push(stone.name + (stone.memorial ? " (fresh)" : ""));
+			}
+			targets.push(new Examine.Target("gravestones",
+					["gravestone", "stones", "graves", "markers"],
+					"Stones here: " + stoneNames.join(", ")
+					+ ". Examine one by name to read its epitaph. Someone leaves "
+					+ "flowers. Someone always leaves flowers."));
+			for (const stone of this.town().gravestones)
+			{
+				targets.push(new Examine.Target(stone.name,
+						[stone.name.split(" ")[0], "stone"],
+						stone.name + ". " + stone.epitaph));
+			}
+			targets.push(new Examine.Target("side gate", ["gate", "church gate"],
+					"The iron side gate back south into the church. The graveyard "
+					+ "has no other way in or out."));
+		}
+			break;
+		case "square": {
+			targets.push(new Examine.Target("fountain", ["statue"],
+					"A fountain that mostly works, and a hero statue whose name has "
+					+ "worn off the plaque. The pigeons know. They aren't telling."));
+			targets.push(new Examine.Target("benches", ["bench"],
+					"Benches positioned for optimal people-watching. The town square "
+					+ "runs on it."));
+		}
+			break;
+		case "market": targets.push(new Examine.Target("market stalls",
+				["stalls", "stall", "crates", "scale"],
+				"Shuttered stalls, empty crates, a scale with one pan missing, price "
+				+ "tags from seasons past. Whoever runs these, it isn't anyone you've met."));
+			break;
+		case "alley": {
+			targets.push(new Examine.Target("crates", ["crate", "barrel", "rain barrel"],
+					"Crates and a rain barrel. The walls are scratched with tallies -- "
+					+ "someone counting something, or someone."));
+			targets.push(new Examine.Target("cat", [],
+					"A cat that watches you with professional interest. It has seen "
+					+ "characters come and go. It remains."));
+		}
+			break;
+		case "north-street": targets.push(new Examine.Target("dog", [],
+				"A dog asleep in the exact middle of the street, traffic be damned. "
+				+ "Flower boxes and crooked chimneys keep watch over it."));
+			break;
+		case "south-street": targets.push(new Examine.Target("hopscotch",
+				["chalk", "grid", "laundry"],
+				"A chalked hopscotch grid, and beside it, thinking better of it, a "
+				+ "chalked warning sign. Laundry hangs overhead like flags."));
+			break;
+		default: {
+		}
+			break;
+		}
+		if (tile.npc !== null)
+		{
+			let first: string = tile.npc.name;
+			targets.push(new Examine.Target(tile.npc.fullName(),
+					[first, tile.npc.title.replaceAll("the ", "")],
+					npcAlive ? tile.npc.sheet(this.town().state(tile.npc).currentHp, this.town().opinion(tile.npc))
+							: first + " is gone. The building remembers; the town does too."));
+		}
+		if (this.town().lampHere(tile.id))
+		{
+			targets.push(new Examine.Target(TownNpc.LAMP.fullName(),
+					["Lamp", "drunk", "bard"],
+					TownNpc.LAMP.sheet(this.town().state(TownNpc.LAMP).currentHp,
+							this.town().opinion(TownNpc.LAMP))));
+		}
+		let pool: Town.LootPool | null = (this.town().lootPools.get(tile.id) ?? null);
+		if (pool !== null)
+		{
+			for (const item of pool.items)
+			{
+				targets.push(new Examine.Target(item, ["loot"],
+						item + ", lying here unclaimed. 'take " + item.toLowerCase()
+						+ "' to claim it."));
+			}
+			if (!pool.coins.isEmpty())
+			{
+				targets.push(new Examine.Target("coins", ["coin", "loot"],
+						pool.coins.describe() + " in coins, unclaimed. 'take coins'."));
+			}
+		}
+		for (const exit of TownMap.exits(tile).entries())
+		{
+			targets.push(new Examine.Target(exit[0].label + " exit",
+					[exit[0].label, "door", "exit"],
+					"To the " + exit[0].label + ": " + exit[1].name + "."));
+		}
+		return targets;
+	}
+
+	private stockHighlights(): string {
+		let names: string[] = this.town().stockNames();
+		if (names.length === 0)
+		{
+			return "bare shelves (Rose is sold out of everything)";
+		}
+		let highlights: string[] = [];
+		for (const name of names.slice(0, Math.min(4, names.length)))
+		{
+			highlights.push(name + " " + this.town().stockNotation(name));
+		}
+		return highlights.join(", ");
+	}
+
+	private aliHighlights(): string {
+		let spells: string[] = [];
+		for (const entry of this.town().aliStock.entries())
+		{
+			if (entry[1] > 0)
+			{
+				spells.push(entry[0]);
+			}
+		}
+		return spells.length === 0 ? "nothing right now"
+				: spells.slice(0, Math.min(5, spells.length)).join(", ");
+	}
+
+	private async townLoop(): Promise<void> {
+		if (this.greetedCharacter !== this.character.name)
+		{
+			this.greetedCharacter = this.character.name;
+			this.knownFace = this.town().noteCharacterSeen(this.character.name);
+			if (!this.knownFace && this.character.isFallenPaladin()
+					&& this.town().alive(TownNpc.ERIKA))
+			{
+				// Erika is Lawful Good. She can tell, and it costs you.
+				this.town().adjustOpinion(TownNpc.ERIKA, -5);
+			}
+			let shipmentNote: boolean = this.town().noteBossesBeaten(this.character.bossesBeaten)
+					&& this.town().alive(TownNpc.ROSE);
+			if (shipmentNote)
+			{
+				await Typewriter.Type("A shipment has arrived at Rose's shop since the last boss fell.",
+						Style.ITEM);
+			}
+			await this.town().save();
+			if (shipmentNote)
+			{
+				await this.pauseAndClear();
+			}
+		}
+		// Never spawn inside a dead NPC's building -- but walking into
+		// one deliberately (abandoned text, loot pool) is fine.
+		let spawn: TownMap.Tile = this.currentTile();
+		if (spawn.npc !== null && !this.town().alive(spawn.npc))
+		{
+			this.character.townTile = TownMap.GATE.id;
+		}
+		let enteredFrom: Direction | null = null;
+		while (true)
+		{
+			let tile: TownMap.Tile = this.currentTile();
+			this.io.clearScreen();
+			await this.describeTile(tile, enteredFrom, false);
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			let choice: string = input.trim().toLowerCase();
+
+			if (SettingsMenu.isSettingsCommand(choice))
+			{
+				if (!await SettingsMenu.open(this.io, choice))
+				{
+					await this.saveCharacter();
+					await this.town().save();
+					return;
+				}
+				if (!await this.pauseAndClear())
+				{
+					await this.saveCharacter();
+					return;
+				}
+				continue;
+			}
+
+			// Movement: walk/go/move <dir>, a bare direction, or
+			// back/go back/return/leave for the way you came.
+			// (Service menus keep their own leave/back = exit menu;
+			// this is free exploration only.)
+			let goBack: boolean = choice === "back" || choice === "go back"
+					|| choice === "walk back" || choice === "return"
+					|| choice === "leave";
+			let move: Direction | null = goBack ? enteredFrom
+					: this.parseDirection(choice);
+			if (goBack && move === null)
+			{
+				await Typewriter.Type("There's no way back from here -- this is "
+						+ "where you started. Walk a direction first.",
+						Style.WARNING);
+				if (!await this.pauseAndClear())
+				{
+					await this.saveCharacter();
+					return;
+				}
+				continue;
+			}
+			if (move !== null)
+			{
+				let next: TownMap.Tile | null = (TownMap.exits(tile).get(move) ?? null);
+				if (next === null)
+				{
+					await Typewriter.Type("You can't go " + move.label + " from here.", Style.WARNING);
+				} else
+				{
+					this.character.townTile = next.id;
+					enteredFrom = move.opposite();
+					// Lamp drifts as you do.
+					this.town().wanderLamp();
+					await this.saveCharacter();
+					await this.town().save();
+				}
+				if (!await this.pauseAndClear())
+				{
+					await this.saveCharacter();
+					return;
+				}
+				continue;
+			}
+
+			if (choice === "look" || choice === "look around" || choice === "l")
+			{
+				if (!this.character.lookedTiles.includes(tile.id))
+				{
+					this.character.lookedTiles.push(tile.id);
+					await this.saveCharacter();
+				}
+				this.io.clearScreen();
+				await this.describeTile(tile, enteredFrom, true);
+				if (!await this.pauseAndClear())
+				{
+					await this.saveCharacter();
+					return;
+				}
+				continue;
+			}
+
+			let examineTarget: string | null = this.examineArgument(choice);
+			if (examineTarget !== null)
+			{
+				await this.examineTown(tile, examineTarget);
+				if (!await this.pauseAndClear())
+				{
+					await this.saveCharacter();
+					return;
+				}
+				continue;
+			}
+
+			if (choice === "lay on hands" || choice.startsWith("lay on hands "))
+			{
+				await this.layOnHandsTown(choice.substring("lay on hands".length).trim());
+				await this.saveCharacter();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+
+			if (choice === "recover" || choice === "arcane recovery")
+			{
+				let recovered: number = this.character.arcaneRecovery();
+				await Typewriter.Type(recovered < 0
+						? "Arcane Recovery is a Wizard feature, once per long rest."
+						: recovered === 0 ? "No spent slots to recover."
+								: "Arcane Recovery: " + recovered + " slot(s) restored from your spellbook.",
+						Style.XP);
+				await this.saveCharacter();
+				if (!await this.pauseAndClear()) { return; }
+				continue;
+			}
+
+			if (choice.startsWith("equip ") || choice.startsWith("unequip "))
+			{
+				await this.equipDirect(choice);
+				await this.saveCharacter();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+
+			// Unlisted steal/attack, only on the NPC's own tile.
+			if (await this.handleTownNpcCommand(choice, tile))
+			{
+				if (this.character.health.current < 1)
+				{
+					return; // Died in town; permadeath already handled.
+				}
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					await this.saveCharacter();
+					return;
+				}
+				continue;
+			}
+
+			if (choice === "take" || choice.startsWith("take "))
+			{
+				await this.takeFromLootPool(tile, choice.substring(4).trim());
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					await this.saveCharacter();
+					return;
+				}
+				continue;
+			}
+
+			if (choice === "talk lamp" || choice === "lamp"
+					|| choice === "talk to lamp")
+			{
+				if (this.town().lampHere(tile.id))
+				{
+					await this.talkToNpc(TownNpc.LAMP);
+				} else
+				{
+					await Typewriter.Type("Lamp isn't here. He wanders -- try the inn, "
+							+ "the square, the alley, the well.", Style.WARNING);
+				}
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+			if (choice === "give coin" || choice === "give lamp coin"
+					|| choice === "give lamp a coin" || choice === "coin")
+			{
+				await this.giveLampCoin(tile);
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+
+			switch (choice)
+			{
+			case "shop":
+			case "merchant":
+			case "rose":
+			case "buy":
+			case "sell":
+				if (tile.npc === TownNpc.ROSE)
+				{
+					await this.merchantScreen();
+				} else
+				{
+					await Typewriter.Type("Rose's shop is on South Street, west end. "
+							+ "Walk there first.", Style.WARNING);
+				}
+				break;
+			case "bank":
+			case "banker":
+			case "elior":
+				if (tile.npc === TownNpc.ELIOR)
+				{
+					await this.bankScreen();
+				} else
+				{
+					await Typewriter.Type("Elior's bank is east of the town gate. "
+							+ "Walk there first.", Style.WARNING);
+				}
+				break;
+			case "inn":
+			case "innkeeper":
+			case "erika":
+			case "room":
+				if (tile.npc === TownNpc.ERIKA)
+				{
+					await this.innScreen();
+				} else
+				{
+					await Typewriter.Type("Erika's inn is on North Street, east end. "
+							+ "Walk there first.", Style.WARNING);
+				}
+				break;
+			case "spells":
+			case "spell shop":
+			case "ali":
+			case "learn":
+				if (tile.npc === TownNpc.ALI)
+				{
+					await this.spellShopScreen();
+				} else
+				{
+					await Typewriter.Type("Ali's spell shop is west of the alley. Walk there first.",
+							Style.WARNING);
+				}
+				break;
+			case "church":
+			case "mousey":
+			case "heal":
+			case "healing":
+				if (tile.npc === TownNpc.MOUSEY)
+				{
+					await this.churchScreen();
+				} else
+				{
+					await Typewriter.Type("The church is east of the market stalls, and Mousey "
+							+ "does the healing there. Walk there first.", Style.WARNING);
+				}
+				break;
+			case "rest":
+			case "long rest":
+				if (tile.npc === TownNpc.ERIKA)
+				{
+					await this.restAtInn();
+				} else
+				{
+					await Typewriter.Type("Resting needs Erika's inn room (northeast).",
+							Style.WARNING);
+				}
+				break;
+			case "talk":
+			case "examine":
+			case "sheet":
+				if (tile.npc !== null && this.town().alive(tile.npc))
+				{
+					await this.talkToNpc(tile.npc);
+				} else if (this.town().lampHere(tile.id))
+				{
+					await this.talkToNpc(TownNpc.LAMP);
+				} else if (tile.npc !== null)
+				{
+					await Typewriter.Type(TownDialogue.line(tile.npc,
+							TownDialogue.Situation.DEAD_PLACE, this.town(), this.character.name),
+							Style.NPC);
+				} else
+				{
+					await Typewriter.Type("No one here to talk to.", Style.WARNING);
+				}
+				break;
+			case "read":
+			case "read notice board":
+			case "notice board":
+			case "board":
+				if ("notice board" === tile.feature)
+				{
+					await this.readNoticeBoard();
+				} else
+				{
+					await Typewriter.Type("Nothing to read here.", Style.WARNING);
+				}
+				break;
+			case "drink":
+			case "well":
+				if ("well" === tile.feature)
+				{
+					await Typewriter.Type("Cold, clean water. It tastes faintly of copper and "
+							+ "other people's wishes.");
+				} else
+				{
+					await Typewriter.Type("Nothing to drink here.", Style.WARNING);
+				}
+				break;
+			case "read gravestones":
+			case "gravestones":
+			case "graves":
+				if ("gravestones" === tile.feature)
+				{
+					await this.readGravestones();
+				} else
+				{
+					await Typewriter.Type("No gravestones here.", Style.WARNING);
+				}
+				break;
+			case "market stalls":
+			case "stalls":
+			case "browse":
+				if ("market stalls" === tile.feature)
+				{
+					await Typewriter.Type("Shuttered stalls and empty crates. Market day is "
+							+ "not today. Rose, across town, would want you to know her "
+							+ "shop is open.");
+				} else
+				{
+					await Typewriter.Type("No stalls here.", Style.WARNING);
+				}
+				break;
+			case "equip":
+			case "gear":
+				await this.equipScreen();
+				break;
+			case "inventory":
+			case "inv":
+			case "i":
+				await Exploration.printInventory(this.character);
+				break;
+			case "character":
+			case "stats":
+				await Exploration.printCharacter(this.character);
+				break;
+			case "dungeon":
+			case "enter":
+			case "enter dungeon":
+			case "delve":
+				if (!tile.dungeonEntrance)
+				{
+					await Typewriter.Type("The dungeon entrance is at the town gate, "
+							+ "south end of town. Walk there first.", Style.WARNING);
+					break;
+				}
+				if (!await this.enterDungeon())
+				{
+					return;
+				}
+				enteredFrom = null;
+				break;
+			case "save":
+			case "save and quit":
+			case "quit":
+			case "exit":
+				await this.saveCharacter();
+				await this.town().save();
+				await Typewriter.Type("Saved. See you next time, " + this.character.name + ".");
+				// Farewell stays readable before the title clears it.
+				await this.pauseAndClear();
+				return;
+			case "help":
+				await Typewriter.Type("Walk with walk/go/north/south/east/west (or n/s/e/w); "
+						+ "back (or leave) returns the way you came. "
+						+ "Rose southwest, Elior by the gate, Erika northeast, Ali west of "
+						+ "the alley, Mousey's church east of the market. Dungeon: the gate. "
+						+ "HP does not refill by leaving -- Mousey heals for a sum; inn rest "
+						+ "restores slots/pool, not HP.",
+						Style.COMMAND);
+				await Typewriter.Type(Proficiencies
+						.describe(this.character.className())
+						+ " (5e rules. A Paladin outside Lawful Good/Neutral is a "
+						+ "Fallen Paladin.)", Style.COMMAND);
+				break;
+			default:
+				await Typewriter.Type("Try: walk north, look around, talk, shop/bank/inn on "
+						+ "their tiles, equip, inventory, character, help, save and quit.",
+						Style.WARNING);
+				break;
+			}
+			// Lamp drifts while you act, too.
+			this.town().wanderLamp();
+			await this.saveCharacter();
+			await this.town().save();
+			if (!await this.pauseAndClear())
+			{
+				await this.saveCharacter();
+				return;
+			}
+		}
+	}
+
+	private parseDirection(choice: string): Direction | null {
+		let text: string = choice;
+		for (const verb of [ "walk ", "go ", "move ", "head " ])
+		{
+			if (text.startsWith(verb))
+			{
+				text = text.substring(verb.length).trim();
+				break;
+			}
+		}
+		switch (text)
+		{
+		case "north":
+		case "n":
+			return Direction.NORTH;
+		case "south":
+		case "s":
+			return Direction.SOUTH;
+		case "east":
+		case "e":
+			return Direction.EAST;
+		case "west":
+		case "w":
+			return Direction.WEST;
+		default:
+			return null;
+		}
+	}
+
+	private async readNoticeBoard(): Promise<void> {
+		await Typewriter.Type("The notice board:", Style.TITLE);
+		await Typewriter.Type("- Bounty: one dead boss. Reward: Rose orders better stock. "
+				+ "Again. -- R.");
+		await Typewriter.Type("- Lost: one cat. Answers to nothing. -- the alley");
+		await Typewriter.Type("- Bank accounts outlive account holders. Five gold, once. -- E.");
+		await Typewriter.Type("- Room upstairs, two gold a lifetime. Store what you love. -- Erika");
+		if (this.town().deaths > 0)
+		{
+			await Typewriter.Type("- In memory of " + this.town().lastDeathName + ". "
+					+ this.town().deaths + " name(s) crossed out so far. -- the town");
+		}
+	}
+
+	private async readGravestones(): Promise<void> {
+		if (this.town().deaths === 0)
+		{
+			await Typewriter.Type("Old stones, older names. None of them are yours. Yet.");
+			return;
+		}
+		await Typewriter.Type("Among the stones, a newer one: " + this.town().lastDeathName + ". "
+				+ this.town().deaths + " adventurer(s) the town has buried or remembered. "
+				+ "The flowers are fresh. Someone always leaves flowers.", Style.NPC);
+	}
+
+	/** Paladin Lay on Hands in town (also in dungeon/combat). */
+	private async layOnHandsTown(argument: string): Promise<void> {
+		if (!this.character.isPaladin())
+		{
+			await Typewriter.Type("Only paladins can lay on hands.", Style.WARNING);
+			return;
+		}
+		let missing: number = this.character.health.max - this.character.health.current;
+		let amount: number = Math.min(this.character.layOnHandsRemaining(), missing);
+		if (argument.trim().length !== 0)
+		{
+			try
+			{
+				amount = parseIntStrict(argument);
+			} catch
+			{
+				await Typewriter.Type("Heal how much? lay on hands <amount>", Style.WARNING);
+				return;
+			}
+		}
+		let healed: number = this.character.layOnHands(amount);
+		if (healed <= 0)
+		{
+			await Typewriter.Type(this.character.layOnHandsRemaining() <= 0
+					? "Your lay on hands pool is empty. Rest before a run to restore it."
+					: "You're already at full health.", Style.WARNING);
+			return;
+		}
+		await Typewriter.Type("You lay a " + (this.character.isFallenPaladin() ? "cold, dark" : "glowing")
+				+ " hand on your wounds and recover " + healed + " HP. (Pool left: "
+				+ this.character.layOnHandsRemaining() + ")", Style.HEALING);
+	}
+
+	private async equipDirect(choice: string): Promise<void> {
+		let unequip: boolean = choice.startsWith("unequip ");
+		let wanted: string = choice.substring(unequip ? 8 : 6).replace(/^the /, "").trim();
+		if (unequip)
+		{
+			await Typewriter.Type(this.character.inventory.unequip(wanted));
+			this.character.recalculateAC();
+			return;
+		}
+		let offHand: boolean = wanted.endsWith(" off hand") || wanted.endsWith(" offhand");
+		if (offHand)
+		{
+			wanted = wanted.replace(/ off ?hand$/, "").trim();
+		}
+		let match: Items.Match = Items.matchIn(this.character.inventory.items, wanted);
+		if (match.item === null)
+		{
+			await Typewriter.Type(match.ambiguous.length === 0
+					? "You don't have \"" + wanted + "\" in your pack."
+					: "Which one? " + Game.namesOf(match.ambiguous) + " -- be more specific.",
+					Style.WARNING);
+		} else
+		{
+			let message: string = this.character.equipItem(match.item, offHand);
+			await Typewriter.Type(message + " (AC " + this.character.recalculateAC() + ")",
+					Style.ITEM);
+		}
+	}
+
+	private static namesOf(items: Item[]): string {
+		let names: string[] = [];
+		for (const item of items)
+		{
+			names.push(item.name);
+		}
+		return names.join(", ");
+	}
+
+	/** True = back to town, false = leave town loop (death/quit mid-run). */
+	private async enterDungeon(): Promise<boolean> {
+		// NO insta-heal: HP and resources persist as-is. Healing costs
+		// (Mousey/potions/spells); slots/pool restore by inn long rest.
+		if (this.character.health.current < this.character.health.max)
+		{
+			await Typewriter.Type("You enter at " + this.character.health.current + "/"
+					+ this.character.health.max + " HP. Mousey at the church could fix "
+					+ "that, for a small sum.", Style.WARNING);
+		}
+		let seed: bigint = Rng.random().nextLong();
+		let dungeon: Dungeon = Dungeon.generate(seed, 1);
+		NpcRegistry.adoptDungeon(dungeon, this.character.name,
+				Rng.random());
+		await Typewriter.Type("\nYou descend into the dark. The entrance seals behind you -- "
+				+ "the only way out is through the boss. Death is permanent.", Style.WARNING);
+		if (!await this.pauseAndClear())
+		{
+			await this.saveCharacter();
+			return false;
+		}
+		let result: Exploration.Result = await new Exploration(this.io, this.character, dungeon).run();
+		// However the run ends, the town gate is where you surface.
+		this.character.townTile = TownMap.GATE.id;
+		return await this.afterRun(result);
+	}
+
+	// ------------------------------------------------------------------
+	// Town screens and equip
+	// ------------------------------------------------------------------
+
+	// ------------------------------------------------------------------
+	// Town NPCs: talk, steal, attack, defuse, kill
+	// ------------------------------------------------------------------
+
+	private async talkToNpc(npc: TownNpc): Promise<void> {
+		let situation: TownDialogue.Situation = npc === TownNpc.ERIKA
+				&& this.character.isFallenPaladin() ? TownDialogue.Situation.FALLEN_PALADIN
+						: TownDialogue.Situation.TALK;
+		await Typewriter.Type(TownDialogue.line(npc, situation, this.town(), this.character.name),
+				Style.NPC);
+		await Typewriter.Type("\n" + npc.sheet(this.town().state(npc).currentHp, this.town().opinion(npc)),
+				Style.NPC);
+		if (npc === TownNpc.LAMP && Rng.nextInt(100) < 45)
+		{
+			let hints: string[] = [
+					"\"Psst. {name}. The wounded ones down there -- heal 'em and they "
+							+ "remember. Rob 'em and they remember louder.\"",
+					"\"Rose's stock is all there is, {name}. When the longsword's "
+							+ "gone, it's gone. Buy before you need it.\"",
+					"\"Mousey patches you for silver, {name}. Cheaper than dying. "
+							+ "I should know, I owe her for both.\"",
+					"\"Search the dead ends, {name}. Best loot hides where the "
+							+ "path gives up. Drunk's honor.\"",
+					"\"Ali teaches spells for coin, {name}, but only ones your "
+							+ "class can hold. He checked mine once. Rude.\"",
+					"\"Leave only through a dead boss, {name}. The stairs have "
+							+ "opinions about cowards. So do I, and I'm one.\"" ];
+			await Typewriter.Type(hints[Rng.nextInt(hints.length)]
+					.replaceAll("{name}", () => this.character.name), Style.NPC);
+		}
+	}
+
+	/** Give Lamp a coin: opinion up, sometimes a rumor or a saved potion. */
+	private async giveLampCoin(tile: TownMap.Tile): Promise<void> {
+		if (!this.town().lampHere(tile.id))
+		{
+			await Typewriter.Type("Lamp isn't here to give a coin to. He wanders.",
+					Style.WARNING);
+			return;
+		}
+		let purse: Coins = this.character.inventory.coins();
+		let denom: number = -1;
+		for (const candidate of [Coins.SP, Coins.CP, Coins.EP, Coins.GP, Coins.PP])
+		{
+			if (purse.get(candidate) > 0)
+			{
+				denom = candidate;
+				break;
+			}
+		}
+		if (denom < 0)
+		{
+			await Typewriter.Type("\"Empty purse, {name}? Join the club. We meet by "
+					+ "the well.\"" .replaceAll("{name}", () => this.character.name), Style.NPC);
+			return;
+		}
+		purse.add(denom, -1);
+		this.character.inventory.setCoins(purse);
+		this.town().lampCoins.add(denom, 1);
+		this.town().lampGifts++;
+		this.town().adjustOpinion(TownNpc.LAMP, 5);
+		await Typewriter.Type("You give Lamp a "
+				+ Coins.NAMES[denom]
+				+ " coin. He salutes you with the bottle. \"You're alright, "
+				+ this.character.name + ". The others never-- well. You're alright.\"",
+				Style.NPC);
+		let roll: number = Rng.nextInt(100);
+		if (roll < 15)
+		{
+			this.character.inventory.items.push(Items.byName("Lesser Potion of Healing")!.copy());
+			await Typewriter.Type("Lamp presses a Lesser Potion of Healing on you. "
+					+ "\"Was saving it. You need it more, {name}.\""
+							.replaceAll("{name}", () => this.character.name),
+					Style.ITEM);
+		} else if (roll < 55)
+		{
+			let rumors: string[] = [
+					"\"Word is the boss keeps the good stuff on its person, {name}. "
+							+ "Kill it, take it, leave rich.\"",
+					"\"Erika used to delve, {name}. Ask her about the oath sometime. "
+							+ "Bring tissues.\"",
+					"\"Elior's vault could buy this town twice, {name}. He counts "
+							+ "it nightly. I count sheep. We all have hobbies.\"",
+					"\"Graveyard's got your predecessors in it, {name}. Read the "
+							+ "stones. Learn the local history.\"" ];
+			await Typewriter.Type(rumors[Rng.nextInt(rumors.length)]
+					.replaceAll("{name}", () => this.character.name), Style.NPC);
+		}
+	}
+
+	/**
+	 * Unlisted commands: steal / attack, only on the NPC's own tile.
+	 * True when the command was one of those (handled, for better or
+	 * worse).
+	 */
+	private async handleTownNpcCommand(choice: string, tile: TownMap.Tile): Promise<boolean> {
+		let steal: boolean = choice === "steal" || choice.startsWith("steal from")
+				|| choice === "pickpocket" || choice.startsWith("pickpocket");
+		let attack: boolean = choice === "attack" || choice.startsWith("attack ")
+				|| choice === "fight";
+		if (!steal && !attack)
+		{
+			return false;
+		}
+		let npc: TownNpc | null = tile.npc;
+		if (npc === null && this.town().lampHere(tile.id))
+		{
+			npc = TownNpc.LAMP;
+		}
+		if (npc === null)
+		{
+			await Typewriter.Type("No one here to " + (steal ? "steal from" : "attack") + ".",
+					Style.WARNING);
+			return true;
+		}
+		if (!this.town().alive(npc))
+		{
+			await Typewriter.Type(npc.name + " is gone. There's nothing left to take.",
+					Style.WARNING);
+			return true;
+		}
+		if (steal)
+		{
+			await this.stealFrom(npc);
+		} else
+		{
+			this.town().adjustOpinion(npc, -30);
+			await Typewriter.Type("You draw on " + npc.fullName()
+					+ (npc === TownNpc.LAMP ? " in the street"
+							: " in their own "
+									+ (npc === TownNpc.ROSE ? "shop"
+											: npc === TownNpc.ELIOR ? "bank"
+													: npc === TownNpc.ALI ? "spell shop"
+															: npc === TownNpc.MOUSEY ? "church"
+																	: "inn"))
+					+ ". The town will remember this, " + this.character.name + ".",
+					Style.ENEMY);
+			await this.npcCombat(npc);
+		}
+		return true;
+	}
+
+	private async stealFrom(npc: TownNpc): Promise<void> {
+		let dc: number = npc.stealDc + Math.max(0, Math.trunc(-this.town().opinion(npc) / 10));
+		let bonus: number = this.character.stats.core.GetDexterityMod()
+				+ (this.character.character_class!.getName().toLowerCase() === ("rogue").toLowerCase()
+						? this.character.CalculateProficiency() : 0);
+		let roll: number = Rng.roll("d20") + bonus;
+		await Typewriter.Type("You try to steal from " + npc.fullName() + "... (stealth "
+				+ roll + " vs DC " + dc + ")");
+		if (roll < dc)
+		{
+			this.town().adjustOpinion(npc, -20);
+			await Typewriter.Type(TownDialogue.line(npc, TownDialogue.Situation.CAUGHT_STEALING,
+					this.town(), this.character.name), Style.ENEMY);
+			await this.npcCombat(npc);
+			return;
+		}
+		// Success: real coins or a real item, from real stock.
+		let loot: string | null = null;
+		let purse: Coins = this.character.inventory.coins();
+		switch (npc)
+		{
+		case TownNpc.ROSE:
+			if (this.town().stockNames().length !== 0 && Rng.nextInt(100) < 50)
+			{
+				let names: string[] = this.town().stockNames();
+				let name: string = names[Rng.nextInt(names.length)];
+				this.town().roseStock.set(name, (this.town().roseStock.get(name) ?? 0) + (-1));
+				this.character.inventory.items.push(Items.byName(name)!.copy());
+				loot = "the " + name + " off Rose's shelf";
+			} else
+			{
+				loot = await this.stealCoins(this.town().roseTill, purse, 100 + Rng.nextInt(200));
+			}
+			break;
+		case TownNpc.ELIOR:
+			let vault: Coins = this.town().bankBalance.totalCopper() > 0 ? this.town().bankBalance
+					: this.town().bankReserve;
+			loot = await this.stealCoins(vault, purse, 200 + Rng.nextInt(300));
+			break;
+		case TownNpc.ALI:
+			loot = await this.stealCoins(this.town().aliTill, purse, 100 + Rng.nextInt(200));
+			break;
+		case TownNpc.MOUSEY:
+			loot = await this.stealCoins(this.town().churchTill, purse, 50 + Rng.nextInt(150));
+			break;
+		case TownNpc.LAMP:
+			loot = await this.stealCoins(this.town().lampCoins, purse, 10 + Rng.nextInt(40));
+			break;
+		case TownNpc.ERIKA:
+			if (this.town().innStorage.length !== 0 && Rng.nextInt(100) < 60)
+			{
+				let name: string = this.town().innStorage.splice(Rng.nextInt(this.town().innStorage.length), 1)[0];
+				this.character.inventory.items.push(Items.byName(name)!.copy());
+				loot = "the " + name + " from the inn room";
+			} else
+			{
+				loot = await this.stealCoins(this.town().innTill, purse, 100 + Rng.nextInt(150));
+			}
+			break;
+		}
+		this.character.inventory.setCoins(purse);
+		// They notice eventually. Opinion drops even on success.
+		this.town().adjustOpinion(npc, -10);
+		await Typewriter.Type("You get away with " + (loot === null ? "nothing but a racing heart" : loot)
+				+ ". " + npc.name + " will notice. They always notice.", Style.ITEM);
+	}
+
+	/** Move up to {@code amount} copper of real coins; describe, or null. */
+	private async stealCoins(from: Coins, purse: Coins, amount: number): Promise<string | null> {
+		let take: number = Math.min(amount, from.totalCopper());
+		if (take <= 0)
+		{
+			return null;
+		}
+		let transaction: Coins.Transaction | null = Coins.payout(from, purse, take);
+		if (transaction === null)
+		{
+			// Take whatever single coins are there, smallest first.
+			let exact: Coins | null = Coins.exactFrom(from, take, true);
+			if (exact === null)
+			{
+				return null;
+			}
+			from.subtractAll(exact);
+			purse.addAll(exact);
+			return exact.describe();
+		}
+		return transaction.handed.describe();
+	}
+
+	/** Combat with a town NPC, including the Defuse option. */
+	private async npcCombat(npc: TownNpc): Promise<void> {
+		let state: Town.NpcState = this.town().state(npc);
+		let enemy: Enemy = npc.toEnemy(state.currentHp,
+				state.layOnHandsPool < 0 ? npc.layOnHandsMax() : state.layOnHandsPool,
+				state.smiteUses < 0 ? npc.smiteMax() : state.smiteUses,
+				state.greaterSmiteUses < 0 ? npc.greaterSmiteMax() : state.greaterSmiteUses);
+		let combat: Combat = new Combat(this.io, this.character);
+		let attempts: number[] = [0];
+		combat.setDefuseHandler({ attempt: async (fight, foe) =>
+		{
+			let dc: number = 12 + Math.max(0, Math.trunc(-this.town().opinion(npc) / 10)) + Math.trunc(fight.damageDealt / 10)
+					+ attempts[0] * 2;
+			attempts[0]++;
+			let roll: number = Rng.roll("d20") + this.character.stats.core.GetCharismaMod()
+					+ this.character.CalculateProficiency();
+			await Typewriter.Type("\nYou lower your weapon and talk fast. (persuasion " + roll
+					+ " vs DC " + dc + ")");
+			if (roll >= dc)
+			{
+				this.town().adjustOpinion(npc, -15);
+				await Typewriter.Type(TownDialogue.line(npc, TownDialogue.Situation.DEFUSED,
+						this.town(), this.character.name), Style.NPC);
+				return true;
+			}
+			this.town().adjustOpinion(npc, -2);
+			await Typewriter.Type(npc.name + " is not listening, " + this.character.name + ".",
+					Style.ENEMY);
+			return false;
+		} });
+		let outcome: Combat.Outcome = await combat.Encounter(enemy);
+		// Erika's spent pool/smites persist until she rests.
+		state.layOnHandsPool = enemy.layOnHandsPool;
+		state.smiteUses = enemy.smitesLeft;
+		state.greaterSmiteUses = enemy.greaterSmitesLeft;
+		switch (outcome)
+		{
+		case Combat.Outcome.VICTORY:
+			await this.killNpc(npc);
+			break;
+		case Combat.Outcome.DEFEAT:
+			state.currentHp = Math.max(1, enemy.hp);
+			await this.town().save();
+			this.character.deathCause = npc.fullName() + ", in " + this.town().name;
+			await this.permadeath(" was killed by " + npc.fullName() + " in town.");
+			break;
+		case Combat.Outcome.FLED:
+			state.currentHp = Math.max(1, enemy.hp);
+			this.town().adjustOpinion(npc, -10);
+			await Typewriter.Type(npc.name + " lets you run, " + this.character.name
+					+ ". They will remember. Their prices already do.", Style.WARNING);
+			break;
+		case Combat.Outcome.DEFUSED:
+			state.currentHp = Math.max(1, enemy.hp);
+			break;
+		default:
+			state.currentHp = Math.max(1, enemy.hp);
+			break;
+		}
+		await this.saveCharacter();
+		await this.town().save();
+	}
+
+	/**
+	 * Killing a town NPC is permanent. Nothing is auto-looted:
+	 * everything they had -- gear, coins, store stock and till, vault
+	 * contents including the stored bank balance, inn storage -- goes
+	 * into that tile's persistent loot pool, where it stays across
+	 * characters and deaths until someone chooses to take it piece by
+	 * piece. Their services are gone until town.json is deleted.
+	 */
+	private async killNpc(npc: TownNpc): Promise<void> {
+		let state: Town.NpcState = this.town().state(npc);
+		state.alive = false;
+		this.town().addMemorial(npc.fullName(), "Level " + npc.level + " " + npc.race
+				+ " " + npc.characterClass + ". Killed in " + this.town().name
+				+ " by " + this.character.name + ". The town remembers.");
+		state.currentHp = 0;
+		// Lamp dies where he stands; his loot pool is that tile's.
+		let tile: TownMap.Tile = npc === TownNpc.LAMP ? TownMap.byId(this.town().lampTileId)
+				: TownMap.tileForNpc(npc)!;
+		let pool: Town.LootPool = this.town().lootPool(tile.id);
+		switch (npc)
+		{
+		case TownNpc.ROSE:
+			for (const entry of this.town().roseStock.entries())
+			{
+				for (let i = 0; i < entry[1]; i++)
+				{
+					pool.items.push(entry[0]);
+				}
+			}
+			this.town().roseStock.clear();
+			pool.coins.addAll(this.town().roseTill);
+			this.town().roseTill.clear();
+			break;
+		case TownNpc.ELIOR:
+			pool.coins.addAll(this.town().bankBalance);
+			this.town().bankBalance.clear();
+			pool.coins.addAll(this.town().bankReserve);
+			this.town().bankReserve.clear();
+			this.town().bankAccountOpen = false;
+			break;
+		case TownNpc.ALI:
+			// Scrolls become loot items by spell name? No: they burn
+			// with the shop's magic. Till + gear are the reward, and
+			// spell learning is gone with Ali.
+			pool.coins.addAll(this.town().aliTill);
+			this.town().aliTill.clear();
+			this.town().aliStock.clear();
+			break;
+		case TownNpc.MOUSEY:
+			pool.coins.addAll(this.town().churchTill);
+			this.town().churchTill.clear();
+			break;
+		case TownNpc.LAMP:
+			pool.coins.addAll(this.town().lampCoins);
+			this.town().lampCoins.clear();
+			break;
+		case TownNpc.ERIKA:
+			pool.items.push(...this.town().innStorage);
+			this.town().innStorage.length = 0;
+			pool.coins.addAll(this.town().innTill);
+			this.town().innTill.clear();
+			break;
+		}
+		// Everything they wore and carried -- weapon, armor, shield,
+		// holy symbol, potions -- joins the pool. The major reward.
+		pool.items.push(...npc.gearNames());
+		await Typewriter.Type("\n" + npc.fullName() + " is dead. Permanently. The town has no "
+				+ (npc === TownNpc.ROSE ? "merchant" : npc === TownNpc.ELIOR ? "banker"
+						: npc === TownNpc.ALI ? "spell merchant"
+								: npc === TownNpc.MOUSEY ? "cleric (no church healing now)"
+										: npc === TownNpc.LAMP ? "wandering drunk" : "innkeeper")
+				+ " anymore, " + this.character.name + ".", Style.ENEMY);
+		await Typewriter.Type("Everything they had lies here, unclaimed -- take what you choose, "
+				+ "leave what you don't. It will keep. It always keeps.", Style.ITEM);
+	}
+
+	/** Take from a tile's loot pool: an item, the coins, or everything. */
+	private async takeFromLootPool(tile: TownMap.Tile, wanted: string): Promise<void> {
+		let pool: Town.LootPool | null = (this.town().lootPools.get(tile.id) ?? null);
+		if (pool === null || pool.isEmpty())
+		{
+			await Typewriter.Type("Nothing here to take.", Style.WARNING);
+			return;
+		}
+		let text: string = wanted.replace(/^the /, "").trim();
+		if (text.length === 0 || text === "all" || text === "everything")
+		{
+			for (const name of pool.items)
+			{
+				this.character.inventory.items.push(Items.byName(name)!.copy());
+				await Typewriter.Type("Taken: " + name, Style.ITEM);
+			}
+			pool.items.length = 0;
+			if (!pool.coins.isEmpty())
+			{
+				this.character.inventory.addCoins(pool.coins);
+				await Typewriter.Type("Taken: " + pool.coins.describe() + " in coins.", Style.CURRENCY);
+				pool.coins.clear();
+			}
+			return;
+		}
+		if (text.includes("coin") || text.includes("money") || text === "gold"
+				|| text === "purse")
+		{
+			if (pool.coins.isEmpty())
+			{
+				await Typewriter.Type("No coins lying here.", Style.WARNING);
+				return;
+			}
+			this.character.inventory.addCoins(pool.coins);
+			await Typewriter.Type("Taken: " + pool.coins.describe() + " in coins. Purse: "
+					+ Money.describePurse(this.character.inventory) + ".", Style.CURRENCY);
+			pool.coins.clear();
+			return;
+		}
+		let visible: Item[] = [];
+		for (const name of pool.items)
+		{
+			visible.push(Items.byName(name)!);
+		}
+		let match: Items.Match = Items.matchIn(visible, text);
+		if (match.item === null)
+		{
+			await Typewriter.Type(match.ambiguous.length === 0
+					? "Nothing called \"" + text + "\" lying here."
+					: "Which one? " + Game.namesOf(match.ambiguous) + " -- be more specific.",
+					Style.WARNING);
+			return;
+		}
+		removeValue(pool.items, match.item.name);
+		this.character.inventory.items.push(match.item.copy());
+		await Typewriter.Type("Taken: " + match.item.name
+				+ (pool.isEmpty() ? ". That's everything." : ". The rest stays where it lies."),
+				Style.ITEM);
+	}
+
+	// ------------------------------------------------------------------
+	// Rose's shop
+	// ------------------------------------------------------------------
+
+	private async merchantScreen(): Promise<void> {
+		this.io.clearScreen();
+		if (!this.town().alive(TownNpc.ROSE))
+		{
+			await Typewriter.Type("\n" + TownDialogue.line(TownNpc.ROSE,
+					TownDialogue.Situation.DEAD_PLACE, this.town(), this.character.name), Style.NPC);
+			return;
+		}
+		await Typewriter.Type("\n" + TownDialogue.line(TownNpc.ROSE,
+				TownDialogue.greeting(TownNpc.ROSE, this.town(), this.knownFace), this.town(),
+				this.character.name), Style.NPC);
+		await Typewriter.Type(this.town().tierHint(this.character), Style.NPC);
+		while (true)
+		{
+			if (!this.town().alive(TownNpc.ROSE) || this.character.health.current < 1)
+			{
+				return;
+			}
+			let stockNames: string[] = this.town().stockListings();
+			// The stock list prints instantly -- no typewriter crawl.
+			await Typewriter.TypeInstant("\nYour purse: " + Money.describePurse(this.character.inventory),
+					Style.CURRENCY);
+			if (stockNames.length === 0)
+			{
+				await Typewriter.TypeInstant("The shelves are bare. Everything there was, is sold.",
+						Style.WARNING);
+			}
+			for (let i = 0; i < stockNames.length; i++)
+			{
+				let item: Item = Items.byName(stockNames[i])!;
+				await Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name + " "
+						+ this.town().stockNotation(item.name) + " -- "
+						+ Money.describeCopper(this.town().buyPriceCopper(item)) + " each",
+						Style.PRICE);
+			}
+			if (this.character.inventory.items.length !== 0)
+			{
+				let sellable: string[] = [];
+				for (const item of this.character.inventory.items)
+				{
+					sellable.push(item.name + " (" + Money.describeCopper(this.town().sellPriceCopper(item))
+							+ " each)");
+				}
+				await Typewriter.TypeInstant("In your pack (Rose buys): " + sellable.join(", "),
+						Style.ITEM);
+			}
+			await Typewriter.Type("[buy <name or number> / sell <name> / talk / leave]", Style.COMMAND);
+			this.setActions(["buy", "sell", "talk", "leave"]);
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			let text: string = input.trim().toLowerCase();
+			if (text === "leave" || text === "back" || text === "done"
+					|| text === "exit")
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ROSE)!))
+			{
+				// Steal/attack resolved (or combat happened).
+			} else if (text === "talk" || text === "examine" || text === "sheet")
+			{
+				await this.talkToNpc(TownNpc.ROSE);
+			} else if (text.startsWith("buy "))
+			{
+				let wanted: string = text.substring(4).replace(/^the /, "").trim();
+				let item: Item | null = null;
+				let match: Items.Match | null = null;
+				let stock: Item[] = [];
+				for (const name of stockNames)
+				{
+					stock.push(Items.byName(name)!);
+				}
+				try
+				{
+					let index: number = parseIntStrict(wanted) - 1;
+					if (index >= 0 && index < stock.length)
+					{
+						item = stock[index];
+					}
+				} catch
+				{
+					match = Items.matchIn(stock, wanted);
+					item = match.item;
+				}
+				if (item !== null)
+				{
+					await Typewriter.Type(this.town().buyFromRose(this.character, item), Style.ITEM);
+				} else if (match !== null && match.ambiguous.length !== 0)
+				{
+					let options: string[] = [];
+					for (const candidate of match.ambiguous)
+					{
+						options.push((stock.indexOf(candidate) + 1) + ". " + candidate.name);
+					}
+					await Typewriter.Type("\"Which one, " + this.character.name + "? "
+							+ options.join(", ") + " -- buy the number.\"", Style.WARNING);
+				} else
+				{
+					await Typewriter.Type("\"I don't stock that, " + this.character.name
+							+ ". What you see is what exists.\"", Style.WARNING);
+				}
+			} else if (text.startsWith("sell "))
+			{
+				let wanted: string = text.substring(5).replace(/^the /, "").trim();
+				let match: Items.Match = Items.matchIn(this.character.inventory.items, wanted);
+				if (match.item !== null)
+				{
+					await Typewriter.Type(this.town().sellToRose(this.character, match.item), Style.CURRENCY);
+				} else if (match.ambiguous.length !== 0)
+				{
+					await Typewriter.Type("\"Which one, " + this.character.name + "? "
+							+ Game.namesOf(match.ambiguous) + " -- be more specific.\"", Style.WARNING);
+				} else
+				{
+					await Typewriter.Type("\"Nothing by that name in your pack, " + this.character.name
+							+ ". Unequip it first if you're wearing it.\"", Style.WARNING);
+				}
+			} else
+			{
+				await Typewriter.Type("Try: buy leather breastplate, buy 3, sell dagger, talk, or leave.",
+						Style.WARNING);
+			}
+			await this.saveCharacter();
+			await this.town().save();
+			if (!await this.pauseAndClear())
+			{
+				return;
+			}
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// Elior's bank
+	// ------------------------------------------------------------------
+
+	/** Parse "10 gp", "5 ep 3 sp", "100 copper" into exact coins, or null. */
+	private parseCoins(text: string): Coins | null {
+		let parts: string[] = text.trim().toLowerCase().split(/\s+/);
+		if (parts.length === 0 || parts.length % 2 !== 0)
+		{
+			return null;
+		}
+		let coins: Coins = new Coins();
+		for (let i = 0; i < parts.length; i += 2)
+		{
+			let amount: number;
+			try
+			{
+				amount = parseIntStrict(parts[i]);
+			} catch
+			{
+				return null;
+			}
+			let denom: number = Coins.denomination(parts[i + 1]);
+			if (amount < 0 || denom < 0)
+			{
+				return null;
+			}
+			coins.add(denom, amount);
+		}
+		return coins;
+	}
+
+	private async bankScreen(): Promise<void> {
+		this.io.clearScreen();
+		if (!this.town().alive(TownNpc.ELIOR))
+		{
+			await Typewriter.Type("\n" + TownDialogue.line(TownNpc.ELIOR,
+					TownDialogue.Situation.DEAD_PLACE, this.town(), this.character.name), Style.NPC);
+			return;
+		}
+		await Typewriter.Type("\n" + TownDialogue.line(TownNpc.ELIOR,
+				TownDialogue.greeting(TownNpc.ELIOR, this.town(), this.knownFace), this.town(),
+				this.character.name), Style.NPC);
+		while (true)
+		{
+			if (!this.town().alive(TownNpc.ELIOR) || this.character.health.current < 1)
+			{
+				return;
+			}
+			await Typewriter.TypeInstant("\nYour purse: " + Money.describePurse(this.character.inventory),
+					Style.CURRENCY);
+			if (this.town().bankAccountOpen)
+			{
+				await Typewriter.TypeInstant("Account balance: " + this.town().bankBalance.describe()
+						+ " (" + this.town().bankBalance.describeWeight() + ")", Style.CURRENCY);
+			} else
+			{
+				await Typewriter.TypeInstant("No account. Opening one costs "
+						+ Money.describeCopper(this.town().feeCopper(TownNpc.ELIOR,
+								Town.BANK_ACCOUNT_FEE_COPPER))
+						+ ", once, ever -- it outlives characters.", Style.PRICE);
+			}
+			await Typewriter.Type("[open account / deposit <coins|all> / withdraw <coins|all> / "
+					+ "convert all / convert <coins> to <unit> / talk / leave]", Style.COMMAND);
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			let text: string = input.trim().toLowerCase();
+			if (text === "leave" || text === "back" || text === "done"
+					|| text === "exit")
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ELIOR)!))
+			{
+				// Resolved.
+			} else if (text === "talk" || text === "examine" || text === "sheet")
+			{
+				await this.talkToNpc(TownNpc.ELIOR);
+			} else if (text === "open account" || text === "account"
+					|| text === "open")
+			{
+				await this.openBankAccount();
+			} else if (text.startsWith("deposit"))
+			{
+				await this.bankDeposit(text.substring("deposit".length).trim());
+			} else if (text.startsWith("withdraw"))
+			{
+				await this.bankWithdraw(text.substring("withdraw".length).trim());
+			} else if (text.startsWith("convert") || text.startsWith("break"))
+			{
+				await this.bankConvert(text);
+			} else
+			{
+				await Typewriter.Type("Try: open account, deposit 10 gp, deposit all, withdraw 5 ep, "
+						+ "convert all, convert 1 pp to ep, talk, leave.", Style.WARNING);
+			}
+			await this.saveCharacter();
+			await this.town().save();
+			if (!await this.pauseAndClear())
+			{
+				return;
+			}
+		}
+	}
+
+	private async openBankAccount(): Promise<void> {
+		if (this.town().bankAccountOpen)
+		{
+			await Typewriter.Type("\"The account is already open, " + this.character.name
+					+ ". It was paid for once. Once is the whole point.\"", Style.NPC);
+			return;
+		}
+		let fee: number = this.town().feeCopper(TownNpc.ELIOR, Town.BANK_ACCOUNT_FEE_COPPER);
+		let purse: Coins = this.character.inventory.coins();
+		let transaction: Coins.Transaction | null = Coins.pay(purse, this.town().bankReserve, fee);
+		if (transaction === null)
+		{
+			await Typewriter.Type("\"" + Money.describeCopper(fee) + ", " + this.character.name
+					+ ". Your purse, or my ability to make change, says otherwise.\"",
+					Style.WARNING);
+			return;
+		}
+		this.character.inventory.setCoins(purse);
+		this.town().bankAccountOpen = true;
+		await Typewriter.Type("Account opened for " + Money.describeCopper(fee) + ". "
+				+ transaction.describe("You hand over")
+				+ " Whatever you store here survives you, " + this.character.name + ".",
+				Style.CURRENCY);
+	}
+
+	private async bankDeposit(argument: string): Promise<void> {
+		if (!this.town().bankAccountOpen)
+		{
+			await Typewriter.Type("\"No account, no deposits, " + this.character.name
+					+ ". Five gold, once. Conversion is free either way.\"", Style.WARNING);
+			return;
+		}
+		let purse: Coins = this.character.inventory.coins();
+		let deposit: Coins | null = argument === "all" ? purse.copy() : this.parseCoins(argument);
+		if (deposit === null || deposit.isEmpty())
+		{
+			await Typewriter.Type("Deposit what? Try: deposit 10 gp, deposit 5 ep 3 sp, deposit all.",
+					Style.WARNING);
+			return;
+		}
+		if (!purse.subtractAll(deposit))
+		{
+			await Typewriter.Type("\"You don't have those exact coins, " + this.character.name
+					+ ". I count what is, not what should be.\"", Style.WARNING);
+			return;
+		}
+		this.character.inventory.setCoins(purse);
+		this.town().bankBalance.addAll(deposit);
+		await Typewriter.Type("Deposited " + deposit.describe() + ". Balance: "
+				+ this.town().bankBalance.describe() + ".", Style.CURRENCY);
+	}
+
+	private async bankWithdraw(argument: string): Promise<void> {
+		if (!this.town().bankAccountOpen)
+		{
+			await Typewriter.Type("\"No account, nothing to withdraw, " + this.character.name + ".\"",
+					Style.WARNING);
+			return;
+		}
+		let purse: Coins = this.character.inventory.coins();
+		if (argument === "all")
+		{
+			let all: Coins = this.town().bankBalance.copy();
+			purse.addAll(all);
+			this.town().bankBalance.clear();
+			this.character.inventory.setCoins(purse);
+			await Typewriter.Type("Withdrew everything: " + all.describe() + ". Purse: "
+					+ Money.describePurse(this.character.inventory) + ".", Style.CURRENCY);
+			return;
+		}
+		let wanted: Coins | null = this.parseCoins(argument);
+		if (wanted === null || wanted.isEmpty())
+		{
+			await Typewriter.Type("Withdraw what? Try: withdraw 10 gp, withdraw 5 ep, withdraw all.",
+					Style.WARNING);
+			return;
+		}
+		if (this.town().bankBalance.subtractAll(wanted))
+		{
+			purse.addAll(wanted);
+			this.character.inventory.setCoins(purse);
+			await Typewriter.Type("Withdrew " + wanted.describe() + ". Balance: "
+					+ this.town().bankBalance.describe() + ".", Style.CURRENCY);
+			return;
+		}
+		// Exact denominations not in the balance: pay the value out of
+		// the balance, breaking coins against Elior's reserve.
+		let amount: number = wanted.totalCopper();
+		let balance: Coins = this.town().bankBalance;
+		let exact: Coins | null = Coins.exactFrom(balance, amount, false);
+		if (exact !== null)
+		{
+			balance.subtractAll(exact);
+			purse.addAll(exact);
+			this.character.inventory.setCoins(purse);
+			await Typewriter.Type("Withdrew " + exact.describe() + " (same value, "
+					+ this.character.name + "). Balance: " + balance.describe() + ".",
+					Style.CURRENCY);
+			return;
+		}
+		// Simulate first: value moves balance -> reserve (with change),
+		// then canonical coins reserve -> player. Refuse before touching
+		// anything if the reserve can't supply them.
+		let received: Coins = Coins.canonical(amount);
+		let reserveProbe: Coins = this.town().bankReserve.copy();
+		let balanceProbe: Coins = balance.copy();
+		if (Coins.payout(balanceProbe, reserveProbe, amount) === null
+				|| !reserveProbe.subtractAll(received))
+		{
+			await Typewriter.Type("\"I cannot break that cleanly today, " + this.character.name
+					+ ". Withdraw exact coins instead.\"", Style.WARNING);
+			return;
+		}
+		Coins.payout(balance, this.town().bankReserve, amount);
+		this.town().bankReserve.subtractAll(received);
+		purse.addAll(received);
+		this.character.inventory.setCoins(purse);
+		await Typewriter.Type("Withdrew " + received.describe() + ". Balance: "
+				+ this.town().bankBalance.describe() + ".", Style.CURRENCY);
+	}
+
+	private async bankConvert(text: string): Promise<void> {
+		let purse: Coins = this.character.inventory.coins();
+		let argument: string = text.replace(/^(convert|break)\s*/, "").trim();
+		if (argument === "all" || argument.length === 0)
+		{
+			// Whole purse to highest denominations, swapped with reserve.
+			let value: number = purse.totalCopper();
+			let fee: number = this.town().opinion(TownNpc.ELIOR) <= -20 ? Math.max(1, Math.trunc(value / 20)) : 0;
+			let received: Coins = Coins.canonical(value - fee);
+			if (!this.town().bankReserve.subtractAll(received))
+			{
+				await Typewriter.Type("\"My reserve can't cover that conversion today, "
+						+ this.character.name + ". Smaller amounts.\"", Style.WARNING);
+				return;
+			}
+			this.town().bankReserve.addAll(purse);
+			this.character.inventory.setCoins(received);
+			await Typewriter.Type("Elior counts, swaps, counts again. Your purse is now "
+					+ received.describe() + " (" + received.describeWeight() + ")"
+					+ (fee > 0 ? ", less a " + Money.describeCopper(fee) + " fee." : "."),
+					Style.CURRENCY);
+			return;
+		}
+		// convert <coins> to <unit>  /  break <coins> into <unit>
+		let sides: string[] = argument.split(/\s+(?:to|into)\s+/);
+		if (sides.length !== 2)
+		{
+			await Typewriter.Type("Try: convert all, convert 1 pp to ep, convert 100 sp to gp, "
+					+ "break 1 gp into sp.", Style.WARNING);
+			return;
+		}
+		let given: Coins | null = this.parseCoins(sides[0]);
+		let target: number = Coins.denomination(sides[1].trim());
+		if (given === null || given.isEmpty() || target < 0)
+		{
+			await Typewriter.Type("Try: convert 1 pp to ep, convert 100 sp to gp.", Style.WARNING);
+			return;
+		}
+		let value: number = given.totalCopper();
+		if (value % Coins.VALUES[target] !== 0)
+		{
+			await Typewriter.Type("\"" + given.describe() + " doesn't divide evenly into "
+					+ Coins.NAMES[target] + ", " + this.character.name
+					+ ". I do not round. I never round.\"", Style.WARNING);
+			return;
+		}
+		let received: Coins = new Coins();
+		received.set(target, Math.trunc(value / Coins.VALUES[target]));
+		if (!purse.subtractAll(given))
+		{
+			await Typewriter.Type("\"You don't have those exact coins, " + this.character.name + ".\"",
+					Style.WARNING);
+			return;
+		}
+		if (!this.town().bankReserve.subtractAll(received))
+		{
+			await Typewriter.Type("\"My reserve is short on " + Coins.NAMES[target] + " today, "
+					+ this.character.name + ".\"", Style.WARNING);
+			return;
+		}
+		this.town().bankReserve.addAll(given);
+		purse.addAll(received);
+		this.character.inventory.setCoins(purse);
+		await Typewriter.Type("Converted " + given.describe() + " into " + received.describe()
+				+ ". Purse: " + Money.describePurse(this.character.inventory) + ".",
+				Style.CURRENCY);
+	}
+
+	// ------------------------------------------------------------------
+	// Erika's inn
+	// ------------------------------------------------------------------
+
+	private async innScreen(): Promise<void> {
+		this.io.clearScreen();
+		if (!this.town().alive(TownNpc.ERIKA))
+		{
+			await Typewriter.Type("\n" + TownDialogue.line(TownNpc.ERIKA,
+					TownDialogue.Situation.DEAD_PLACE, this.town(), this.character.name), Style.NPC);
+			return;
+		}
+		await Typewriter.Type("\n" + TownDialogue.line(TownNpc.ERIKA,
+				this.character.isFallenPaladin() ? TownDialogue.Situation.FALLEN_PALADIN
+						: TownDialogue.greeting(TownNpc.ERIKA, this.town(), this.knownFace),
+				this.town(), this.character.name), Style.NPC);
+		while (true)
+		{
+			if (!this.town().alive(TownNpc.ERIKA) || this.character.health.current < 1)
+			{
+				return;
+			}
+			if (this.character.innRoomAccess)
+			{
+				await Typewriter.TypeInstant("\nThe room upstairs is yours, " + this.character.name
+						+ ". Stored there: "
+						+ (this.town().innStorage.length === 0 ? "nothing yet"
+								: this.town().innStorage.join(", "))
+						+ ".", Style.ITEM);
+			} else
+			{
+				await Typewriter.TypeInstant("\nThe room upstairs costs "
+						+ Money.describeCopper(this.town().feeCopper(TownNpc.ERIKA,
+								Town.INN_ROOM_FEE_COPPER))
+						+ " for your lifetime, " + this.character.name
+						+ ". Stored things outlive guests; access doesn't.", Style.PRICE);
+			}
+			await Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
+					Style.CURRENCY);
+			await Typewriter.Type("[rent room / rest / store <item> / retrieve <item> / talk / leave]",
+					Style.COMMAND);
+			this.setActions(["rent room", "rest", "store", "retrieve", "talk", "leave"]);
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			let text: string = input.trim().toLowerCase();
+			if (text === "leave" || text === "back" || text === "done"
+					|| text === "exit")
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ERIKA)!))
+			{
+				// Resolved.
+			} else if (text === "talk" || text === "examine" || text === "sheet")
+			{
+				await this.talkToNpc(TownNpc.ERIKA);
+			} else if (text === "rest" || text === "long rest" || text === "sleep")
+			{
+				await this.restAtInn();
+			} else if (text === "rent room" || text === "rent" || text === "pay"
+					|| text === "room")
+			{
+				await this.rentInnRoom();
+			} else if (text.startsWith("store "))
+			{
+				await this.storeAtInn(text.substring(6).replace(/^the /, "").trim());
+			} else if (text.startsWith("retrieve ") || text.startsWith("take "))
+			{
+				await this.retrieveFromInn(text.replace(/^(retrieve|take)\s+/, "")
+						.replace(/^the /, "").trim());
+			} else
+			{
+				await Typewriter.Type("Try: rent room, store longsword, retrieve longsword, talk, leave.",
+						Style.WARNING);
+			}
+			await this.saveCharacter();
+			await this.town().save();
+			if (!await this.pauseAndClear())
+			{
+				return;
+			}
+		}
+	}
+
+	private async rentInnRoom(): Promise<void> {
+		if (this.character.innRoomAccess)
+		{
+			await Typewriter.Type("\"Already yours, " + this.character.name
+					+ ". For as long as you're you.\"", Style.NPC);
+			return;
+		}
+		let fee: number = this.town().feeCopper(TownNpc.ERIKA, Town.INN_ROOM_FEE_COPPER);
+		let purse: Coins = this.character.inventory.coins();
+		let transaction: Coins.Transaction | null = Coins.pay(purse, this.town().innTill, fee);
+		if (transaction === null)
+		{
+			await Typewriter.Type("\"" + Money.describeCopper(fee) + ", " + this.character.name
+					+ ". Come back when your purse agrees.\"", Style.WARNING);
+			return;
+		}
+		this.character.inventory.setCoins(purse);
+		this.character.innRoomAccess = true;
+		await Typewriter.Type("The room upstairs is yours, " + this.character.name + ". "
+				+ transaction.describe("You hand over")
+				+ " Whatever you store there stays, whatever happens to you.", Style.ITEM);
+	}
+
+	private async storeAtInn(wanted: string): Promise<void> {
+		if (!this.character.innRoomAccess)
+		{
+			await Typewriter.Type("\"Rent the room first, " + this.character.name
+					+ ". Two gold, your lifetime.\"", Style.WARNING);
+			return;
+		}
+		let match: Items.Match = Items.matchIn(this.character.inventory.items, wanted);
+		if (match.item === null)
+		{
+			await Typewriter.Type(match.ambiguous.length === 0
+					? "\"Nothing by that name in your pack, " + this.character.name
+							+ ". Unequip it first if you're wearing it.\""
+					: "\"Which one, " + this.character.name + "? " + Game.namesOf(match.ambiguous)
+							+ " -- be more specific.\"",
+					Style.WARNING);
+			return;
+		}
+		removeValue(this.character.inventory.items, match.item);
+		this.town().innStorage.push(match.item.name);
+		await Typewriter.Type("Stored the " + match.item.name + " in your room. It'll be here, "
+				+ this.character.name + ". Even if you aren't.", Style.ITEM);
+	}
+
+	private async retrieveFromInn(wanted: string): Promise<void> {
+		if (!this.character.innRoomAccess)
+		{
+			await Typewriter.Type("\"Rent the room first, " + this.character.name
+					+ ". Two gold, your lifetime. What's stored stays stored until then.\"",
+					Style.WARNING);
+			return;
+		}
+		let stored: Item[] = [];
+		for (const name of this.town().innStorage)
+		{
+			stored.push(Items.byName(name)!);
+		}
+		let match: Items.Match = Items.matchIn(stored, wanted);
+		if (match.item === null)
+		{
+			await Typewriter.Type(match.ambiguous.length === 0
+					? "\"Nothing by that name in the room, " + this.character.name + ".\""
+					: "\"Which one, " + this.character.name + "? " + Game.namesOf(match.ambiguous)
+							+ " -- be more specific.\"",
+					Style.WARNING);
+			return;
+		}
+		removeValue(this.town().innStorage, match.item.name);
+		this.character.inventory.items.push(match.item.copy());
+		await Typewriter.Type("Retrieved the " + match.item.name + " from your room.", Style.ITEM);
+	}
+
+	/** Long rest in the inn room: slots/pool/features back, HP unchanged. */
+	private async restAtInn(): Promise<void> {
+		if (!this.town().alive(TownNpc.ERIKA))
+		{
+			await Typewriter.Type("The inn is quiet. No rest to be had here.", Style.WARNING);
+			return;
+		}
+		if (!this.character.innRoomAccess)
+		{
+			await Typewriter.Type("\"Rent the room first, " + this.character.name
+					+ ". Two gold, your lifetime -- then rest whenever.\"", Style.NPC);
+			return;
+		}
+		this.character.longRest();
+		await Typewriter.Type("You rest upstairs. Spell slots, Lay on Hands, and features are "
+				+ "restored. HP stays " + this.character.health.current + "/"
+				+ this.character.health.max + " -- Mousey heals wounds, for a sum.",
+				Style.HEALING);
+		await this.saveCharacter();
+	}
+
+	/** Ali's spell shop: finite scrolls, learn permanently if allowed. */
+	private async spellShopScreen(): Promise<void> {
+		this.io.clearScreen();
+		if (!this.town().alive(TownNpc.ALI))
+		{
+			await Typewriter.Type("\n" + TownDialogue.line(TownNpc.ALI,
+					TownDialogue.Situation.DEAD_PLACE, this.town(), this.character.name), Style.NPC);
+			return;
+		}
+		await Typewriter.Type("\n" + TownDialogue.line(TownNpc.ALI,
+				TownDialogue.greeting(TownNpc.ALI, this.town(), this.knownFace), this.town(),
+				this.character.name), Style.NPC);
+		if (!this.character.isCaster())
+		{
+			await Typewriter.Type("\"A " + this.character.className() + ", " + this.character.name
+					+ "? Browse all you like. The words won't stick without the gift.\"",
+					Style.NPC);
+		}
+		while (true)
+		{
+			if (!this.town().alive(TownNpc.ALI) || this.character.health.current < 1)
+			{
+				return;
+			}
+			await Typewriter.TypeInstant("\nScrolls (finite):", Style.TITLE);
+			for (const entry of this.town().aliStock.entries())
+			{
+				let spell: Spells.Spell | null = Spells.byName(entry[0]);
+				if (spell === null)
+				{
+					continue;
+				}
+				let known: boolean = this.character.knownSpells.includes(spell.name());
+				let allowed: boolean = spell.onList(this.character.className())
+						&& (spell.level() === 0
+								|| this.character.spellSlotsMax()[spell.level() - 1] > 0);
+				await Typewriter.TypeInstant("  " + spell.name() + " ("
+						+ (spell.level() === 0 ? "cantrip" : "level " + spell.level()) + ") "
+						+ this.town().aliStockNotation(spell.name()) + " -- "
+						+ Money.describeCopper(this.town().feeCopper(TownNpc.ALI, spell.priceCopper()))
+						+ " each"
+						+ (known ? " [known]" : allowed ? "" : " [not for your class/level]")
+						+ " " + spell.description(), Style.ITEM);
+			}
+			await Typewriter.TypeInstant("Known: " + (this.character.knownSpells.length === 0 ? "none"
+					: this.character.knownSpells.join(", ")), Style.COMMAND);
+			await Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
+					Style.CURRENCY);
+			await Typewriter.Type("[learn <spell> / talk / leave]", Style.COMMAND);
+			this.setActions(["learn", "talk", "leave"]);
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			let text: string = input.trim().toLowerCase();
+			if (text === "leave" || text === "back" || text === "done")
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ALI)!))
+			{
+				// Resolved.
+			} else if (text === "talk" || text === "examine" || text === "sheet")
+			{
+				await this.talkToNpc(TownNpc.ALI);
+			} else if (text.startsWith("learn ") || text.startsWith("buy "))
+			{
+				await this.learnSpell(text.replace(/^(learn|buy)\s+/, "").trim());
+			} else
+			{
+				await Typewriter.Type("Try: learn fire bolt, talk, leave.", Style.WARNING);
+			}
+			await this.saveCharacter();
+			await this.town().save();
+			if (!await this.pauseAndClear())
+			{
+				return;
+			}
+		}
+	}
+
+	private async learnSpell(wanted: string): Promise<void> {
+		let spell: Spells.Spell | null = null;
+		for (const name of this.town().aliStock.keys())
+		{
+			if (name.toLowerCase() === (wanted).toLowerCase() && (this.town().aliStock.get(name) ?? 0) > 0)
+			{
+				spell = Spells.byName(name);
+			}
+		}
+		if (spell === null)
+		{
+			await Typewriter.Type("\"No scroll by that name, " + this.character.name
+					+ ". Finite stock, remember.\"", Style.WARNING);
+			return;
+		}
+		if (this.character.knownSpells.includes(spell.name()))
+		{
+			await Typewriter.Type("\"You already know " + spell.name() + ", "
+					+ this.character.name + ".\"", Style.WARNING);
+			return;
+		}
+		if (!spell.onList(this.character.className()))
+		{
+			await Typewriter.Type("\"" + spell.name() + " isn't on the " + this.character.className()
+					+ " list, " + this.character.name + ". I won't sell you words that "
+					+ "won't stick.\"", Style.WARNING);
+			return;
+		}
+		if (spell.level() > 0 && this.character.spellSlotsMax()[spell.level() - 1] <= 0)
+		{
+			await Typewriter.Type("\"Level " + spell.level() + " magic is beyond you yet, "
+					+ this.character.name + ". Come back stronger.\"", Style.WARNING);
+			return;
+		}
+		let price: number = this.town().feeCopper(TownNpc.ALI, spell.priceCopper());
+		let purse: Coins = this.character.inventory.coins();
+		let transaction: Coins.Transaction | null = Coins.pay(purse, this.town().aliTill, price);
+		if (transaction === null)
+		{
+			await Typewriter.Type("\"" + Money.describeCopper(price) + ", " + this.character.name
+					+ ". Knowledge has a price.\"", Style.WARNING);
+			return;
+		}
+		this.character.inventory.setCoins(purse);
+		this.town().aliStock.set(spell.name(), (this.town().aliStock.get(spell.name()) ?? 0) + (-1));
+		this.character.knownSpells.push(spell.name());
+		await Typewriter.Type("You study the scroll until the words settle. Learned "
+				+ spell.name() + " permanently. " + transaction.describe("You hand over"),
+				Style.XP);
+	}
+
+	/** Mousey's church: healing for a small sum, exact coins. */
+	private async churchScreen(): Promise<void> {
+		this.io.clearScreen();
+		if (!this.town().alive(TownNpc.MOUSEY))
+		{
+			await Typewriter.Type("\n" + TownDialogue.line(TownNpc.MOUSEY,
+					TownDialogue.Situation.DEAD_PLACE, this.town(), this.character.name), Style.NPC);
+			await Typewriter.Type("No church healing without Mousey. Potions and your own "
+					+ "spells will have to do.", Style.WARNING);
+			return;
+		}
+		await Typewriter.Type("\n" + TownDialogue.line(TownNpc.MOUSEY,
+				TownDialogue.greeting(TownNpc.MOUSEY, this.town(), this.knownFace), this.town(),
+				this.character.name), Style.NPC);
+		while (true)
+		{
+			if (!this.town().alive(TownNpc.MOUSEY) || this.character.health.current < 1)
+			{
+				return;
+			}
+			let missing: number = this.character.health.max - this.character.health.current;
+			let perHp: number = this.town().feeCopper(TownNpc.MOUSEY, 10); // 1 sp per HP, opinion-adjusted
+			await Typewriter.TypeInstant("\nYou are at " + this.character.health.current + "/"
+					+ this.character.health.max + " HP. Healing: "
+					+ Money.describeCopper(perHp) + " per HP (full heal "
+					+ Money.describeCopper(perHp * Math.max(0, missing)) + ").", Style.HEALING);
+			await Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
+					Style.CURRENCY);
+			await Typewriter.Type("[heal / heal <hp> / talk / leave]", Style.COMMAND);
+			this.setActions(["heal", "talk", "leave"]);
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			let text: string = input.trim().toLowerCase();
+			if (text === "leave" || text === "back" || text === "done")
+			{
+				await this.saveCharacter();
+				await this.town().save();
+				return;
+			}
+			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.MOUSEY)!))
+			{
+				// Resolved.
+			} else if (text === "talk" || text === "examine" || text === "sheet")
+			{
+				await this.talkToNpc(TownNpc.MOUSEY);
+			} else if (text === "heal" || text.startsWith("heal "))
+			{
+				let amount: number = missing;
+				if (text.startsWith("heal "))
+				{
+					try
+					{
+						amount = parseIntStrict(text.substring(5).trim());
+					} catch
+					{
+						await Typewriter.Type("Heal how many HP?", Style.WARNING);
+						continue;
+					}
+				}
+				await this.churchHeal(amount);
+			} else
+			{
+				await Typewriter.Type("Try: heal, heal 10, talk, leave.", Style.WARNING);
+			}
+			await this.saveCharacter();
+			await this.town().save();
+			if (!await this.pauseAndClear())
+			{
+				return;
+			}
+		}
+	}
+
+	private async churchHeal(amount: number): Promise<void> {
+		let missing: number = this.character.health.max - this.character.health.current;
+		let heal: number = Math.max(0, Math.min(amount, missing));
+		if (heal <= 0)
+		{
+			await Typewriter.Type("\"You're whole already, " + this.character.name
+					+ ". Save your coin.\"", Style.NPC);
+			return;
+		}
+		let price: number = this.town().feeCopper(TownNpc.MOUSEY, 10) * heal;
+		let purse: Coins = this.character.inventory.coins();
+		let transaction: Coins.Transaction | null = Coins.pay(purse, this.town().churchTill, price);
+		if (transaction === null)
+		{
+			await Typewriter.Type("\"That would be " + Money.describeCopper(price) + ", "
+					+ this.character.name + ". Heal fewer HP, or come back richer.\"",
+					Style.WARNING);
+			return;
+		}
+		this.character.inventory.setCoins(purse);
+		this.character.health.Restore(heal);
+		await Typewriter.Type("Mousey's hands glow; wounds close. +" + heal + " HP ("
+				+ this.character.health.current + "/" + this.character.health.max + "). "
+				+ transaction.describe("You donate"), Style.HEALING);
+	}
+
+	private async equipScreen(): Promise<void> {
+		this.io.clearScreen();
+		while (true)
+		{
+			await Exploration.printInventory(this.character);
+			await Typewriter.Type("[equip <item> / equip <item> off hand / unequip <item> / back]",
+					Style.COMMAND);
+			this.setActions(["equip", "unequip", "back"]);
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				await this.saveCharacter();
+				return;
+			}
+			let text: string = input.trim().toLowerCase();
+			if (text === "back" || text === "done" || text === "leave" || text === "exit")
+			{
+				await this.saveCharacter();
+				return;
+			}
+			if (text.startsWith("equip "))
+			{
+				let wanted: string = text.substring(6).replace(/^the /, "").trim();
+				let offHand: boolean = wanted.endsWith(" off hand") || wanted.endsWith(" offhand");
+				if (offHand)
+				{
+					wanted = wanted.replace(/ off ?hand$/, "").trim();
+				}
+				let match: Items.Match = Items.matchIn(this.character.inventory.items, wanted);
+				if (match.item === null)
+				{
+					await Typewriter.Type(match.ambiguous.length === 0
+							? "You don't have \"" + wanted + "\" in your pack."
+							: "Which one? " + Game.namesOf(match.ambiguous) + " -- be more specific.",
+							Style.WARNING);
+				} else
+				{
+					let message: string = this.character.equipItem(match.item, offHand);
+					await Typewriter.Type(message + " (AC " + this.character.recalculateAC() + ")",
+							Style.ITEM);
+				}
+			}
+			else if (text.startsWith("unequip "))
+			{
+				let wanted: string = text.substring(8).trim();
+				await Typewriter.Type(this.character.inventory.unequip(wanted), Style.ITEM);
+				this.character.recalculateAC();
+			} else
+			{
+				await Typewriter.Type("Try: equip shortsword, equip wooden buckler off hand, unequip dagger, back.",
+						Style.WARNING);
+			}
+			await this.saveCharacter();
+			if (!await this.pauseAndClear())
+			{
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Age choice: type an age in the race's range, or blank/"random"
+	 * to keep the rolled age. Out-of-range and non-numeric answers
+	 * reprompt with the range shown. False on EOF.
+	 */
+	private async chooseAge(): Promise<boolean> {
+		let range: number[] = Races.ageRange(this.character.race!.name);
+		while (true)
+		{
+			await Typewriter.Type("\nHow old is your character? " + this.character.race!.name
+					+ "s here are " + range[0] + " to " + range[1]
+					+ " years old. (Leave blank for random age: "
+					+ this.character.race!.age + ")");
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				return false;
+			}
+			let text: string = input.trim().toLowerCase();
+			if (text.length === 0 || text === "random")
+			{
+				if (this.character.race!.age < range[0] || this.character.race!.age > range[1])
+				{
+					this.character.race!.age = Races.rollAge(this.character.race!.name);
+				}
+				return true;
+			}
+			try
+			{
+				let age: number = parseIntStrict(text);
+				if (age >= range[0] && age <= range[1])
+				{
+					this.character.race!.age = age;
+					return true;
+				}
+				await Typewriter.Type("Age must be between " + range[0] + " and " + range[1]
+						+ " for a " + this.character.race!.name + ".", Style.WARNING);
+			} catch
+			{
+				await Typewriter.Type("Please type an age between " + range[0] + " and " + range[1]
+						+ ", or leave blank for random.", Style.WARNING);
+			}
+		}
+	}
+
+	// Character creation (original prompts preserved)
+	public async GenerateCharacter(): Promise<boolean> {
+		while (true)
+		{
+			this.character = new Character();
+			let halfElfBonus: string | null = null;
+
+			await Typewriter.Type("\nWhat is your character's gender? (Leave blank for random gender)");
+			let gender: string | null = await this.readLine();
+			if (gender === null)
+			{
+				return false;
+			}
+			this.character.ChooseGender(gender);
+
+			await Typewriter.Type("\nWhat is your character's name? (Leave blank for random name)");
+			let name: string | null = await this.readLine();
+			if (name === null)
+			{
+				return false;
+			}
+			this.character.ChooseName(name);
+
+			await Typewriter.Type("\nWhat is your character's race? (Leave blank for random race)");
+			await Typewriter.Type("[" + Races.RACES.join(", ") + "]");
+			let race: string | null = await this.readLine();
+			if (race === null)
+			{
+				return false;
+			}
+			this.character.ChooseRace(race);
+			if (!await this.chooseAge())
+			{
+				return false;
+			}
+
+			let raceName: string = this.character.race!.name.toLowerCase();
+			if (raceName === "human" || raceName === "half-elf" || raceName === "half elf")
+			{
+				await Typewriter.Type("\nAs a " + this.character.race!.name
+						+ " you get a language selection. What language would you like? (Leave blank for random language)");
+				await Typewriter.Type("[" + Languages.LANGUAGES.join(", ") + "]");
+				await Typewriter.Type("(Please keep in mind that you already speak: " + "[" + this.character.race!.languages.join(", ") + "]" + ")");
+				let language: string | null = await this.readLine();
+				if (language === null)
+				{
+					return false;
+				}
+				this.character.AddLanguage(language);
+			}
+
+			if (raceName === "half-elf" || raceName === "half elf")
+			{
+				await Typewriter.Type("\nAs a " + this.character.race!.name
+						+ " you get a +1 to two ability scores. Which two would you like? (Leave blank for random selection)");
+				await Typewriter.Type("[" + this.character.stats.core.STATS.join(", ") + "]");
+				await Typewriter.Type("(Please separate your choices with a space)");
+				let bonusStats: string | null = await this.readLine();
+				if (bonusStats === null)
+				{
+					return false;
+				}
+				halfElfBonus = bonusStats;
+			}
+
+			await Typewriter.Type("\nWhat is your character's class? (Leave blank for random class)");
+			await Typewriter.Type("[" + Classes.CLASSES.join(", ") + "]");
+			let characterClass: string | null = await this.readLine();
+			if (characterClass === null)
+			{
+				return false;
+			}
+			this.character.ChooseClass(characterClass);
+			if (!await this.chooseStats())
+			{
+				return false;
+			}
+			// Racial bonuses land after the scores are placed, and are shown.
+			let beforeRacial: string = this.statLine();
+			this.character.AddRacialStats(this.character.race!);
+			if (halfElfBonus !== null)
+			{
+				this.character.AddBonusStats(halfElfBonus);
+			}
+			this.character.refreshAfterRacialBonuses();
+			if (this.statLine() !== beforeRacial)
+			{
+				await Typewriter.Type("\nWith " + this.character.race!.name + " bonuses: " + this.statLine());
+			}
+			if (!await this.chooseStartingSpells())
+			{
+				return false;
+			}
+
+			await Typewriter.Type("\nWhat is your character's god or goddess? (Leave blank for random god)");
+			await Typewriter.Type("[" + Gods.GODS.join(", ") + "]");
+			let god: string | null = await this.readLine();
+			if (god === null)
+			{
+				return false;
+			}
+			this.character.setGod(god);
+
+			await Typewriter.Type("\nWhat is your character's alignment? (Leave blank for random alignment)");
+			await Typewriter.Type("[" + Alignments.ALIGNMENTS.join(", ") + "]");
+			let alignment: string | null = await this.readLine();
+			if (alignment === null)
+			{
+				return false;
+			}
+			this.character.setAlignment(alignment);
+			if (this.character.isFallenPaladin())
+			{
+				// House rule, allowed but named: 5e has no alignment
+				// restrictions, but this paladin's oath is broken.
+				await Typewriter.Type("\nWarning: a Paladin who is not Lawful Good or Lawful "
+						+ "Neutral is a Fallen Paladin -- an Oathbreaker. You may proceed; "
+						+ "the title, and Erika at the inn, will know.", Style.WARNING);
+			}
+
+			this.io.clearScreen();
+			await Typewriter.Type("\nCharacter Information:");
+			await Typewriter.Type(this.character.toString());
+			await Typewriter.Type("\nStart game with this character?");
+			await Typewriter.Type("[yes/no]");
+			this.setActions(["yes", "no"]);
+			let accept: string | null = await this.readLine();
+			if (accept === null)
+			{
+				return false;
+			}
+			this.io.clearScreen();
+			if (accept.toLowerCase().includes("yes"))
+			{
+				let loadout: string = this.character.grantStartingLoadout();
+				await Typewriter.Type("\n" + loadout);
+				await Typewriter.Type("Rose the Merchant waits in town if you'd like to spend it first. Elior the Banker and Erika the Innkeeper are there too.");
+				await this.saveCharacter();
+				// Intro stays readable before arriving in town clears it.
+				await this.pauseAndClear();
+				return true;
+			}
+		}
+	}
+
+
+	private statLine(): string {
+		let c: Core = this.character.stats.core;
+		let values: number[] = [c.strength, c.dexterity, c.constitution, c.intelligence, c.wisdom, c.charisma];
+		let line = '';
+		for (let i = 0; i < 6; i++)
+		{
+			if (i > 0) line += "  ";
+			line += StatAssignment.SHORT[i] + " " + values[i]
+					+ " (" + StatAssignment.modifierText(values[i]) + ")";
+		}
+		return line;
+	}
+
+	/**
+	 * Customizable ability scores. Rolled uses the game's original dice
+	 * (straight d20s) -- placement is new, power is not. NPCs never come
+	 * through here; they stay randomly rolled.
+	 */
+	private async chooseStats(): Promise<boolean> {
+		let className: string = this.character.className();
+		while (true)
+		{
+			await Typewriter.Type("\nHow do you want your ability scores?");
+			await Typewriter.Type("1) Rolled array -- roll six d20s (the game's classic dice) and place them yourself [default]");
+			await Typewriter.Type("2) Standard array -- 15, 14, 13, 12, 10, 8, placed by you");
+			await Typewriter.Type("3) Point buy -- 27 points, scores 8-15");
+			await Typewriter.Type("4) Classic -- fully random, in order, no choosing");
+			let mode: string | null = await this.readLine();
+			if (mode === null)
+			{
+				return false;
+			}
+			mode = mode.trim().toLowerCase();
+			if (mode.length === 0 || mode === "1" || mode.startsWith("roll"))
+			{
+				let scores: number[] = StatAssignment.rollArray();
+				await Typewriter.Type("\nYou rolled: " + StatAssignment.describeArray(scores));
+				if (await this.assignArray(scores, className)) return true;
+				if (this.lastInputWasEof) return false;
+			}
+			else if (mode === "2" || mode.startsWith("standard"))
+			{
+				let scores: number[] = StatAssignment.standardArray();
+				await Typewriter.Type("\nStandard array: " + StatAssignment.describeArray(scores));
+				if (await this.assignArray(scores, className)) return true;
+				if (this.lastInputWasEof) return false;
+			}
+			else if (mode === "3" || mode.startsWith("point"))
+			{
+				if (await this.pointBuy(className)) return true;
+				if (this.lastInputWasEof) return false;
+			}
+			else if (mode === "4" || mode.startsWith("classic") || mode.startsWith("random"))
+			{
+				this.character.GenerateStats();
+				await Typewriter.Type("\nThe dice decide: " + this.statLine());
+				return true;
+			}
+			else
+			{
+				await Typewriter.Type("Please enter 1, 2, 3, or 4.", Style.WARNING);
+			}
+		}
+	}
+
+	private lastInputWasEof = false;
+
+	/** Assign each array score to a stat; undo/restart/auto supported. */
+	private async assignArray(scores: number[], className: string): Promise<boolean> {
+		while (true)
+		{
+			let remaining: number[] = [...scores];
+			let assigned: Map<string, number> = new Map();
+			let order: string[] = [];
+			let restart: boolean = false;
+			await Typewriter.Type("A " + className + " usually wants their best scores in "
+					+ StatAssignment.SHORT[StatAssignment.priorityFor(className)[0]] + " and "
+					+ StatAssignment.SHORT[StatAssignment.priorityFor(className)[1]]
+					+ ". Type 'auto' for a sensible placement.");
+			while (assigned.size < 6)
+			{
+				await Typewriter.Type("\nRemaining scores: " + StatAssignment.describeArray(remaining));
+				if (assigned.size !== 0)
+				{
+					let soFar = "Placed: ";
+					for (let i = 0; i < 6; i++)
+					{
+						let v: number | null = (assigned.get(StatAssignment.STATS[i]) ?? null);
+						if (v !== null) soFar += StatAssignment.SHORT[i] + " " + v + "  ";
+					}
+					await Typewriter.Type(soFar.trim());
+				}
+				await Typewriter.Type("Which stat gets which score? e.g. 'str 15' -- or 'auto', 'undo', 'restart'.");
+				let input: string | null = await this.readLine();
+				if (input === null)
+				{
+					this.lastInputWasEof = true;
+					return false;
+				}
+				input = input.trim().toLowerCase();
+				if (input === "auto")
+				{
+					assigned = StatAssignment.autoAssign(className, scores);
+					break;
+				}
+				if (input === "restart")
+				{
+					restart = true;
+					break;
+				}
+				if (input === "undo")
+				{
+					if (order.length === 0)
+					{
+						await Typewriter.Type("Nothing to undo yet.", Style.WARNING);
+					}
+					else
+					{
+						let stat: string = order.pop()!;
+						remaining.push(assigned.get(stat)!);
+						assigned.delete(stat);
+					}
+					continue;
+				}
+				let parts: string[] = input.split(/\s+/);
+				let statIdx: number = parts.length === 2 ? StatAssignment.statIndex(parts[0]) : -1;
+				let value: number | null = null;
+				if (parts.length === 2)
+				{
+					try { value = parseIntStrict(parts[1]); } catch { value = null; }
+				}
+				if (statIdx < 0 || value === null)
+				{
+					await Typewriter.Type("Try e.g. 'dex 14', 'auto', 'undo', or 'restart'.", Style.WARNING);
+					continue;
+				}
+				let stat: string = StatAssignment.STATS[statIdx];
+				if (assigned.has(stat))
+				{
+					await Typewriter.Type(StatAssignment.SHORT[statIdx] + " already has " + (assigned.get(stat) ?? null)
+							+ ". Undo first if you want to change it.", Style.WARNING);
+					continue;
+				}
+				if (!removeValue(remaining, value))
+				{
+					await Typewriter.Type(value + " is not among your remaining scores.", Style.WARNING);
+					continue;
+				}
+				assigned.set(stat, value);
+				order.push(stat);
+			}
+			if (restart)
+			{
+				continue;
+			}
+			this.character.applyAssignedStats(assigned);
+			await Typewriter.Type("\nPlaced: " + this.statLine());
+			return true;
+		}
+	}
+
+	private async pointBuy(className: string): Promise<boolean> {
+		while (true)
+		{
+			let scores: number[] = [8, 8, 8, 8, 8, 8];
+			let restart: boolean = false;
+			await Typewriter.Type("Point buy: 27 points. Costs: 9=1, 10=2, 11=3, 12=4, 13=5, 14=7, 15=9. "
+					+ "Type e.g. 'str 15', 'auto' for a sensible spread, 'done' when happy, 'restart'.");
+			while (true)
+			{
+				let spent: number = StatAssignment.pointBuyTotal(scores);
+				let line = '';
+				for (let i = 0; i < 6; i++)
+				{
+					if (i > 0) line += "  ";
+					line += StatAssignment.SHORT[i] + " " + scores[i];
+				}
+				await Typewriter.Type("\n" + line + "   (" + (StatAssignment.POINT_BUY_BUDGET - spent) + " points left)");
+				let input: string | null = await this.readLine();
+				if (input === null)
+				{
+					this.lastInputWasEof = true;
+					return false;
+				}
+				input = input.trim().toLowerCase();
+				if (input === "restart")
+				{
+					restart = true;
+					break;
+				}
+				if (input === "auto")
+				{
+					// 15/14/13/12/10/8 costs exactly 27.
+					let assigned: Map<string, number> =
+							StatAssignment.autoAssign(className, StatAssignment.standardArray());
+					for (let i = 0; i < 6; i++) scores[i] = assigned.get(StatAssignment.STATS[i])!;
+					continue;
+				}
+				if (input === "done" || input.length === 0)
+				{
+					if (spent < StatAssignment.POINT_BUY_BUDGET)
+					{
+						await Typewriter.Type("You still have " + (StatAssignment.POINT_BUY_BUDGET - spent)
+								+ " unspent points. Type 'done' again to keep them unspent, or spend them.");
+						let confirm: string | null = await this.readLine();
+						if (confirm === null) { this.lastInputWasEof = true; return false; }
+						if (confirm.trim().toLowerCase() !== ("done").toLowerCase()) continue;
+					}
+					let assigned: Map<string, number> = new Map();
+					for (let i = 0; i < 6; i++) assigned.set(StatAssignment.STATS[i], scores[i]);
+					this.character.applyAssignedStats(assigned);
+					await Typewriter.Type("\nBought: " + this.statLine());
+					return true;
+				}
+				let parts: string[] = input.split(/\s+/);
+				let statIdx: number = parts.length === 2 ? StatAssignment.statIndex(parts[0]) : -1;
+				let value: number | null = null;
+				if (parts.length === 2)
+				{
+					try { value = parseIntStrict(parts[1]); } catch { value = null; }
+				}
+				if (statIdx < 0 || value === null || StatAssignment.pointBuyCost(value) < 0)
+				{
+					await Typewriter.Type("Try e.g. 'wis 14' (scores 8-15), 'auto', 'done', or 'restart'.", Style.WARNING);
+					continue;
+				}
+				let trial: number[] = [...scores];
+				trial[statIdx] = value;
+				if (!StatAssignment.pointBuyValid(trial))
+				{
+					await Typewriter.Type("That would cost " + StatAssignment.pointBuyTotal(trial)
+							+ " of 27 points. Lower something else first.", Style.WARNING);
+					continue;
+				}
+				scores = trial;
+			}
+			if (!restart) return false;
+		}
+	}
+
+	/** Casters pick starting spells from their class list (or keep defaults). */
+	private async chooseStartingSpells(): Promise<boolean> {
+		let className: string = this.character.className();
+		let defaults: string[] = Spells.startingKnown(className);
+		if (defaults.length === 0)
+		{
+			return true;
+		}
+		let options: string[] = [];
+		for (const spell of Spells.forClass(className))
+		{
+			if (spell.level() <= 1)
+			{
+				options.push(spell.name());
+			}
+		}
+		await Typewriter.Type("\nAs a " + className + " you start knowing " + defaults.length + " spells: "
+				+ defaults.join(", ") + ".");
+		await Typewriter.Type("Press enter to keep those, or type 'choose' to pick your own from: "
+				+ options.join(", ") + ".");
+		let input: string | null = await this.readLine();
+		if (input === null)
+		{
+			return false;
+		}
+		if (input.trim().toLowerCase() !== ("choose").toLowerCase())
+		{
+			// Keeping the defaults must actually grant them now, so the
+			// confirmation screen (which prints before the starting
+			// loadout) shows them instead of "none".
+			this.character.knownSpells = [...defaults];
+			return true;
+		}
+		let picked: string[] = [];
+		while (picked.length < defaults.length)
+		{
+			await Typewriter.Type("Pick spell " + (picked.length + 1) + " of " + defaults.length
+					+ " (name, or 'undo'):");
+			let pick: string | null = await this.readLine();
+			if (pick === null)
+			{
+				return false;
+			}
+			pick = pick.trim();
+			if (pick.toLowerCase() === ("undo").toLowerCase())
+			{
+				if (picked.length !== 0) picked.splice(picked.length - 1, 1);
+				continue;
+			}
+			let match: string | null = null;
+			for (const option of options)
+			{
+				if (option.toLowerCase() === (pick).toLowerCase()) match = option;
+			}
+			if (match === null)
+			{
+				await Typewriter.Type("That is not on the " + className + " list above.", Style.WARNING);
+				continue;
+			}
+			if (picked.includes(match))
+			{
+				await Typewriter.Type("You already picked " + match + ".", Style.WARNING);
+				continue;
+			}
+			picked.push(match);
+		}
+		this.character.knownSpells = picked;
+		await Typewriter.Type("You know: " + picked.join(", ") + ". Ali in town can teach you more.");
+		return true;
+	}
+
+	// ------------------------------------------------------------------
+	// Combat test (the original tested loop, preserved)
+	// ------------------------------------------------------------------
+
+	public async CombatTest(): Promise<void> {
+		while (true)
+		{
+			this.io.clearScreen();
+			await Typewriter.Type("Combat Test " + RPGGame.VERSION);
+			await Typewriter.Type("Which enemy would you like to spawn? (or type quit to exit)");
+			await Typewriter.Type("[" + Enemies.ENEMIES.join(", ") + "]");
+			this.setActions(["kobold", "goblin", "hobgoblin", "gnoll", "treasure chest", "quit"]);
+			let enemyName: string | null = await this.readLine();
+			if (enemyName === null)
+			{
+				return;
+			}
+			enemyName = enemyName.trim().toLowerCase();
+			if (enemyName === "quit" || enemyName === "exit")
+			{
+				return;
+			}
+
+			while (enemyName !== "kobold" && enemyName !== "goblin" && enemyName !== "hobgoblin"
+					&& enemyName !== "gnoll" && enemyName !== "treasure chest")
+			{
+				await Typewriter.Type("\nEnemy type not found. Please try again.\n");
+				await Typewriter.Type("\nWhich enemy would you like to spawn? (or type quit to exit)");
+				await Typewriter.Type("[" + Enemies.ENEMIES.join(", ") + "]");
+			this.setActions(["kobold", "goblin", "hobgoblin", "gnoll", "treasure chest", "quit"]);
+				enemyName = await this.readLine();
+				if (enemyName === null)
+				{
+					return;
+				}
+				enemyName = enemyName.trim().toLowerCase();
+				if (enemyName === "quit" || enemyName === "exit")
+				{
+					return;
+				}
+			}
+
+			let enemy: Enemy | null = null;
+			for (const candidate of Enemies.ENEMIES)
+			{
+				if (candidate.name.toLowerCase() === enemyName)
+				{
+					enemy = candidate.copy();
+					enemy.hp = Math.max(1, Rng.roll(candidate.hitDie));
+					// One weapon per enemy, here too.
+					enemy.actions = [candidate.actions[Rng.nextInt(candidate.actions.length)].copy()];
+				}
+			}
+
+			// Test loadout AC under the current armor formula:
+			// 10 + Dex + full leather set + iron kite shield.
+			let ac: number = 10 + this.character.stats.core.GetDexterityMod()
+					+ Inventory.armorClassBonusOf(
+							Items.LEATHER_SET, Items.IRON_KITE);
+
+			this.io.clearScreen();
+			this.character.ac = ac;
+			await Typewriter.Type("\nCharacter information:");
+			await Typewriter.Type("Name: " + this.character.name);
+			await Typewriter.Type("HP: " + this.character.health.current);
+			await Typewriter.Type("AC: " + this.character.ac);
+			await Typewriter.Type("Weapon: " + Items.LONGSWORD.name);
+			await Typewriter.Type("Shield: " + Items.IRON_KITE.name);
+			await Typewriter.Type("Armor: " + "[" + Items.LEATHER_SET.join(", ") + "]" + "\n");
+			await Typewriter.Type("\nEnemy information:");
+			await Typewriter.Type("Name: " + enemy!.name);
+			await Typewriter.Type("HP: " + enemy!.hp);
+			await Typewriter.Type("AC: " + enemy!.ac);
+			await Typewriter.Type("Actions: " + "[" + enemy!.actions.join(", ") + "]" + "\n");
+			if (!await this.pauseAndClear())
+			{
+				return;
+			}
+			this.io.clearScreen();
+			let outcome: Combat.Outcome = await new Combat(this.io, this.character, true).Encounter(enemy!);
+			if (outcome === Combat.Outcome.DEFEAT || outcome === Combat.Outcome.INPUT_ENDED)
+			{
+				return;
+			}
+			this.character.health.Restore(this.character.health.max);
+		}
+	}
+}

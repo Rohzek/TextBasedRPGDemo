@@ -1,0 +1,315 @@
+import { Inventory } from "../character/Inventory.js";
+import { Core } from "../character/stats/Core.js";
+import { Enemy } from "../enemies/Enemy.js";
+import { Armor } from "../items/Armor.js";
+import { Item } from "../items/Item.js";
+import { Items } from "../items/Items.js";
+import { Shield } from "../items/Shield.js";
+import { Weapon } from "../items/Weapon.js";
+import { NpcSheet } from "../npc/NpcSheet.js";
+import { Town } from "./Town.js";
+
+/**
+ * The three people who ARE the town. Each has a real character sheet
+ * (race, class, level, stats, HP, one weapon -- the same one-weapon
+ * rule as dungeon enemies) and wears decent gear, because a player
+ * can try to steal from them, attack them, talk them down, or kill
+ * them. Fighting one is meant to be a major challenge with a major
+ * reward: their gear is better than anything on Rose's opening
+ * shelves, lands in the tile loot pool if they die, and still leaves
+ * headroom for stronger and magic gear later.
+ *
+ * AC, attack bonus, and damage are DERIVED from gear + stats +
+ * level, the same math players use: AC = 10 + Dex mod + armor bonus
+ * (chest full, other pieces +1 up to +3, shield half rounded up);
+ * attack = proficiency + ability mod (Dex for Rose's finesse
+ * shortsword, Str for the others); damage = weapon die + ability
+ * mod. Class flavor abilities, kept small and principled (no magic
+ * system): Rose's first landed hit each fight is a sneak attack
+ * (+1d6), Erika the Paladin smites once per fight (+2d8 radiant on
+ * her first landed hit) and can lay on hands once per fight
+ * (heals 10, costs her turn).
+ *
+ * Rogues don't use shields: Rose's AC is Dex + studded leather, no
+ * shield. Elior (Fighter) and Erika (Paladin) keep theirs.
+ *
+ * They are named for people Erika knows; keep them playful and
+ * capable, never mocking. Their dialogue (see TownDialogue)
+ * has a tongue-in-cheek fourth-wall energy: they clearly know it's
+ * the same player behind every new character, but they only ever
+ * address the character by the character's own name.
+ *
+ * Java enum -> class with static instances; declaration order is
+ * the ordinal order (TownDialogue indexes its line table by it).
+ */
+export class TownNpc {
+  static readonly ROSE = new TownNpc(0, "Rose", "the Merchant", "Half-Elf", "Rogue", 5, 42, 250, "Shortsword+1",
+    ["Studded Leather Breastplate", "Studded Leather Greaves",
+      "Studded Leather Boots"],
+    null, ["Small Potion of Healing"],
+    [12, 17, 13, 14, 15, 16], 14,
+    "Rose keeps the only shop for miles and prices like she knows it. "
+    + "Her stock is finite, her memory is not.");
+  static readonly ELIOR = new TownNpc(1, "Elior", "the Banker", "Dwarf", "Fighter", 6, 52, 300, "Mace+1",
+    ["Iron Breastplate", "Iron Greaves"], "Leather Heater Shield",
+    ["Potion of Healing"],
+    [16, 11, 17, 15, 14, 12], 13,
+    "Elior counts coins the way other people breathe. The vault behind "
+    + "him holds whatever the town has trusted him with.");
+  static readonly ERIKA = new TownNpc(2, "Erika", "the Innkeeper", "Human", "Paladin", 5, 44, 300, "Longsword+1",
+    ["Iron Breastplate", "Iron Greaves"], "Leather Kite Shield",
+    ["Holy Symbol", "Potion of Healing"],
+    [16, 11, 15, 11, 14, 16], 12,
+    "Erika runs the inn, remembers every guest, and keeps an oath the "
+    + "way other people keep a ledger. The holy symbol is not decoration.");
+  static readonly ALI = new TownNpc(3, "Ali", "the Spell Merchant", "Elf", "Wizard", 6, 32, 350, "Quarterstaff",
+    [], null, ["Spellbook", "Potion of Healing"],
+    [8, 14, 12, 18, 13, 12], 13,
+    "Ali sells spells the way Rose sells swords: finite scrolls, exact prices, "
+    + "and opinions about your handwriting.");
+  static readonly MOUSEY = new TownNpc(4, "Mousey", "the Cleric", "Halfling", "Cleric", 5, 38, 300, "Mace+1",
+    ["Studded Leather Breastplate", "Leather Greaves"],
+    "Leather Heater Shield", ["Holy Symbol", "Potion of Healing"],
+    [12, 12, 14, 11, 17, 15], 12,
+    "Mousey keeps the church, the donation box, and a very gentle price list "
+    + "for putting adventurers back together.");
+  // Lamp has no building: he wanders the town (see Town.wanderLamp).
+  // A Bard 2 fallen on hard times -- dangerous-ish to a fresh
+  // character, a shameful errand for a mid-level one.
+  static readonly LAMP = new TownNpc(5, "Lamp", "the Drunk", "Human", "Bard", 2, 18, 50, "Dagger",
+    ["Leather Boots"], null,
+    ["Cracked Lute", "Bottle of Cheap Wine"],
+    [11, 13, 12, 10, 9, 15], 9,
+    "Lamp was a bard once, and on good nights still is. The town "
+    + "keeps him the way it keeps the well: mostly by not "
+    + "thinking about it.");
+
+  private static readonly VALUES: TownNpc[] = [
+    TownNpc.ROSE, TownNpc.ELIOR, TownNpc.ERIKA,
+    TownNpc.ALI, TownNpc.MOUSEY, TownNpc.LAMP,
+  ];
+
+  static values(): TownNpc[] {
+    return [...TownNpc.VALUES];
+  }
+
+  /** Java enum ordinal (declaration order). */
+  readonly ordinalValue: number;
+  readonly name: string;
+  readonly title: string;
+  readonly race: string;
+  readonly characterClass: string;
+  readonly level: number;
+  readonly maxHp: number;
+  readonly xp: number;
+  readonly weaponName: string;
+  /** Worn armor pieces, by catalog name. */
+  readonly armorNames: string[];
+  /** Shield by catalog name, or null (Rose: rogues don't use shields). */
+  readonly shieldName: string | null;
+  /** Other carried gear (holy symbol, potions), by catalog name. */
+  readonly carriedNames: string[];
+  /** Strength, Dexterity, Constitution, Intelligence, Wisdom, Charisma. */
+  readonly stats: number[];
+  /** Base difficulty of stealing from them, before opinion. */
+  readonly stealDc: number;
+  readonly blurb: string;
+
+  private constructor(ordinalValue: number, name: string, title: string, race: string,
+    characterClass: string, level: number, maxHp: number, xp: number, weaponName: string,
+    armorNames: string[], shieldName: string | null, carriedNames: string[], stats: number[],
+    stealDc: number, blurb: string) {
+    this.ordinalValue = ordinalValue;
+    this.name = name;
+    this.title = title;
+    this.race = race;
+    this.characterClass = characterClass;
+    this.level = level;
+    this.maxHp = maxHp;
+    this.xp = xp;
+    this.weaponName = weaponName;
+    this.armorNames = armorNames;
+    this.shieldName = shieldName;
+    this.carriedNames = carriedNames;
+    this.stats = stats;
+    this.stealDc = stealDc;
+    this.blurb = blurb;
+  }
+
+  ordinal(): number {
+    return this.ordinalValue;
+  }
+
+  fullName(): string {
+    return this.name + " " + this.title;
+  }
+
+  /** 5e alignment. Erika is Lawful Good -- a paladin whose oath holds. */
+  alignment(): string {
+    switch (this) {
+      case TownNpc.ROSE: return "Chaotic Neutral";
+      case TownNpc.ELIOR: return "Lawful Neutral";
+      case TownNpc.ERIKA: return "Lawful Good";
+      case TownNpc.ALI: return "Neutral Good";
+      case TownNpc.MOUSEY: return "Lawful Good";
+      case TownNpc.LAMP: return "Chaotic Neutral";
+      default: return "True Neutral";
+    }
+  }
+
+  weapon(): Weapon {
+    return Items.byName(this.weaponName) as Weapon;
+  }
+
+  armorPieces(): Armor[] {
+    const pieces: Armor[] = [];
+    for (const armorName of this.armorNames) {
+      pieces.push(Items.byName(armorName) as Armor);
+    }
+    return pieces;
+  }
+
+  shield(): Shield | null {
+    return this.shieldName == null ? null : Items.byName(this.shieldName) as Shield;
+  }
+
+  /** Everything they wear and carry, weapon first. Loot pool on death. */
+  gearNames(): string[] {
+    const gear: string[] = [];
+    gear.push(this.weaponName);
+    gear.push(...this.armorNames);
+    if (this.shieldName != null) {
+      gear.push(this.shieldName);
+    }
+    gear.push(...this.carriedNames);
+    return gear;
+  }
+
+  /** Total catalog value of their gear, in gold -- the size of the reward. */
+  gearValueGold(): number {
+    let total = 0;
+    for (const gearName of this.gearNames()) {
+      const item: Item | null = Items.byName(gearName);
+      if (item != null) {
+        total += item.value;
+      }
+    }
+    return total;
+  }
+
+  private core(): Core {
+    return new Core(this.stats[0], this.stats[1], this.stats[2],
+      this.stats[3], this.stats[4], this.stats[5]);
+  }
+
+  /** Same proficiency curve as player characters. */
+  proficiency(): number {
+    return Math.floor(2.0 + 0.25 * (this.level - 2));
+  }
+
+  /** Ability modifier behind their weapon: Dex (finesse) for Rose, Str otherwise. */
+  abilityMod(): number {
+    return this.toSheet().abilityMod();
+  }
+
+  attackBonus(): number {
+    return this.proficiency() + this.abilityMod();
+  }
+
+  /** 10 + Dex mod + worn armor/shield bonus, player formula. */
+  ac(): number {
+    return 10 + this.core().GetDexterityMod()
+      + Inventory.armorClassBonusOf(this.armorPieces(), this.shield());
+  }
+
+  /** Class flavor abilities, for the sheet. Empty when none. */
+  abilitiesText(): string {
+    return this.toSheet().abilitiesText();
+  }
+
+  /** Their character sheet, as shown by talk/examine. Gear included. */
+  sheet(currentHp: number, opinion: number): string {
+    const labels = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
+    let sheet = "";
+    sheet += this.fullName() + " -- level " + this.level + " " + this.race
+      + " " + this.characterClass + ", " + this.alignment() + "\n";
+    sheet += "HP " + currentHp + "/" + this.maxHp + "  AC "
+      + this.ac() + "  Attack +" + this.attackBonus() + "  Damage "
+      + this.weapon().damage + (this.abilityMod() >= 0 ? "+" : "")
+      + this.abilityMod() + "\n";
+    for (let i = 0; i < labels.length; i++) {
+      if (i > 0) {
+        sheet += "  ";
+      }
+      sheet += labels[i] + " " + this.stats[i];
+    }
+    sheet += "\nWearing: " + this.gearNames().join(", ");
+    sheet += "\n" + this.abilitiesText();
+    sheet += "\nOpinion of you: " + Town.opinionLabel(opinion);
+    sheet += "\n" + this.blurb;
+    return sheet;
+  }
+
+  /** This NPC as a shared NpcSheet (registry mirror + combat). */
+  toSheet(): NpcSheet {
+    const sheet = new NpcSheet();
+    sheet.name = this.name;
+    sheet.race = this.race;
+    sheet.className = this.characterClass;
+    sheet.level = this.level;
+    sheet.maxHp = this.maxHp;
+    sheet.xp = this.xp;
+    sheet.weaponName = this.weaponName;
+    sheet.armorNames = [...this.armorNames];
+    sheet.shieldName = this.shieldName;
+    sheet.carriedNames = [...this.carriedNames];
+    sheet.stats = [...this.stats];
+    sheet.alignment = this.alignment();
+    sheet.stealDc = this.stealDc;
+    sheet.blurb = this.blurb;
+    return sheet;
+  }
+
+  /**
+   * Build the combat opponent for this NPC at their current HP.
+   * Fixed loot: combat itself drops nothing random -- whatever they
+   * carry (and whatever their store holds) is looted by the town
+   * code if they die, so a defused or fled fight duplicates nothing.
+   */
+  toEnemy(currentHp: number): Enemy;
+  toEnemy(currentHp: number, layOnHandsPool: number, smites: number, greaterSmites: number): Enemy;
+  toEnemy(currentHp: number, layOnHandsPool?: number, smites?: number, greaterSmites?: number): Enemy {
+    // Full paladin resources; Game passes persisted remainders.
+    // Same class abilities as every NPC (NpcSheet): Rose sneak
+    // attack scaled by level, Elior Second Wind, Erika paladin
+    // pool/smites with persisted remainders passed in.
+    return this.toSheet().toEnemy(currentHp,
+      layOnHandsPool ?? this.layOnHandsMax(),
+      smites ?? this.smiteMax(),
+      greaterSmites ?? this.greaterSmiteMax(), false);
+  }
+
+  /** Lay on Hands pool maximum, same rule as player paladins. */
+  layOnHandsMax(): number {
+    return this === TownNpc.ERIKA ? 5 * this.level : 0;
+  }
+
+  smiteMax(): number {
+    return this === TownNpc.ERIKA ? 4 : 0;
+  }
+
+  greaterSmiteMax(): number {
+    return this === TownNpc.ERIKA ? 2 : 0;
+  }
+
+  static byName(text: string | null): TownNpc | null {
+    const wanted = text == null ? "" : text.trim().toLowerCase();
+    for (const npc of TownNpc.values()) {
+      if (npc.name.toLowerCase() === wanted
+        || npc.title.replaceAll("the ", "").toLowerCase() === wanted) {
+        return npc;
+      }
+    }
+    return null;
+  }
+}
