@@ -26,6 +26,7 @@ import {
 	type ScreenMode,
 } from "./ActionLayout.js";
 import { refreshSyncVisibility } from "./SyncUI.js";
+import { normalizeTimePhase, timeIconSvg } from "./TimeIcon.js";
 import { normalizeSeedInput } from "../util/SeedHash.js";
 
 export type { ActionContext, ActionContextGameIO } from "./ActionLayout.js";
@@ -49,7 +50,10 @@ export type { ClickableItem, MapCell, MapState };
  * present, disabled when invalid -- the quests button is the
  * stable quest slot and opens the quest popup: board postings,
  * turn-ins, quest log), #input-form with
- * #command-input, plus #clickable-panel and #map-panel. Button
+ * #command-input, plus #clickable-panel and #map-panel. The
+ * time-of-day icon (#time-icon, setTimeOfDay) is an overlay in
+ * the terminal's own #stage grid cell -- outside #terminal, so
+ * clearScreen never removes it, and it displaces nothing. Button
  * planning itself is pure and lives in ui/ActionLayout.ts; this
  * class only renders the plan and owns popup/sheet overlays. Any
  * element may also be handed in via the constructor; missing ones
@@ -102,6 +106,7 @@ export interface TerminalIOElements {
 	inventoryButton?: HTMLButtonElement;
 	saveQuitButton?: HTMLButtonElement;
 	directionPad?: HTMLElement;
+	timeIcon?: HTMLElement;
 	popupRoot?: HTMLElement;
 	sheetModalRoot?: HTMLElement;
 }
@@ -208,6 +213,7 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	private readonly inventoryButton: HTMLButtonElement;
 	private readonly saveQuitButton: HTMLButtonElement;
 	private readonly directionPad: HTMLElement;
+	private readonly timeIcon: HTMLElement;
 	private readonly popupRoot: HTMLElement;
 	private readonly sheetModalRoot: HTMLElement;
 
@@ -301,6 +307,7 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 			elements.saveQuitButton ??
 			ensureTopButton("save-quit-button", "save & quit", "save-quit-button");
 		this.directionPad = elements.directionPad ?? ensureDirectionPad(this.actionsRow);
+		this.timeIcon = ensureTimeIcon(this.terminal, elements.timeIcon);
 		this.popupRoot = elements.popupRoot ?? ensurePopupRoot();
 		this.sheetModalRoot =
 			elements.sheetModalRoot ?? ensureSheetModalRoot();
@@ -507,6 +514,48 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		this.renderControls();
 	}
 
+	/**
+	 * Time-of-day overlay icon (util/GameIO.ts): a small sun/moon
+	 * badge over the terminal's top-right corner. Null hides it
+	 * (title/creation). Hover shows the label as a tooltip
+	 * (title); tap/click toggles the tiny label pill beside the
+	 * icon for touch. Display only -- it submits nothing, and
+	 * as a #stage grid overlay it displaces no other UI.
+	 */
+	setTimeOfDay(info: { phase: string; label: string } | null): void {
+		const icon = this.timeIcon;
+		const art = icon.querySelector<HTMLElement>(".time-icon-art");
+		const labelSpan = icon.querySelector<HTMLElement>(".time-icon-label");
+		if (info === null) {
+			icon.hidden = true;
+			icon.removeAttribute("title");
+			icon.removeAttribute("aria-label");
+			icon.setAttribute("aria-expanded", "false");
+			icon.classList.remove("time-icon-label-open");
+			delete icon.dataset.phase;
+			if (labelSpan !== null) {
+				labelSpan.hidden = true;
+				labelSpan.textContent = "";
+			}
+			return;
+		}
+		const phase = normalizeTimePhase(info.phase);
+		const label = info.label.trim() !== "" ? info.label.trim() : phase;
+		icon.dataset.phase = phase;
+		icon.title = label;
+		icon.setAttribute("aria-label", label);
+		if (art !== null && art.dataset.phase !== phase) {
+			art.dataset.phase = phase;
+			art.innerHTML = timeIconSvg(phase);
+		}
+		if (labelSpan !== null) {
+			// Keep an open label pill open across phase changes,
+			// just with the fresh text.
+			labelSpan.textContent = label;
+		}
+		icon.hidden = false;
+	}
+
 	private renderSheetButton(): void {
 		const snapshot = this.snapshot;
 		// Always visible in its fixed top-bar slot; greyed with no
@@ -631,8 +680,10 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		this.actionContextGeneration++;
 		this.closePopup(false);
 		// A cleared scene's prompt buttons are stale; the map is not
-		// (see setMap) and queued typed lines are the player's words,
-		// kept for the next prompt.
+		// (see setMap), neither is the time-of-day icon (it lives in
+		// #stage, outside #terminal, so emptying the log above can
+		// never remove it), and queued typed lines are the player's
+		// words, kept for the next prompt.
 		this.actions = [];
 		this.actionsGeneration++;
 		this.clickableItems = null;
@@ -1633,6 +1684,79 @@ function ensureDirectionPad(actionsRow: HTMLElement): HTMLElement {
 	pad.setAttribute("aria-label", "Directions");
 	actionsRow.after(pad);
 	return pad;
+}
+
+/**
+ * Time-of-day overlay mount: handed in, reused from index.html
+ * (#time-icon), or created -- then (re)appended to #stage so
+ * CSS can park it in the terminal's grid cell as an overlay
+ * (grid-area: terminal; top-right; see rpg.css). Outside
+ * #terminal on purpose: clearScreen empties the log and must
+ * never take the icon with it. Starts hidden; setTimeOfDay
+ * reveals it. Tap/click toggles the tiny label span (hover
+ * gets the same text via the title tooltip); the toggle is
+ * wired once, on the element itself, so reusing the element
+ * can never double-toggle.
+ */
+function ensureTimeIcon(
+	terminal: HTMLElement,
+	handedIn?: HTMLElement,
+): HTMLElement {
+	let icon = handedIn ?? document.getElementById("time-icon");
+	if (icon === null) {
+		icon = document.createElement("button");
+		icon.id = "time-icon";
+	}
+	if (icon instanceof HTMLButtonElement) {
+		icon.type = "button";
+	} else {
+		// A handed-in / older-page non-button still needs to be
+		// tappable and keyboard-operable like the button is.
+		icon.setAttribute("role", "button");
+		icon.tabIndex = 0;
+	}
+	icon.hidden = true;
+	icon.setAttribute("aria-expanded", "false");
+	let art = icon.querySelector<HTMLElement>(".time-icon-art");
+	if (art === null) {
+		art = document.createElement("span");
+		art.className = "time-icon-art";
+		art.setAttribute("aria-hidden", "true");
+		icon.appendChild(art);
+	}
+	let label = icon.querySelector<HTMLElement>(".time-icon-label");
+	if (label === null) {
+		label = document.createElement("span");
+		label.className = "time-icon-label";
+		label.hidden = true;
+		icon.appendChild(label);
+	}
+	if (icon.dataset.timeIconWired !== "1") {
+		icon.dataset.timeIconWired = "1";
+		const toggleLabel = (): void => {
+			const span = icon.querySelector<HTMLElement>(".time-icon-label");
+			if (span === null || icon.hidden) {
+				return;
+			}
+			span.hidden = !span.hidden;
+			icon.setAttribute("aria-expanded", String(!span.hidden));
+			icon.classList.toggle("time-icon-label-open", !span.hidden);
+		};
+		icon.addEventListener("click", toggleLabel);
+		if (!(icon instanceof HTMLButtonElement)) {
+			icon.addEventListener("keydown", (event) => {
+				if (event.key === "Enter" || event.key === " ") {
+					event.preventDefault();
+					toggleLabel();
+				}
+			});
+		}
+	}
+	const stage = document.getElementById("stage")
+		?? terminal.parentElement
+		?? document.body;
+	stage.appendChild(icon);
+	return icon;
 }
 
 /** Context-popup mount point: from index.html, or at body end. */

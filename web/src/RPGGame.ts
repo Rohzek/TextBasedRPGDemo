@@ -16,7 +16,7 @@ import { Storage } from "./util/savegame/SaveStorage.js";
  */
 export class RPGGame {
 	public static readonly GAME_NAME = "RPG";
-	public static readonly VERSION = "0.5.0-alpha";
+	public static readonly VERSION = "0.5.1-alpha";
 
 	private static currentIO: GameIO | null = null;
 

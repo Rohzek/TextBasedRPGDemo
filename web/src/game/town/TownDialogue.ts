@@ -209,7 +209,7 @@ export class TownDialogue {
   /** Pick a line for the situation, addressed to the character by name. */
   static line(npc: TownNpc, situation: Situation, town: Town, characterName: string): string {
     if (npc.ordinal() >= TownDialogue.LINES.length) {
-      // Ali, Mousey, Lamp, Skye: fourth-wall aware, by name.
+      // Ali, Mousey, Lamp, Skye, Liefling, Ben: fourth-wall aware, by name.
       let text: string;
       switch (npc) {
         case TownNpc.ALI:
@@ -344,6 +344,39 @@ export class TownDialogue {
               text = "\"{name}. Mayor Liefling, at your service. I sell "
                 + "the house plot, arrange upgrades, and I can move the "
                 + "whole town to a new layout -- free, any time, same name.\"";
+              break;
+          }
+          break;
+        case TownNpc.BEN:
+          switch (situation) {
+            case Situation.CAUGHT_STEALING:
+              text = "\"Hands off the rack, {name}. I count my iron "
+                + "the way Elior counts coin, and the hammer is already in my hand.\"";
+              break;
+            case Situation.DEFUSED:
+              text = "\"...Alright, {name}. Hammer down. Prices up. "
+                + "Lugnut saw everything and he is not talking.\"";
+              break;
+            case Situation.DEAD_PLACE:
+              text = "The forge is cold. Ben is gone.";
+              break;
+            case Situation.LOW_OPINION:
+              text = "\"{name}. Iron costs extra for you now. "
+                + "Funny how that happens after certain incidents.\"";
+              break;
+            case Situation.NEW_FACE_AFTER_DEATH:
+              text = "\"{name}, is it. I worked on {lastDeath}'s gear "
+                + "once. Good steel. Shame it is down there with the rest. "
+                + "Yours, I can refine -- for coin.\"";
+              break;
+            case Situation.TRANSACTION:
+              text = "\"There, {name}. Honest iron, honest price. "
+                + "Bring it back in one piece and I will buy it back.\"";
+              break;
+            default:
+              text = "\"{name}. Ben. Iron gear always in stock, metal "
+                + "bought back fair, refining up to +3 if your purse "
+                + "can stand it. Mind the cat; he supervises.\"";
               break;
           }
           break;

@@ -68,7 +68,10 @@ function teleport(state: Woods.WoodsState, tileId: number): Woods.Tile {
 
 test("woods generation: enchanted quotas, entry, puzzle, weapon, kobold", () => {
   const state = Woods.generate({ seed: 42 });
-  assert.equal(state.tiles.length, 49);
+  // Forest update: dimensions roll independently (seed 42 = 5x11).
+  assert.equal(state.width, 5);
+  assert.equal(state.height, 11);
+  assert.equal(state.tiles.length, 55);
   const entry = Woods.currentTile(state);
   assert.equal(entry.kind, "edge");
   assert.equal(entry.discovered, true);
@@ -150,9 +153,13 @@ test("woods movement, exits, blocked edge, leave anytime, map", () => {
 
   const map = Woods.mapState(state);
   assert.equal(map.kind, "woods");
-  assert.equal(map.cells.length, 2, "discovered tiles only");
+  assert.ok(map.cells.length >= 2,
+    "discovered tiles only, plus revealed blockers");
   assert.ok(map.cells.some((c) => c.current));
-  assert.ok(map.cells.every((c) => c.exits.length > 0));
+  assert.ok(map.cells.filter((c) => c.icon !== "X")
+    .every((c) => c.exits.length > 0), "passable cells have exits");
+  assert.ok(map.cells.filter((c) => c.icon === "X")
+    .every((c) => c.exits.length === 0), "blocker cells have none");
   assert.match(Woods.asciiMap(state), /@/);
   assert.equal(entry.kind, "edge");
 });

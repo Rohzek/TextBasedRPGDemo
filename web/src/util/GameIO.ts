@@ -135,6 +135,16 @@ export interface GameIO
 	 * (shop/bank/inn/spell shop/church/equip).
 	 */
 	setContextChoices?(choices: ContextChoice[] | null): void;
+
+	/**
+	 * Optional time-of-day indicator (web only): the engine pushes
+	 * the current phase ("dawn" / "morning" / "noon" / "afternoon"
+	 * / "dusk" / "night") with a human label ("dusk, day 3") and
+	 * the front end shows a small overlay icon for it; null hides
+	 * the icon (title, creation, no clock running). Purely a
+	 * display seam -- it never submits input or displaces layout.
+	 */
+	setTimeOfDay?(info: { phase: string; label: string } | null): void;
 }
 
 /** One popup choice; kind is examinable/npc/item/spell. */

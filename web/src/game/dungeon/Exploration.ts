@@ -177,6 +177,12 @@ export class Exploration {
 
   /** Dungeon map panel while exploring and show_map is on, else null. */
   private emitMap(): void {
+    // Sky icon only in the uncommitted entrance room: you can
+    // still look out the door. Past it, no idea what time it is.
+    const room = this.current();
+    this.io.setTimeOfDay?.(this.canBackOut(room) && this.townField != null
+      ? { phase: this.townField.clock.phase(), label: this.townField.clock.label() }
+      : null);
     this.io.setMap?.(
       Settings.showMap
         ? MapView.dungeon(this.dungeonField, this.currentRoomId)
@@ -379,6 +385,21 @@ export class Exploration {
         }
         this.autosave();
         return null;
+      case CommandParser.Type.DISCARD: {
+        const wanted = command.argument.replace(/^the /, "").trim();
+        const match = Items.matchIn(this.character.inventory.items, wanted);
+        if (match.item === null) {
+          await Typewriter.Type("Nothing by that name in your pack.", Style.WARNING);
+        } else if (match.item.value > 0) {
+          await Typewriter.Type(match.item.name + " is worth something -- sell or store it rather than discarding it.", Style.WARNING);
+        } else {
+          this.character.inventory.items.splice(
+            this.character.inventory.items.indexOf(match.item), 1);
+          await Typewriter.Type("You discard the " + match.item.name.toLowerCase() + ".", Style.ITEM);
+        }
+        this.autosave();
+        return null;
+      }
       case CommandParser.Type.UNEQUIP:
         await Typewriter.Type(this.character.inventory.unequip(command.argument));
         this.character.recalculateAC();

@@ -110,11 +110,25 @@ export class TownNpc {
     [16, 12, 16, 12, 13, 13], 14,
     "Mayor Liefling governs the town and remembers every resident, "
     + "including the ones who arrive with new faces.");
+  // Ben the Blacksmith (town save v9): keeps the forge, sells
+  // basic iron gear at a markup over Rose, buys weapons/armor/
+  // shields back for more than she does, and refines gear up
+  // to +3 for serious coin (see Blacksmith.ts). His cat is
+  // Lugnut, the grey workshop cat who showed up at the forge,
+  // stayed until Ben begged someone to take him, and was kept.
+  static readonly BEN = new TownNpc(8, "Ben", "the Blacksmith", "he", "him", "his", "himself", "Human", "Fighter", 6, 56, 350, "Warhammer+1",
+    ["Iron Breastplate", "Iron Greaves", "Iron Gauntlets"],
+    "Iron Heater Shield", ["Potion of Healing"],
+    [18, 11, 17, 12, 13, 12], 14,
+    "Ben keeps the forge hot and his prices honest-ish: iron gear "
+    + "always in stock, fair coin for metal, and refining up to "
+    + "+3 for those who can pay. His cat Lugnut supervises every "
+    + "repair from the warmest spot in the shop.");
 
   private static readonly VALUES: TownNpc[] = [
     TownNpc.ROSE, TownNpc.ELIOR, TownNpc.ERIKA,
     TownNpc.ALI, TownNpc.MOUSEY, TownNpc.LAMP, TownNpc.SKYE,
-    TownNpc.LIEFLING,
+    TownNpc.LIEFLING, TownNpc.BEN,
   ];
 
   static values(): TownNpc[] {
@@ -125,7 +139,7 @@ export class TownNpc {
   readonly ordinalValue: number;
   readonly name: string;
   readonly title: string;
-  /** Canonical pronouns: Rose/Ali/Erika/Mousey she/her, Elior/Lamp he/him, Skye they/them. */
+  /** Canonical pronouns: Rose/Ali/Erika/Mousey she/her, Elior/Lamp/Liefling/Ben he/him, Skye they/them. */
   readonly subjectPronoun: string;
   readonly objectPronoun: string;
   readonly possessivePronoun: string;
@@ -223,6 +237,7 @@ export class TownNpc {
       case TownNpc.LAMP: return "Chaotic Neutral";
       case TownNpc.SKYE: return "True Neutral";
       case TownNpc.LIEFLING: return this.mayorAlignment;
+      case TownNpc.BEN: return "Neutral Good";
       default: return "True Neutral";
     }
   }
@@ -379,7 +394,8 @@ export class TownNpc {
     for (const npc of TownNpc.values()) {
       if (npc.name.toLowerCase() === wanted
         || npc.title.replaceAll("the ", "").toLowerCase() === wanted
-        || (npc === TownNpc.LIEFLING && wanted === "mayor liefling")) {
+        || (npc === TownNpc.LIEFLING && wanted === "mayor liefling")
+        || (npc === TownNpc.BEN && wanted === "ben the blacksmith")) {
         return npc;
       }
     }

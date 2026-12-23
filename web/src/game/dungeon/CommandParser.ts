@@ -165,6 +165,9 @@ export class CommandParser {
       case "wear":
       case "wield":
         return new CommandParser.Command(CommandParser.Type.EQUIP, rest, null);
+      case "discard":
+      case "drop":
+        return new CommandParser.Command(CommandParser.Type.DISCARD, rest, null);
       case "unequip":
       case "remove":
         return new CommandParser.Command(CommandParser.Type.UNEQUIP, rest, null);
@@ -250,6 +253,7 @@ export namespace CommandParser {
     CHARACTER = "CHARACTER",
     EQUIP = "EQUIP",
     UNEQUIP = "UNEQUIP",
+    DISCARD = "DISCARD",
     HELP = "HELP",
     SAVE = "SAVE",
     QUIT = "QUIT",

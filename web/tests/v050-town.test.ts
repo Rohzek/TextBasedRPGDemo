@@ -214,10 +214,10 @@ test("layout: deterministic per seed, varies across seeds, guarantees hold", () 
   assert.ok(shopSpots.size >= 4, "shop plots: " + [...shopSpots].join(" "));
 });
 
-test("layout persists in v8 save; descriptions carry variants + time", () => {
+test("layout persists in v9 save; descriptions carry variants + time", () => {
   const town = namedTown("Variantia");
   const json = JSON.parse(town.toJson()) as Record<string, unknown>;
-  assert.equal(json["version"], 8);
+  assert.equal(json["version"], 9);
   assert.equal(json["features_updated"], true);
   const reloaded = Town.fromJson(town.toJson());
   assert.equal(layoutSignature(reloaded.layout),
@@ -482,7 +482,7 @@ test("migration: v7 save loads legacy + untouched, main-menu update is opt-in", 
   // Ignoring it: save/load keeps offering, town keeps working.
   const stillOld = Town.fromJson(migrated.toJson());
   assert.equal(stillOld.needsFeatureUpdate(), true);
-  assert.equal(JSON.parse(stillOld.toJson())["version"], 8);
+  assert.equal(JSON.parse(stillOld.toJson())["version"], 9);
   assert.equal(JSON.parse(stillOld.toJson())["features_updated"], false);
   // Accepting: layout/descriptions/new tiles only.
   const notice = stillOld.updateTownFeatures();

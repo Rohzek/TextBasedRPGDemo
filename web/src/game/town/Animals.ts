@@ -106,9 +106,10 @@ export const ANIMALS: AnimalDef[] = [
     id: "lugnut", name: "Lugnut", species: "cat",
     look: "a grey cat with workshop dust on his paws",
     personality: "a former shop cat, mechanical-minded, supervises all repairs",
-    owner: "the blacksmith, who begged someone to take him and then kept him",
-    favorites: ["south-street", "shop", "shop-back-alley", "gate", "bank-roof"],
+    owner: "Ben the Blacksmith, who begged someone to take him and then kept him",
+    favorites: ["blacksmith", "blacksmith-roof", "south-street", "shop", "shop-back-alley", "gate", "bank-roof"],
     doing: [
+      "is supervising the forge from its warmest spot, whiskers singed with authority",
       "is inspecting a cart wheel like it owes him an explanation",
       "sits by the road, watching traffic with a mechanic's eye",
       "has claimed a warm patch of cobble and all of its heat",

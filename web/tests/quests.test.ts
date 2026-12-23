@@ -194,7 +194,7 @@ test("v4 save migrates; v8 roundtrip preserves quest + Skye state", () => {
   const fresh = new Town();
   fresh.name = "Meadowhelm";
   const v8 = JSON.parse(fresh.toJson()) as Record<string, unknown>;
-  assert.equal(v8["version"], 8);
+  assert.equal(v8["version"], 9);
   const v4: Record<string, unknown> = { ...v8, version: 4 };
   for (const key of ["quest_board", "active_quests", "quest_completions",
     "quest_serial", "small_opinion_seen", "skye_stock", "skye_stock_from",
@@ -215,7 +215,7 @@ test("v4 save migrates; v8 roundtrip preserves quest + Skye state", () => {
   // Pre-0.5.0 town: legacy layout until the opt-in feature update.
   assert.equal(migrated.needsFeatureUpdate(), true);
   assert.equal(migrated.layout.legacy, true);
-  assert.equal(JSON.parse(migrated.toJson())["version"], 8);
+  assert.equal(JSON.parse(migrated.toJson())["version"], 9);
 
   const town = townWithPosting("skye-slay");
   const testa = character("Testa");
@@ -476,7 +476,7 @@ test("killing Skye pools stock, till, and gear at the gate", async () => {
   const pool = town.lootPools.get("gate")!;
   assert.ok(pool.items.includes("Longsword"), pool.items.join(","));
   assert.ok(pool.items.includes("Ledger of the Fallen"), pool.items.join(","));
-  assert.ok(pool.items.includes("Scimitar"), pool.items.join(","));
+  assert.ok(pool.items.some((n) => n.startsWith("Scimitar")), pool.items.join(","));
   assert.equal(pool.coins.totalCopper(), till);
   assert.match(town.buyFromSkye(testa, Items.byName("Longsword")!),
     /Skye is gone/);

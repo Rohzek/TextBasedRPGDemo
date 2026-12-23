@@ -292,9 +292,9 @@ test("graveyard stones and map shape", () => {
   // garden, woods edge, house plot/garden/orchard/interior, and
   // the two shop back alleys) + the door-only inn room + 5
   // rooftops (church roof unclimbable).
-  assert.equal(TownMap.TILES.length, 28);
+  assert.equal(TownMap.TILES.length, 30);
   assert.deepEqual(TownMap.TILES.map((tile) => tile.id).sort(), [
-    "alley", "bank", "bank-roof", "church", "flower-garden", "gate",
+    "alley", "bank", "bank-roof", "blacksmith", "blacksmith-roof", "church", "flower-garden", "gate",
     "graveyard", "home-garden", "home-interior", "home-orchard",
     "house-plot", "inn", "inn-roof", "inn-room", "market",
     "market-roof", "mayor-hall", "north-street", "shop",
@@ -302,7 +302,7 @@ test("graveyard stones and map shape", () => {
     "spell-shop-back-alley", "spell-shop-roof", "square", "well",
     "woods-edge",
   ]);
-  assert.equal(TownMap.ROOFS.length, 5);
+  assert.equal(TownMap.ROOFS.length, 6);
   assert.equal(TownMap.allReachable(), true);
   // Graveyard only through the church side gate. Which side the
   // gate is on depends on the dealt layout, so assert the pair,

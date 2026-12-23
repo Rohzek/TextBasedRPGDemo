@@ -212,6 +212,10 @@ export class Items
 					new Item("Herbalism Kit", 5.0, 3.0),
 					new Item("Navigator's Tools", 10.0, 2.0),
 					new Item("Fishing Tackle", 1.0, 4.0),
+					// Whittled in the woods from a good stick (Woods.search);
+					// worthless to sell, and it may snap. Never vendor/loot
+					// stock (Gear.vendorGear/lootGear exclude it by name).
+					new Item("Improvised Fishing Rod", 0.0, 1.0),
 					new Item("Antitoxin", 15.0, 0.5),
 					new Item("Holy Water", 8.0, 1.0),
 					new Item("Acid Vial", 8.0, 1.0),
@@ -296,6 +300,38 @@ export class Items
 					new Item("Mushroom Omelette", 0.7, 0.8),
 					new Item("Herb-Glazed Duck", 1.0, 1.2),
 					new Item("Tomato Herb Soup", 0.5, 1.0)];
+
+	// Ben the Blacksmith's refinement variants: every armor piece
+	// and shield gains +1/+2/+3 forms (AC +tier, value doubling
+	// per tier). Generated so no piece can be forgotten; saves
+	// rebuild by exact name, so these must exist in the catalog.
+	static {
+		const base = [...Items.ITEMS];
+		for (const item of base) {
+			if (item.name.includes("+")) continue;
+			for (let tier = 1; tier <= 3; tier++) {
+				const value = item.value * Math.pow(2, tier);
+				if (item instanceof Armor) {
+					Items.ITEMS.push(new Armor(item.name + "+" + tier, value,
+						item.weight, item.armorClass + tier, item.material, item.slot));
+				} else if (item instanceof Weapon && item.damage !== "") {
+					// Weapons that lacked authored +N forms (club,
+					// spear, rapier...) gain them too: damage die
+					// plus tier, same type/handedness.
+					if (Items.byName(item.name + "+" + tier) == null) {
+						const dmg = item.damage.replace(/\+(\d+)$/,
+							(_m, n) => "+" + (parseInt(n, 10) + tier));
+						Items.ITEMS.push(new Weapon(item.name + "+" + tier, value,
+							item.weight, dmg.includes("+") ? dmg : dmg + "+" + tier,
+							item.type, item.enchantment, item.handedness, item.offhand));
+					}
+				} else if (item instanceof Shield) {
+					Items.ITEMS.push(new Shield(item.name + "+" + tier, value,
+						item.weight, item.type, item.armorClass + tier));
+				}
+			}
+		}
+	}
 
 	private constructor()
 	{

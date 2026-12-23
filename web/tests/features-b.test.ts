@@ -239,10 +239,10 @@ test("dungeon pack print + loot condense; typed take takes one", async () =>
 // 2. Rooftops
 // ------------------------------------------------------------------
 
-test("rooftops: five climbable buildings, church is not one", () =>
+test("rooftops: six climbable buildings, church is not one", () =>
 {
 	assert.deepEqual(TownMap.ROOFS.map((tile) => tile.id).sort(),
-		["bank-roof", "inn-roof", "market-roof", "shop-roof", "spell-shop-roof"]);
+		["bank-roof", "blacksmith-roof", "inn-roof", "market-roof", "shop-roof", "spell-shop-roof"]);
 	assert.equal(TownMap.roofFor(TownMap.CHURCH), null);
 	for (const roof of TownMap.ROOFS)
 	{
@@ -420,7 +420,7 @@ test("petting: affection once per rotation, persists per character", () =>
 	const reloaded = Town.fromJson(town.toJson());
 	assert.equal(reloaded.affectionFor("major", "Feat"), 2);
 	assert.deepEqual(reloaded.activeAnimals, town.activeAnimals);
-	assert.equal(JSON.parse(town.toJson())["version"], 8);
+	assert.equal(JSON.parse(town.toJson())["version"], 9);
 });
 
 test("v6 town migrates: animals + rooftop state default in", () =>
@@ -450,7 +450,7 @@ test("v6 town migrates: animals + rooftop state default in", () =>
 	assert.equal(migrated.needsFeatureUpdate(), true);
 	assert.equal(migrated.layout.legacy, true);
 	const saved = JSON.parse(migrated.toJson()) as Record<string, unknown>;
-	assert.equal(saved["version"], 8);
+	assert.equal(saved["version"], 9);
 	assert.equal(saved["features_updated"], false);
 });
 
