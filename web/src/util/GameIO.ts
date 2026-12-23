@@ -63,4 +63,39 @@ export interface GameIO
 	 * works everywhere.
 	 */
 	setActions?(actions: string[]): void;
+
+	/**
+	 * Optional clickable item list (web only): shop stock, spells,
+	 * heal amounts, inn-room storage/pack. Each item submits its
+	 * exact typed command; disabled items render unclickable with
+	 * their reason. Null clears the list when leaving the context.
+	 */
+	setClickableItems?(title: string, items: ClickableItem[] | null): void;
+
+	/**
+	 * Optional discovered-places map (web only), emitted whenever
+	 * the player is in town or the dungeon and show_map is on;
+	 * null otherwise (title, creation, map off). Cells are
+	 * discovered places only -- never undiscovered rooms/tiles.
+	 */
+	setMap?(state: MapState | null): void;
+
+	/**
+	 * Optional: drop lines submitted before the engine asked for
+	 * one (type-ahead / an Enter pressed while text was still
+	 * typing). The engine calls this right before a "Press Enter
+	 * to continue..." pause so a stale queued Enter cannot clear
+	 * dialogue the player never got to read. Front ends with an
+	 * input queue should clear it here.
+	 */
+	discardQueuedInput?(): void;
 }
+
+/** One clickable row; command is the exact typed equivalent. */
+export interface ClickableItem { label: string; detail?: string; command: string; disabled?: boolean; disabledReason?: string; }
+
+/** One discovered map cell. exits are direction labels ("north"...). */
+export interface MapCell { x: number; y: number; label?: string; icon?: string; current?: boolean; kind?: string; exits?: string[]; }
+
+/** Discovered-only map for the town or the current dungeon floor. */
+export interface MapState { kind: 'town'|'dungeon'; title: string; cells: MapCell[]; }

@@ -14,7 +14,7 @@ import com.google.gson.JsonParser;
  * Player settings, stored as settings/settings.json next to the jar
  * (see {@link AppPaths}). Same file format as the original:
  * {@code {"measurements": "imperial", "type_speed": 20, "color": true,
- * "dynamic_text": true}}.
+ * "dynamic_text": true, "show_map": true}}.
  * Older files without a key keep the default for it.
  */
 public class Settings
@@ -35,6 +35,13 @@ public class Settings
 	 * known places type faster than first visits. On by default.
 	 */
 	public static boolean dynamicText = true;
+	/**
+	 * Discovered-places map (web panel; ASCII under scene
+	 * descriptions in the downloadable app). On by default -- the
+	 * map only ever shows places already visited. "map off" hides
+	 * it; the explicit "map" command still prints it either way.
+	 */
+	public static boolean showMap = true;
 
 	private static Path settingsFile;
 	/** Storage seam (web port swaps in browser storage). */
@@ -143,6 +150,30 @@ public class Settings
 		return true;
 	}
 
+	/**
+	 * Set the discovered-places map on/off ("on"/"off"/"toggle").
+	 * Applies immediately and persists. False if unrecognized.
+	 */
+	public static boolean setShowMap(String value)
+	{
+		if (value == null)
+		{
+			return false;
+		}
+		switch (value.trim().toLowerCase(java.util.Locale.ROOT))
+		{
+		case "on", "true", "yes" -> showMap = true;
+		case "off", "false", "no" -> showMap = false;
+		case "toggle" -> showMap = !showMap;
+		default ->
+		{
+			return false;
+		}
+		}
+		Save();
+		return true;
+	}
+
 	/** Load settings via the storage seam, creating defaults if missing. */
 	public static void Check()
 	{
@@ -186,6 +217,7 @@ public class Settings
 		json.addProperty("type_speed", typeSpeed);
 		json.addProperty("color", color);
 		json.addProperty("dynamic_text", dynamicText);
+		json.addProperty("show_map", showMap);
 
 		Gson gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
 		String text = gson.toJson(json);
@@ -235,6 +267,10 @@ public class Settings
 			if (json.has("dynamic_text"))
 			{
 				dynamicText = json.get("dynamic_text").getAsBoolean();
+			}
+			if (json.has("show_map"))
+			{
+				showMap = json.get("show_map").getAsBoolean();
 			}
 			typeSpeed = Math.max(0L, Math.min(SPEED_MAX, typeSpeed));
 			if (!measurements.equalsIgnoreCase("imperial") && !measurements.equalsIgnoreCase("metric"))

@@ -59,4 +59,15 @@ public interface GameIO
 	{
 		return true;
 	}
+
+	/**
+	 * Drop lines submitted before the engine asked for one (an
+	 * Enter pressed while text was still typing, buffered by the
+	 * terminal). Called right before a "Press Enter to continue..."
+	 * pause so a stale queued Enter cannot clear dialogue the
+	 * player never got to read. Default: nothing queued.
+	 */
+	default void discardQueuedInput()
+	{
+	}
 }

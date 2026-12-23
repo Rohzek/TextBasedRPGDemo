@@ -14,13 +14,24 @@
 		<span class="game-name">RPG</span>
 		<span id="seed-display" hidden>seed: <span class="seed-value" id="seed-value"></span></span>
 		<button type="button" class="toolbar-button" id="copy-seed-link" hidden>Copy seed link</button>
+		<!-- Account-sync hooks (ui/SyncUI.ts): status text + a slot for
+		     the sync worker's own button(s). Export/import stay put. -->
+		<span id="sync-area">
+			<span id="sync-status" role="status" aria-live="polite" hidden></span>
+			<span id="sync-actions"></span>
+		</span>
 		<button type="button" class="toolbar-button" id="export-saves">Export saves</button>
 		<button type="button" class="toolbar-button" id="import-saves">Import saves</button>
 		<input type="file" id="import-file" accept="application/json,.json" class="visually-hidden" aria-label="Choose a save bundle file to import">
 		<span id="toolbar-status" role="status" aria-live="polite"></span>
 	</header>
 
-	<main id="terminal" role="log" aria-live="polite" aria-label="Game output"></main>
+	<div id="stage">
+		<main id="terminal" role="log" aria-live="polite" aria-label="Game output"></main>
+		<aside id="map-panel" aria-label="Map" hidden></aside>
+	</div>
+
+	<section id="clickable-panel" aria-label="Choose an item" hidden></section>
 
 	<nav id="actions" aria-label="Suggested actions" hidden></nav>
 

@@ -1,0 +1,626 @@
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+	AccountSync,
+	SYNC_META_KEY,
+	wrapSaveStorage,
+	type SyncConflict,
+	type SyncStatus,
+} from "../src/sync/accountSync.js";
+import {
+	collectEntries,
+	entriesToBundle,
+	hashEntries,
+	summarizeEntries,
+	type SaveEntries,
+} from "../src/sync/bundle.js";
+import {
+	LocalStorageSaveStorage,
+	MemorySaveStorage,
+	type KeyValueBacking,
+} from "../src/util/savegame/SaveStorage.js";
+
+// Account sync tests: fake backing + a fake server implementing
+// the GET/PUT /api/v1/rpg-save contract (revision-checked PUT,
+// 404-none, 409-with-current). No DOM, no network.
+
+class FakeBacking implements KeyValueBacking
+{
+	public readonly map = new Map<string, string>();
+
+	getItem(key: string): string | null
+	{
+		return this.map.get(key) ?? null;
+	}
+
+	setItem(key: string, value: string): void
+	{
+		this.map.set(key, value);
+	}
+
+	removeItem(key: string): void
+	{
+		this.map.delete(key);
+	}
+
+	key(index: number): string | null
+	{
+		return [...this.map.keys()][index] ?? null;
+	}
+
+	get length(): number
+	{
+		return this.map.size;
+	}
+}
+
+interface ServerSave
+{
+	saveJson: string;
+	revision: number;
+	updatedAt: string;
+}
+
+/** In-memory stand-in for the backend contract. */
+class FakeServer
+{
+	public readonly users = new Map<string, { userId: number; username: string }>([
+		["key-erika", { userId: 1, username: "erika" }],
+		["key-amy", { userId: 2, username: "amy" }],
+	]);
+	public readonly saves = new Map<number, ServerSave>();
+	public offline = false;
+	public unavailable = false;
+	public requests: string[] = [];
+
+	seed(userId: number, entries: SaveEntries, revision = 1): void
+	{
+		this.saves.set(userId, {
+			saveJson: entriesToBundle(entries, "2026-12-22T20:00:00.000Z"),
+			revision,
+			updatedAt: "2026-12-22T20:00:00.000Z",
+		});
+	}
+
+	entries(userId: number): SaveEntries | null
+	{
+		const save = this.saves.get(userId);
+		if (save === undefined)
+		{
+			return null;
+		}
+		return (JSON.parse(save.saveJson) as { saves: SaveEntries }).saves;
+	}
+
+	fetch = async (
+		url: string,
+		init?: { method?: string; headers?: Record<string, string>; body?: string },
+	): Promise<Response> =>
+	{
+		this.requests.push(`${init?.method ?? "GET"} ${url}`);
+		if (this.offline)
+		{
+			throw new Error("network down");
+		}
+		if (this.unavailable)
+		{
+			return jsonResponse(503, { Code: 503, Name: "Service Unavailable" });
+		}
+		const key = (init?.headers?.["Authorization"] ?? "")
+			.replace(/^Bearer /, "");
+		const user = this.users.get(key);
+		if (user === undefined)
+		{
+			return jsonResponse(401, { Code: 401, Name: "Unauthorized" });
+		}
+		const current = this.saves.get(user.userId);
+		const shape = (save: ServerSave | undefined) => ({
+			HasSave: save !== undefined,
+			UserId: user.userId,
+			Username: user.username,
+			Revision: save?.revision ?? 0,
+			UpdatedAt: save?.updatedAt ?? null,
+			SaveJson: save?.saveJson ?? null,
+		});
+		if ((init?.method ?? "GET") === "GET")
+		{
+			return current === undefined
+				? jsonResponse(404, { ...shape(undefined), Code: 404 })
+				: jsonResponse(200, shape(current));
+		}
+		const body = JSON.parse(init?.body ?? "{}") as {
+			SaveJson: string;
+			Revision: number;
+		};
+		if ((current?.revision ?? 0) !== body.Revision)
+		{
+			return jsonResponse(409, { ...shape(current), Code: 409 });
+		}
+		const next: ServerSave = {
+			saveJson: body.SaveJson,
+			revision: body.Revision + 1,
+			updatedAt: "2026-12-22T23:00:00.000Z",
+		};
+		this.saves.set(user.userId, next);
+		return jsonResponse(200, { ...shape(next), SaveJson: null });
+	};
+}
+
+function jsonResponse(status: number, body: unknown): Response
+{
+	return {
+		status,
+		text: async () => JSON.stringify(body),
+	} as Response;
+}
+
+function saveEntries(town: string, name = "Erika", level = 3): SaveEntries
+{
+	return {
+		"rpg:town": JSON.stringify({ name: town }),
+		[`rpg:char:${name}`]: JSON.stringify({ name, level }),
+		"rpg:settings": "{}",
+	};
+}
+
+function seedLocal(backing: FakeBacking, entries: SaveEntries): void
+{
+	for (const [key, value] of Object.entries(entries))
+	{
+		backing.setItem(key, value);
+	}
+}
+
+function login(
+	backing: FakeBacking,
+	username = "erika",
+	apiKey = "key-erika",
+	role = "User",
+): void
+{
+	backing.setItem("rohzek.username", username);
+	backing.setItem("rohzek.apiKey", apiKey);
+	backing.setItem("rohzek.userRole", role);
+	backing.setItem("rohzek.sessionId", "session-token-not-the-credential");
+}
+
+interface Harness
+{
+	backing: FakeBacking;
+	server: FakeServer;
+	sync: AccountSync;
+	statuses: SyncStatus[];
+	conflicts: SyncConflict[];
+	applied: string[];
+	online: () => void;
+	timers: { fire: () => void; pending: () => number };
+}
+
+function harness(options: {
+	choice?: "local" | "account";
+	debounceMs?: number;
+} = {}): Harness
+{
+	const backing = new FakeBacking();
+	const server = new FakeServer();
+	const statuses: SyncStatus[] = [];
+	const conflicts: SyncConflict[] = [];
+	const applied: string[] = [];
+	let onlineCallback: (() => void) | null = null;
+	const timerCallbacks = new Map<number, () => void>();
+	let nextTimer = 1;
+	const sync = new AccountSync({
+		backing,
+		fetchFn: server.fetch as typeof fetch,
+		debounceMs: options.debounceMs ?? 2000,
+		now: () => new Date("2026-12-22T23:00:00.000Z"),
+		onStatus: (status) => statuses.push(status),
+		onConflict: (conflict) =>
+		{
+			conflicts.push(conflict);
+			return options.choice;
+		},
+		onAccountSaveApplied: (context) => applied.push(context),
+		addOnlineListener: (cb) => { onlineCallback = cb; },
+		setTimeoutFn: (cb) =>
+		{
+			const id = nextTimer++;
+			timerCallbacks.set(id, cb);
+			return id;
+		},
+		clearTimeoutFn: (handle) =>
+		{
+			timerCallbacks.delete(handle as number);
+		},
+	});
+	return {
+		backing,
+		server,
+		sync,
+		statuses,
+		conflicts,
+		applied,
+		online: () => onlineCallback?.(),
+		timers: {
+			fire: () =>
+			{
+				const callbacks = [...timerCallbacks.values()];
+				timerCallbacks.clear();
+				for (const cb of callbacks)
+				{
+					cb();
+				}
+			},
+			pending: () => timerCallbacks.size,
+		},
+	};
+}
+
+/** Let queued microtasks (flush after a fired timer) settle. */
+async function settle(): Promise<void>
+{
+	for (let i = 0; i < 10; i++)
+	{
+		await Promise.resolve();
+	}
+}
+
+describe("account sync start()", () =>
+{
+	test("guest: no requests, local save untouched", async () =>
+	{
+		const h = harness();
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		assert.equal(await h.sync.start(), "guest");
+		assert.equal(h.server.requests.length, 0);
+		assert.equal(h.sync.getStatus().state, "guest");
+		assert.deepEqual(collectEntries(h.backing), saveEntries("Meadowhelm"));
+	});
+
+	test("guest role with a key is still guest", async () =>
+	{
+		const h = harness();
+		login(h.backing, "guest", "key-guest", "Guest");
+		assert.equal(await h.sync.start(), "guest");
+		assert.equal(h.server.requests.length, 0);
+	});
+
+	test("first upload claims the local guest save", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		assert.equal(await h.sync.start(), "uploaded");
+		assert.deepEqual(h.server.entries(1), saveEntries("Meadowhelm"));
+		assert.equal(h.server.saves.get(1)?.revision, 1);
+		assert.equal(h.sync.getStatus().state, "synced");
+		const meta = JSON.parse(h.backing.getItem(SYNC_META_KEY) ?? "{}");
+		assert.equal(meta.userId, 1);
+		assert.equal(meta.revision, 1);
+		// Meta is not part of the export set.
+		assert.equal(collectEntries(h.backing)[SYNC_META_KEY], undefined);
+	});
+
+	test("download when only the account has a save", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		h.server.seed(1, saveEntries("Meadowhelm", "Erika", 5), 4);
+		assert.equal(await h.sync.start(), "downloaded");
+		assert.deepEqual(collectEntries(h.backing),
+			saveEntries("Meadowhelm", "Erika", 5));
+		assert.deepEqual(h.applied, ["start"]);
+		assert.equal(h.sync.getStatus().revision, 4);
+	});
+
+	test("identical saves adopt the account revision", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		h.server.seed(1, saveEntries("Meadowhelm"), 7);
+		assert.equal(await h.sync.start(), "synced");
+		assert.equal(h.sync.getStatus().revision, 7);
+		assert.equal(h.server.requests.filter((r) => r.startsWith("PUT")).length, 0);
+	});
+
+	test("neither side has a save: synced, nothing uploaded", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		assert.equal(await h.sync.start(), "synced");
+		assert.equal(h.server.saves.size, 0);
+	});
+
+	test("only account changed since last sync: download", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		const base = saveEntries("Meadowhelm", "Erika", 3);
+		seedLocal(h.backing, base);
+		h.backing.setItem(SYNC_META_KEY, JSON.stringify({
+			userId: 1, username: "erika", revision: 2,
+			hash: hashEntries(base), lastSyncedAt: null, localUpdatedAt: null,
+		}));
+		h.server.seed(1, saveEntries("Meadowhelm", "Erika", 6), 3);
+		assert.equal(await h.sync.start(), "downloaded");
+		assert.equal(collectEntries(h.backing)["rpg:char:Erika"],
+			JSON.stringify({ name: "Erika", level: 6 }));
+	});
+
+	test("only local changed since last sync: upload", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		const base = saveEntries("Meadowhelm", "Erika", 3);
+		h.server.seed(1, base, 2);
+		seedLocal(h.backing, saveEntries("Meadowhelm", "Erika", 4));
+		h.backing.setItem(SYNC_META_KEY, JSON.stringify({
+			userId: 1, username: "erika", revision: 2,
+			hash: hashEntries(base), lastSyncedAt: null, localUpdatedAt: null,
+		}));
+		assert.equal(await h.sync.start(), "uploaded");
+		assert.equal(h.server.saves.get(1)?.revision, 3);
+	});
+
+	test("both changed: conflict, nothing overwritten, summaries given", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		const base = saveEntries("Meadowhelm", "Erika", 3);
+		seedLocal(h.backing, saveEntries("LocalTown", "Erika", 4));
+		h.server.seed(1, saveEntries("AccountTown", "Erika", 6), 3);
+		h.backing.setItem(SYNC_META_KEY, JSON.stringify({
+			userId: 1, username: "erika", revision: 2,
+			hash: hashEntries(base), lastSyncedAt: null,
+			localUpdatedAt: "2026-12-22T22:00:00.000Z",
+		}));
+		assert.equal(await h.sync.start(), "conflict");
+		assert.equal(h.conflicts.length, 1);
+		assert.equal(h.conflicts[0]?.kind, "both-changed");
+		assert.equal(h.conflicts[0]?.local.townName, "LocalTown");
+		assert.equal(h.conflicts[0]?.local.characterLevel, 4);
+		assert.equal(h.conflicts[0]?.account?.townName, "AccountTown");
+		assert.equal(h.conflicts[0]?.account?.characterLevel, 6);
+		// Neither side moved.
+		assert.equal(collectEntries(h.backing)["rpg:town"],
+			JSON.stringify({ name: "LocalTown" }));
+		assert.equal(h.server.saves.get(1)?.revision, 3);
+		// Autosync is paused while the conflict is pending.
+		h.sync.notifyLocalChange();
+		assert.equal(h.timers.pending(), 0);
+		// Player keeps the account save.
+		assert.equal(await h.sync.resolveConflict("account"), true);
+		assert.equal(collectEntries(h.backing)["rpg:town"],
+			JSON.stringify({ name: "AccountTown" }));
+		assert.deepEqual(h.applied, ["conflict"]);
+		assert.equal(h.sync.getStatus().state, "synced");
+	});
+
+	test("conflict resolved for local uploads over the account save", async () =>
+	{
+		const h = harness({ choice: "local" });
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("LocalTown"));
+		h.server.seed(1, saveEntries("AccountTown"), 3);
+		assert.equal(await h.sync.start(), "conflict");
+		assert.equal(h.conflicts[0]?.kind, "unknown-base");
+		assert.deepEqual(h.server.entries(1), saveEntries("LocalTown"));
+		assert.equal(h.server.saves.get(1)?.revision, 4);
+		assert.equal(h.sync.getStatus().state, "synced");
+	});
+
+	test("offline at start keeps local, online event reconciles", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		h.server.offline = true;
+		assert.equal(await h.sync.start(), "offline");
+		assert.deepEqual(collectEntries(h.backing), saveEntries("Meadowhelm"));
+		h.server.offline = false;
+		h.online();
+		await settle();
+		assert.deepEqual(h.server.entries(1), saveEntries("Meadowhelm"));
+		assert.equal(h.sync.getStatus().state, "synced");
+	});
+
+	test("503 (table not created yet) plays locally", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		h.server.unavailable = true;
+		assert.equal(await h.sync.start(), "unavailable");
+		assert.deepEqual(collectEntries(h.backing), saveEntries("Meadowhelm"));
+	});
+
+	test("stale api key: error status, local kept, keys not cleared", async () =>
+	{
+		const h = harness();
+		login(h.backing, "erika", "key-revoked");
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		assert.equal(await h.sync.start(), "error");
+		assert.equal(h.backing.getItem("rohzek.apiKey"), "key-revoked");
+		assert.deepEqual(collectEntries(h.backing), saveEntries("Meadowhelm"));
+	});
+});
+
+describe("account switch and logout", () =>
+{
+	test("different account never silently uploads the local save", async () =>
+	{
+		const h = harness();
+		// Local save was synced to Erika (user 1); Amy logs in.
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		h.backing.setItem(SYNC_META_KEY, JSON.stringify({
+			userId: 1, username: "erika", revision: 2,
+			hash: hashEntries(saveEntries("Meadowhelm")),
+			lastSyncedAt: null, localUpdatedAt: null,
+		}));
+		login(h.backing, "amy", "key-amy", "Admin");
+		assert.equal(await h.sync.start(), "conflict");
+		assert.equal(h.conflicts[0]?.kind, "account-switch");
+		assert.equal(h.conflicts[0]?.account, null);
+		assert.equal(h.server.saves.has(2), false);
+		assert.deepEqual(collectEntries(h.backing), saveEntries("Meadowhelm"));
+		// Amy explicitly claims it: uploads to her account.
+		assert.equal(await h.sync.resolveConflict("local"), true);
+		assert.deepEqual(h.server.entries(2), saveEntries("Meadowhelm"));
+	});
+
+	test("account switch choosing account clears local for a fresh start", async () =>
+	{
+		const h = harness({ choice: "account" });
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		h.backing.setItem(SYNC_META_KEY, JSON.stringify({
+			userId: 1, username: "erika", revision: 2,
+			hash: hashEntries(saveEntries("Meadowhelm")),
+			lastSyncedAt: null, localUpdatedAt: null,
+		}));
+		login(h.backing, "amy", "key-amy", "Admin");
+		assert.equal(await h.sync.start(), "conflict");
+		assert.deepEqual(collectEntries(h.backing), {});
+		assert.equal(h.server.saves.has(2), false);
+		// Login keys survive the clear.
+		assert.equal(h.backing.getItem("rohzek.username"), "amy");
+	});
+
+	test("logout stops syncing; local guest save remains", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		assert.equal(await h.sync.start(), "uploaded");
+		// SPA logout clears its keys.
+		for (const key of ["rohzek.username", "rohzek.apiKey",
+			"rohzek.userRole", "rohzek.sessionId"])
+		{
+			h.backing.removeItem(key);
+		}
+		assert.equal(await h.sync.refreshAuth(), "guest");
+		seedLocal(h.backing, saveEntries("Meadowhelm", "Erika", 9));
+		h.sync.notifyLocalChange();
+		h.timers.fire();
+		await settle();
+		// Server still holds the pre-logout save.
+		assert.deepEqual(h.server.entries(1), saveEntries("Meadowhelm"));
+		assert.deepEqual(collectEntries(h.backing),
+			saveEntries("Meadowhelm", "Erika", 9));
+	});
+});
+
+describe("autosync", () =>
+{
+	test("wrapped storage writes debounce into one PUT", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		assert.equal(await h.sync.start(), "synced");
+		const storage = wrapSaveStorage(
+			new LocalStorageSaveStorage(h.backing), h.sync);
+		storage.writeTown(JSON.stringify({ name: "Meadowhelm" }));
+		storage.writeCharacter("Erika",
+			JSON.stringify({ name: "Erika", level: 1 }));
+		storage.writeSettings("{}");
+		assert.equal(h.sync.getStatus().state, "pending");
+		assert.equal(h.server.saves.size, 0);
+		h.timers.fire();
+		await settle();
+		assert.equal(h.server.saves.get(1)?.revision, 1);
+		assert.equal(h.sync.getStatus().state, "synced");
+		// A further change uploads at the next revision.
+		storage.writeCharacter("Erika",
+			JSON.stringify({ name: "Erika", level: 2 }));
+		h.timers.fire();
+		await settle();
+		assert.equal(h.server.saves.get(1)?.revision, 2);
+	});
+
+	test("409 during autosync becomes a conflict", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		assert.equal(await h.sync.start(), "uploaded");
+		// Another device saves first.
+		h.server.seed(1, saveEntries("OtherTown", "Erika", 8), 2);
+		seedLocal(h.backing, saveEntries("Meadowhelm", "Erika", 4));
+		h.sync.notifyLocalChange();
+		h.timers.fire();
+		await settle();
+		assert.equal(h.sync.getStatus().state, "conflict");
+		assert.equal(h.conflicts[0]?.kind, "concurrent");
+		assert.equal(h.conflicts[0]?.account?.townName, "OtherTown");
+		// Local save was not overwritten by the 409.
+		assert.equal(collectEntries(h.backing)["rpg:town"],
+			JSON.stringify({ name: "Meadowhelm" }));
+		assert.equal(await h.sync.resolveConflict("local"), true);
+		assert.equal(h.server.saves.get(1)?.revision, 3);
+	});
+
+	test("offline autosync retries on online, not in a loop", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		assert.equal(await h.sync.start(), "uploaded");
+		h.server.offline = true;
+		seedLocal(h.backing, saveEntries("Meadowhelm", "Erika", 4));
+		h.sync.notifyLocalChange();
+		h.timers.fire();
+		await settle();
+		assert.equal(h.sync.getStatus().state, "offline");
+		assert.equal(h.timers.pending(), 0);
+		h.server.offline = false;
+		h.online();
+		await settle();
+		assert.equal(h.server.saves.get(1)?.revision, 2);
+		assert.equal(h.sync.getStatus().state, "synced");
+	});
+
+	test("flush with no changes does not PUT", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, saveEntries("Meadowhelm"));
+		assert.equal(await h.sync.start(), "uploaded");
+		const puts = h.server.requests.filter((r) => r.startsWith("PUT")).length;
+		await h.sync.flush();
+		assert.equal(
+			h.server.requests.filter((r) => r.startsWith("PUT")).length, puts);
+	});
+
+	test("memory storage wrap passes reads through", () =>
+	{
+		const h = harness();
+		const inner = new MemorySaveStorage();
+		const storage = wrapSaveStorage(inner, h.sync);
+		storage.writeTown(JSON.stringify({ name: "Meadowhelm" }));
+		assert.equal(storage.townExists(), true);
+		assert.equal(storage.readTown(), JSON.stringify({ name: "Meadowhelm" }));
+		assert.equal(storage.characterNames().length, 0);
+	});
+});
+
+describe("summaries", () =>
+{
+	test("town, headline character, runs, corrupt docs tolerated", () =>
+	{
+		const summary = summarizeEntries({
+			"rpg:town": JSON.stringify({ name: "Meadowhelm" }),
+			"rpg:char:Amy": JSON.stringify({ name: "Amy", level: 2 }),
+			"rpg:char:Erika": JSON.stringify({ name: "Erika", level: 7 }),
+			"rpg:run:Erika": "{}",
+			"rpg:backup:town:": "{corrupt",
+			"rpg:settings": "{}",
+		}, "2026-12-22T23:00:00.000Z");
+		assert.equal(summary.townName, "Meadowhelm");
+		assert.equal(summary.characterName, "Erika");
+		assert.equal(summary.characterLevel, 7);
+		assert.equal(summary.characters.length, 2);
+		assert.equal(summary.runCount, 1);
+		assert.equal(summary.updatedAt, "2026-12-22T23:00:00.000Z");
+	});
+});

@@ -4,7 +4,7 @@ import { Storage } from "./savegame/SaveStorage.js";
  * Player settings, stored as the same JSON document as the Java
  * game's settings/settings.json:
  * `{"measurements": "imperial", "type_speed": 20, "color": true,
- * "dynamic_text": true}`.
+ * "dynamic_text": true, "show_map": true}`.
  * Older documents without a key keep the default for it.
  *
  * Persistence goes through the storage seam
@@ -32,6 +32,11 @@ export class Settings
 	 * known places type faster than first visits. On by default.
 	 */
 	static dynamicText = true;
+	/**
+	 * Discovered-places map panel. On by default -- the map only
+	 * ever shows places already visited. "map off" hides it.
+	 */
+	static showMap = true;
 
 	private constructor()
 	{
@@ -168,6 +173,35 @@ export class Settings
 		return true;
 	}
 
+	/**
+	 * Set the discovered-places map on/off ("on"/"off"/"toggle").
+	 * Applies immediately and persists. False if unrecognized.
+	 */
+	static setShowMap(value: string | null): boolean {
+		if (value === null) {
+			return false;
+		}
+		switch (value.trim().toLowerCase()) {
+		case "on":
+		case "true":
+		case "yes":
+			Settings.showMap = true;
+			break;
+		case "off":
+		case "false":
+		case "no":
+			Settings.showMap = false;
+			break;
+		case "toggle":
+			Settings.showMap = !Settings.showMap;
+			break;
+		default:
+			return false;
+		}
+		Settings.Save();
+		return true;
+	}
+
 	/** Load settings via the storage seam, creating defaults if missing. */
 	static Check(): void
 	{
@@ -189,6 +223,7 @@ export class Settings
 			type_speed: Settings.typeSpeed,
 			color: Settings.color,
 			dynamic_text: Settings.dynamicText,
+			show_map: Settings.showMap,
 		};
 		Settings.writeStored(JSON.stringify(json, null, 2));
 	}
@@ -219,6 +254,10 @@ export class Settings
 			if ("dynamic_text" in json)
 			{
 				Settings.dynamicText = Boolean(json["dynamic_text"]);
+			}
+			if ("show_map" in json)
+			{
+				Settings.showMap = Boolean(json["show_map"]);
 			}
 			Settings.typeSpeed = Math.max(0,
 				Math.min(Settings.SPEED_MAX, Settings.typeSpeed));

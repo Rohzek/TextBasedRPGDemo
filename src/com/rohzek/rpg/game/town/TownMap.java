@@ -9,7 +9,7 @@ import java.util.Map;
 import com.rohzek.rpg.game.dungeon.Direction;
 
 /**
- * The town as a hand-authored mini-dungeon: thirteen tiles you walk
+ * The town as a hand-authored mini-dungeon: fourteen tiles you walk
  * between with the same conventions as dungeon exploration (walk/go/
  * bare directions, entered-from + way back, concise entry text,
  * look around for the rich description, contextual actions).
@@ -84,7 +84,7 @@ public final class TownMap
 	}
 
 	public static final Tile GATE = new Tile("gate", "Town Gate", 1, 3, null, true, "notice board",
-			"A weathered sign over the gate reads: WELCOME TO {town}. Beside it, the dungeon entrance: a stair going down into "
+			"A weathered sign over the gate reads: WELCOME TO {town}. Beside it, the dungeon entrance: a staircase going down into "
 					+ "the dark, sealed by old stone and older warnings. A notice board leans "
 					+ "against the gatepost.",
 			"The gate is more symbol than defense; nothing has come up those stairs in "
@@ -197,8 +197,28 @@ public final class TownMap
 			"The church is quiet and cold. Mousey is gone.",
 			"No Mousey, no church healing. Potions and your own spells will have to do.");
 
+	/**
+	 * The rented room upstairs at Erika's inn: its own tile, entered
+	 * only from the inn tile ("enter room"), never by walking north
+	 * and never wandered into (Lamp's tile weights don't include it,
+	 * Erika stays downstairs). Grid position is just north of the
+	 * inn for the map; exits() special-cases it like the graveyard.
+	 * town_tile persists "inn-room" while inside, so saving and
+	 * quitting there resumes in the room (access permitting).
+	 */
+	public static final Tile INN_ROOM = new Tile("inn-room", "Your Room at the Inn", 2, -1,
+			null, false, null,
+			"Your room upstairs at Erika's inn: a bed, a chest for what you "
+					+ "can't bear to lose, and a door that locks. What you store "
+					+ "here outlives you; Erika keeps it that way.",
+			"The bed is narrow and honest. The chest at its foot holds what "
+					+ "you've stored; your pack holds the rest. A small window "
+					+ "looks over North Street. Downstairs, the common room "
+					+ "murmurs without you.",
+			null, null);
+
 	public static final List<Tile> TILES = List.of(GRAVEYARD, NORTH_STREET, INN, SPELL_SHOP,
-			ALLEY, SQUARE, MARKET, CHURCH, SHOP, SOUTH_STREET, WELL, GATE, BANK);
+			ALLEY, SQUARE, MARKET, CHURCH, SHOP, SOUTH_STREET, WELL, GATE, BANK, INN_ROOM);
 
 	private TownMap()
 	{
@@ -239,12 +259,19 @@ public final class TownMap
 			exits.put(Direction.SOUTH, CHURCH);
 			return exits;
 		}
+		// The inn room is reached by its door from the inn tile
+		// ("enter room"), not by walking; south/downstairs returns.
+		if (from == INN_ROOM)
+		{
+			exits.put(Direction.SOUTH, INN);
+			return exits;
+		}
 		for (Direction direction : Direction.values())
 		{
 			for (Tile tile : TILES)
 			{
 				if (tile.x == from.x + direction.dx && tile.y == from.y + direction.dy
-						&& tile != GRAVEYARD)
+						&& tile != GRAVEYARD && tile != INN_ROOM)
 				{
 					exits.put(direction, tile);
 				}
@@ -257,7 +284,11 @@ public final class TownMap
 		return exits;
 	}
 
-	/** Every tile reachable from the gate (map sanity, tested). */
+	/**
+	 * Every tile reachable from the gate by walking (map sanity,
+	 * tested). The inn room is door-only, so it is excluded here;
+	 * Game reaches it from the inn tile.
+	 */
 	public static boolean allReachable()
 	{
 		List<Tile> seen = new ArrayList<>();
@@ -275,6 +306,6 @@ public final class TownMap
 				}
 			}
 		}
-		return seen.size() == TILES.size();
+		return seen.size() == TILES.size() - 1 && !seen.contains(INN_ROOM);
 	}
 }

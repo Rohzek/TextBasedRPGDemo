@@ -396,7 +396,7 @@ describe("Settings persistence through the storage seam", () =>
 				measurements: "metric",
 				type_speed: 12,
 				color: true,
-				dynamic_text: false,
+				dynamic_text: false, show_map: true,
 			});
 
 			// Restart: fresh load through the storage seam.

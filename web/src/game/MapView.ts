@@ -1,0 +1,162 @@
+import type { MapCell, MapState } from "../util/GameIO.js";
+import { Direction } from "./dungeon/Direction.js";
+import type { Dungeon } from "./dungeon/Dungeon.js";
+import { TownMap } from "./town/TownMap.js";
+
+/**
+ * Discovered-places map data (the MapState contract in
+ * util/GameIO.ts): cells are ONLY places the character has
+ * actually visited -- town tiles from visited_tiles, dungeon
+ * rooms from the .run visited flag -- so the map never spoils
+ * unexplored layout. Town landmarks are labeled; dungeon
+ * start/boss are labeled only because their cells exist only
+ * once discovered (the current room always counts).
+ *
+ * Mirrors Java MapView, including the ASCII rendering (the web
+ * panel renders the cells; ascii() keeps parity testable).
+ */
+export class MapView {
+  private constructor() {
+  }
+
+  private static townIcon(tileId: string): string {
+    switch (tileId) {
+    case "gate": return "G";
+    case "bank": return "B";
+    case "shop": return "S";
+    case "inn": return "I";
+    case "inn-room": return "R";
+    case "spell-shop": return "*";
+    case "church": return "+";
+    case "graveyard": return "t";
+    case "square": return "o";
+    case "market": return "M";
+    case "well": return "W";
+    case "alley": return "a";
+    default: return ".";
+    }
+  }
+
+  /** Town map: visited tiles only, landmarks labeled. */
+  static town(townName: string, visitedTileIds: string[],
+    currentTileId: string): MapState {
+    const cells: MapCell[] = [];
+    for (const tile of TownMap.TILES) {
+      const current = tile.id === currentTileId;
+      if (!current && !visitedTileIds.includes(tile.id)) {
+        continue;
+      }
+      const exits: string[] = [];
+      for (const direction of TownMap.exits(tile).keys()) {
+        exits.push(direction.label);
+      }
+      // The inn room door is an exit from the inn tile even
+      // though walking north never reaches it.
+      if (tile === TownMap.INN && visitedTileIds.includes(TownMap.INN_ROOM.id)) {
+        exits.unshift(Direction.NORTH.label);
+      }
+      cells.push({
+        x: tile.x, y: tile.y, label: tile.name,
+        icon: MapView.townIcon(tile.id), current, kind: tile.id, exits,
+      });
+    }
+    return { kind: "town", title: townName, cells };
+  }
+
+  /** Dungeon map: visited rooms only; start/boss labeled if found. */
+  static dungeon(dungeon: Dungeon, currentRoomId: number): MapState {
+    const cells: MapCell[] = [];
+    for (const room of dungeon.rooms) {
+      const current = room.id === currentRoomId;
+      if (!current && !room.visited) {
+        continue;
+      }
+      let label: string | undefined = undefined;
+      let icon = ".";
+      if (room.id === dungeon.startId) {
+        label = "Start";
+        icon = "S";
+      } else if (room.id === dungeon.bossId) {
+        label = "Boss";
+        icon = "B";
+      } else if (room.npcPresent()) {
+        icon = "N";
+      } else if (room.hasLiveEnemy()) {
+        icon = "E";
+      }
+      const exits: string[] = [];
+      for (const direction of Direction.values()) {
+        if (room.exits.has(direction)) {
+          exits.push(direction.label);
+        }
+      }
+      const cell: MapCell = {
+        x: room.x, y: room.y, icon, current,
+        kind: room.kind.toLowerCase(), exits,
+      };
+      if (label !== undefined) {
+        cell.label = label;
+      }
+      cells.push(cell);
+    }
+    return { kind: "dungeon", title: "Dungeon floor " + dungeon.floor, cells };
+  }
+
+  /**
+   * ASCII rendering (Java parity): one character per discovered
+   * cell (@ = you), '-' / '|' connectors into discovered
+   * neighbors, blanks everywhere undiscovered. North is up.
+   */
+  static ascii(state: MapState): string {
+    let out = "Map -- " + state.title + " (discovered places only)";
+    if (state.cells.length === 0) {
+      return out + "\n  (nowhere discovered yet)";
+    }
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    const byPos = new Map<string, MapCell>();
+    for (const cell of state.cells) {
+      minX = Math.min(minX, cell.x);
+      maxX = Math.max(maxX, cell.x);
+      minY = Math.min(minY, cell.y);
+      maxY = Math.max(maxY, cell.y);
+      byPos.set(cell.x + "," + cell.y, cell);
+    }
+    const width = (maxX - minX) * 2 + 1;
+    const height = (maxY - minY) * 2 + 1;
+    const canvas: string[][] = [];
+    for (let y = 0; y < height; y++) {
+      canvas.push(new Array<string>(width).fill(" "));
+    }
+    for (const cell of state.cells) {
+      const cx = (cell.x - minX) * 2;
+      const cy = (cell.y - minY) * 2;
+      canvas[cy][cx] = cell.current ? "@"
+        : cell.icon == null || cell.icon === "" ? "." : cell.icon.charAt(0);
+      if ((cell.exits ?? []).includes("east")
+        && byPos.has((cell.x + 1) + "," + cell.y)) {
+        canvas[cy][cx + 1] = "-";
+      }
+      if ((cell.exits ?? []).includes("south")
+        && byPos.has(cell.x + "," + (cell.y + 1))) {
+        canvas[cy + 1][cx] = "|";
+      }
+    }
+    for (const row of canvas) {
+      out += "\n  " + row.join("").replace(/\s+$/, "");
+    }
+    const legend: string[] = ["@ you"];
+    for (const cell of state.cells) {
+      if (cell.label != null && cell.icon != null && cell.icon !== ".") {
+        const entry = cell.icon + " " + cell.label;
+        if (!legend.includes(entry)) {
+          legend.push(entry);
+        }
+      }
+    }
+    out += "\n  " + legend.join("  ");
+    return out;
+  }
+}

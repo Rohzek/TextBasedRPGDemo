@@ -147,6 +147,8 @@ public class Combat
 		{
 			return true;
 		}
+		// Fresh Enter only: a queued one must not clear the round.
+		io.discardQueuedInput();
 		Typewriter.Type(prompt);
 		if (io.readLine() == null)
 		{

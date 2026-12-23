@@ -11,11 +11,15 @@ import {
 	parseSaveBundle,
 	shareLinkForSeed,
 } from "./ui/TerminalIO.js";
+import { setSyncStatus, showSyncConflict } from "./ui/SyncUI.js";
+import type { SyncStatusTone } from "./ui/SyncUI.js";
+import { AccountSync, wrapSaveStorage } from "./sync/index.js";
+import type { SaveSummary, SyncConflict, SyncState } from "./sync/index.js";
 
 /**
  * Browser entry point. Wires the terminal front end and localStorage
  * saves into the engine, reads ?seed= / ?combat-test from the URL, and
- * owns the toolbar (seed share link, save export/import) so none of
+ * owns the toolbar (seed share link, save export/import, account-sync status/conflict) so none of
  * that browser chrome leaks into the game code.
  *
  * No ?seed= means an unseeded run, exactly like the downloadable app
@@ -26,16 +30,75 @@ import {
 async function start(): Promise<void> {
 	const { seed, combatTest } = parseLaunchParams(window.location.search);
 
-	Storage.current = new LocalStorageSaveStorage();
+	let gameStarted = false;
+	const sync = new AccountSync({
+		backing: window.localStorage,
+		onStatus: (status) => setSyncStatus(status.message, toneFor(status.state)),
+		onConflict: async (conflict) => {
+			const choice = await showSyncConflict(conflictOptions(conflict));
+			return choice === "mine" ? "local" : "account";
+		},
+		onAccountSaveApplied: () => {
+			if (gameStarted) window.location.reload();
+		},
+	});
+	Storage.current = wrapSaveStorage(new LocalStorageSaveStorage(), sync);
 	const io = new TerminalIO();
 	RPGGame.setIO(io);
 
 	wireToolbar(seed);
+	window.addEventListener("storage", (event) => {
+		if (event.key === "rohzek.apiKey" || event.key === "rohzek.username") {
+			void sync.refreshAuth();
+		}
+	});
+	await sync.start();
+	gameStarted = true;
 
 	await RPGGame.main({
 		seed: seed ?? undefined,
 		combatTest,
 	});
+}
+
+function toneFor(state: SyncState): SyncStatusTone {
+	switch (state) {
+		case "syncing": case "pending": return "syncing";
+		case "synced": return "ok";
+		case "conflict": return "conflict";
+		case "offline": case "unavailable": case "error": return "error";
+		default: return "idle";
+	}
+}
+
+function summaryDetail(label: string, s: SaveSummary | null): string {
+	if (s === null) return `${label}: no save yet`;
+	const bits = [s.townName, s.characterName === null ? null
+		: `${s.characterName}${s.characterLevel === null ? "" : ` (level ${s.characterLevel})`}`,
+		s.updatedAt === null ? null : `updated ${s.updatedAt}`]
+		.filter((b): b is string => b !== null && b !== "");
+	return `${label}: ${bits.length > 0 ? bits.join(", ") : "save present"}`;
+}
+
+function conflictOptions(conflict: SyncConflict) {
+	if (conflict.kind === "account-switch") {
+		return {
+			message: `This browser's save belongs to a different account. `
+				+ `Upload it to ${conflict.username}'s account, or start fresh here?`,
+			mineDetail: summaryDetail("This browser", conflict.local),
+			accountDetail: summaryDetail("Your account", conflict.account),
+			mineLabel: `Upload to ${conflict.username}`,
+			accountLabel: conflict.account === null
+				? "Start fresh (clear this browser's save)" : "Use my account save",
+		};
+	}
+	return {
+		message: "This browser's save and your account save are different. Which do you want to keep?",
+		mineDetail: summaryDetail("This browser", conflict.local),
+		accountDetail: summaryDetail("Your account", conflict.account),
+		mineLabel: "Keep this browser's save",
+		accountLabel: "Use my account save",
+	};
 }
 
 function wireToolbar(seed: string | null): void {

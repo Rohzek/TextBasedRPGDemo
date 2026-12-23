@@ -13,7 +13,7 @@ public final class CommandParser
 	public enum Type
 	{
 		LOOK, SEARCH, WALK, TAKE, USE, TALK, FIGHT, INVENTORY, CHARACTER, EQUIP, UNEQUIP,
-		HELP, SAVE, QUIT, DESCEND, LEAVE, BACK, SETTINGS, LAY_ON_HANDS, RECOVER, STEAL, GIVE, HEAL, CAST, UNKNOWN, EMPTY
+		HELP, SAVE, QUIT, DESCEND, LEAVE, BACK, SETTINGS, LAY_ON_HANDS, RECOVER, STEAL, GIVE, HEAL, CAST, MAP, UNKNOWN, EMPTY
 	}
 
 	public static final class Command
@@ -58,9 +58,19 @@ public final class CommandParser
 				|| text.startsWith("speed ") || text.startsWith("text speed ")
 				|| text.equals("units") || text.startsWith("units ")
 				|| text.equals("dynamic") || text.startsWith("dynamic ")
-				|| text.equals("dynamic text") || text.startsWith("dynamic text "))
+				|| text.equals("dynamic text") || text.startsWith("dynamic text ")
+				|| text.equals("map on") || text.equals("map off")
+				|| text.equals("map toggle")
+				|| text.equals("show map") || text.startsWith("show map "))
 		{
 			return new Command(Type.SETTINGS, text, null);
+		}
+
+		// Bare "map" prints the discovered-places map (unlisted);
+		// "map on/off/toggle" above is the settings command.
+		if (text.equals("map"))
+		{
+			return new Command(Type.MAP, "", null);
 		}
 
 		if (text.equals("recover") || text.equals("arcane recovery"))
