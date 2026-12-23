@@ -34,10 +34,17 @@ Options:
 
 ```
 java -jar TextBasedRPGDemo.jar --seed 42        reproducible randomness
+java -jar TextBasedRPGDemo.jar --seed Meadowhelm  word seeds work too
 java -jar TextBasedRPGDemo.jar --home <path>    where saves/settings live
 java -jar TextBasedRPGDemo.jar --combat-test    original spawn-any-enemy loop
 java -jar TextBasedRPGDemo.jar --help
 ```
+
+`--seed` takes a number or a word: numeric seeds keep their value
+(`--seed 42` is seed 42, negatives included), and any other text is
+hashed into a seed, so `--seed Meadowhelm` always makes the same run
+-- here and in the web version, which hashes words the same way.
+Share the word, share the run.
 
 ## How to play
 
@@ -181,7 +188,8 @@ jar for double-click convenience:
 Both look for `TextBasedRPGDemo.jar` next to the script first, then in
 `build/libs/` (so they also work from a dev checkout after
 `./gradlew jar`), then in `lib/` (the `distZip` layout). Extra arguments
-pass straight through, e.g. `run.bat --seed 42` or `./run.sh --seed 42`.
+pass straight through, e.g. `run.bat --seed Meadowhelm` or
+`./run.sh --seed 42`.
 If Java isn't on your PATH, they say so instead of failing silently.
 
 Works in Windows Terminal, legacy `cmd.exe`, Linux, and Raspberry Pi
@@ -256,8 +264,8 @@ src/com/rohzek/rpg/          game code (recovered Eclipse layout, kept on purpos
   RPGGame.java               entry point: options, wiring, save discovery
   game/                      Game flow, Combat, character, dice, dungeon,
                              enemies, items (data tables live here)
-  util/                      GameIO/ConsoleIO front-end seam, Rng, AppPaths,
-                             Settings, savegame Save/Load
+  util/                      GameIO/ConsoleIO front-end seam, Rng, SeedHash
+                             (word seeds), AppPaths, Settings, savegame Save/Load
 tests/                       JUnit tests (dice, save/load, settings, character gen)
 examples/                    recovered example save + settings
 docs/WEB_PORT.md             how the browser version will reuse this code
