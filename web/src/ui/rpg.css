@@ -1254,3 +1254,29 @@ body {
 		min-width: 4.4rem;
 	}
 }
+
+/* Figure variants: class outfits, race traits (FigureArt.ts) */
+.sheet-figure .fig-thin { stroke-width: 1.4; }
+.sheet-figure .fig-skin-orc { fill: #b9cf9a; }
+.sheet-figure .fig-skin-tiefling { fill: #e8a58f; }
+.sheet-figure .fig-skin-dragon { fill: #a8c8b8; }
+.sheet-figure .fig-horn { fill: #6b4a35; stroke: #4a3826; stroke-width: 1.8; stroke-linejoin: round; }
+.sheet-figure .fig-frill { fill: rgba(90, 150, 130, 0.45); stroke: #4a3826; stroke-width: 1.8; stroke-linejoin: round; }
+.sheet-figure .fig-tusk { fill: #fff8ea; stroke: #4a3826; stroke-width: 1.4; stroke-linejoin: round; }
+.sheet-figure .fig-tail { stroke-width: 3; }
+.sheet-figure .fig-cloak { fill: rgba(74, 84, 64, 0.4); stroke: #4a3826; stroke-width: 2; stroke-linejoin: round; }
+.sheet-figure .fig-accent { fill: rgba(74, 84, 150, 0.45); stroke: #4a3826; stroke-width: 2; stroke-linejoin: round; }
+.sheet-figure .fig-dark { fill: rgba(52, 40, 64, 0.55); stroke: #33261a; stroke-width: 2; stroke-linejoin: round; }
+.sheet-figure .fig-fur { fill: rgba(146, 104, 66, 0.6); stroke: #4a3826; stroke-width: 2; stroke-linejoin: round; }
+.sheet-figure .fig-tabard { fill: rgba(245, 238, 220, 0.85); stroke: #4a3826; stroke-width: 2; stroke-linejoin: round; }
+.sheet-figure .fig-sash { fill: rgba(176, 84, 60, 0.55); stroke: #4a3826; stroke-width: 1.8; stroke-linejoin: round; }
+.sheet-figure .fig-leaf { fill: rgba(96, 146, 84, 0.55); stroke: #3c5234; stroke-width: 1.8; stroke-linejoin: round; }
+.sheet-figure .fig-gold { fill: rgba(232, 190, 84, 0.8); stroke: #7a5a1e; stroke-width: 1.8; }
+.sheet-figure .fig-gold-line { fill: none; stroke: #7a5a1e; stroke-width: 1.8; stroke-linecap: round; }
+.sheet-figure .fig-gem { fill: rgba(120, 200, 220, 0.85); stroke: #33565e; stroke-width: 1.8; stroke-linejoin: round; }
+.sheet-figure .fig-magic { fill: none; stroke: #7a5aa8; stroke-width: 2; stroke-linecap: round; }
+.sheet-figure .fig-magic-dot { fill: #9a78c8; }
+.sheet-figure .fig-eye-motif { fill: rgba(240, 230, 250, 0.8); stroke: #4a3464; stroke-width: 1.8; stroke-linejoin: round; }
+.sheet-figure .fig-star { fill: rgba(245, 220, 130, 0.9); stroke: #7a5a1e; stroke-width: 1.2; stroke-linejoin: round; }
+.sheet-figure .fig-feather { fill: rgba(176, 84, 120, 0.6); stroke: #4a3826; stroke-width: 1.6; stroke-linejoin: round; }
+.sheet-figure .fig-lute { fill: rgba(190, 140, 90, 0.65); stroke: #4a3826; stroke-width: 2; }
