@@ -538,6 +538,28 @@ describe("autosync", () =>
 		assert.equal(h.server.saves.get(1)?.revision, 2);
 	});
 
+	test("clearing npc registry uploads a bundle without npc sheets", async () =>
+	{
+		const h = harness();
+		login(h.backing);
+		seedLocal(h.backing, {
+			...saveEntries("Meadowhelm"),
+			"rpg:npc:town-rose": "{}",
+			"rpg:npc:npc-1234": "{}",
+		});
+		assert.equal(await h.sync.start(), "uploaded");
+		assert.equal(h.server.entries(1)?.["rpg:npc:town-rose"], "{}");
+		const storage = wrapSaveStorage(
+			new LocalStorageSaveStorage(h.backing), h.sync);
+		assert.equal(storage.clearNpcRegistry(), 2);
+		assert.equal(storage.npcRegistryCount(), 0);
+		h.timers.fire();
+		await settle();
+		const entries = h.server.entries(1) ?? {};
+		assert.equal(Object.keys(entries).some((k) => k.startsWith("rpg:npc:")), false,
+			"account bundle no longer carries cleared registry sheets");
+	});
+
 	test("409 during autosync becomes a conflict", async () =>
 	{
 		const h = harness();

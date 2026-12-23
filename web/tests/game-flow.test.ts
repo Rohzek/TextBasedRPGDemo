@@ -99,6 +99,58 @@ test("manage saves lists characters, runs, town, and registry", async () =>
 	assert.match(text, /Thanks for playing!/);
 });
 
+test("manage saves: clear npc registry clears sheets, not dungeon runs", async () =>
+{
+	Storage.current = new MemorySaveStorage();
+	for (let i = 0; i < 8; i++)
+	{
+		Storage.current.writeNpc("npc-" + i, "{}");
+	}
+	const io = new FakeIO([
+		"manage saves",
+		"clear npc registry", // button command: must not route to clear dungeon
+		"clear npc registry", // typed confirmation
+		"back",
+		"quit",
+	]);
+	RPGGame.setIO(io);
+	await RPGGame.main({ seed: "clear-registry" });
+
+	const text = io.transcript();
+	assert.match(text, /NPC registry \(npcs\/ sheets\): 8 NPC\(s\)/);
+	assert.doesNotMatch(text, /No dungeon runs in progress to clear/);
+	assert.match(text, /Cleared 8 NPC sheet\(s\)\./);
+	assert.match(text, /NPC registry \(npcs\/ sheets\): 0 NPC\(s\)/,
+		"count refreshes to 0 after clearing");
+	assert.equal(Storage.current.npcRegistryCount(), 0);
+});
+
+test("manage saves: other buttons still route to their own menus", async () =>
+{
+	Storage.current = new MemorySaveStorage();
+	Storage.current.writeNpc("town-rose", "{}");
+	const io = new FakeIO([
+		"manage saves",
+		"clear dungeon", // no runs: dungeon menu's own message
+		"reset town", // no town yet: reset menu's own message
+		"delete character", // no characters: delete menu's own message
+		"clear npc registry",
+		"cancel", // confirmation can be cancelled, nothing cleared
+		"back",
+		"quit",
+	]);
+	RPGGame.setIO(io);
+	await RPGGame.main({ seed: "manage-routing" });
+
+	const text = io.transcript();
+	assert.match(text, /No dungeon runs in progress to clear\./);
+	assert.match(text, /No town save yet -- nothing to reset\./);
+	assert.match(text, /No characters to delete\./);
+	assert.match(text, /Cancelled\. Everyone remembers everything/);
+	assert.equal(Storage.current.npcRegistryCount(), 1,
+		"cancelled registry clear keeps sheets");
+});
+
 test("empty seed is a friendly error, not a crash", async () =>
 {
 	Storage.current = new MemorySaveStorage();
