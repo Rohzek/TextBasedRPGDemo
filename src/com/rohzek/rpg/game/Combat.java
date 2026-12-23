@@ -65,6 +65,9 @@ public class Combat
 	private boolean defused;
 	/** Damage the player has dealt this fight (defuse gets harder). */
 	public int damageDealt;
+	/** Declared Divine Smite waiting for the next landed hit. */
+	private boolean smiteDeclared;
+	private boolean greaterSmiteDeclared;
 	Character character;
 	Enemy enemy;
 	private boolean fled;
@@ -90,9 +93,12 @@ public class Combat
 	public Outcome Encounter(Enemy enemy)
 	{
 		this.enemy = enemy;
+		this.enemyStartHp = Math.max(enemy.hp, enemy.maxHp);
 		this.fled = false;
 		this.defused = false;
 		this.damageDealt = 0;
+		this.smiteDeclared = false;
+		this.greaterSmiteDeclared = false;
 		if (!combatTestMode)
 		{
 			this.character.recalculateAC();
@@ -202,8 +208,32 @@ public class Combat
 		while (true)
 		{
 			Typewriter.Type("\nWhat would you like to do?");
-			Typewriter.Type(this.defuseHandler != null ? "[Attack, Heal, Defuse, Run]"
-					: "[Attack, Heal, Run]");
+			StringBuilder options = new StringBuilder("[Attack, Heal");
+			if (this.character.isPaladin() && this.character.layOnHandsRemaining() > 0)
+			{
+				options.append(", Lay on Hands (").append(this.character.layOnHandsRemaining())
+						.append(" pool)");
+			}
+			if (this.character.isPaladin() && this.character.level >= 2
+					&& (this.character.smiteRemaining() > 0
+							|| this.character.greaterSmiteRemaining() > 0)
+					&& !this.smiteDeclared && !this.greaterSmiteDeclared)
+			{
+				options.append(", Smite (").append(this.character.smiteRemaining())
+						.append(" uses");
+				if (this.character.greaterSmiteRemaining() > 0)
+				{
+					options.append(", ").append(this.character.greaterSmiteRemaining())
+							.append(" greater");
+				}
+				options.append(')');
+			}
+			if (this.defuseHandler != null)
+			{
+				options.append(", Defuse");
+			}
+			options.append(", Run]");
+			Typewriter.Type(options.toString());
 			String playerInput = io.readLine();
 			if (playerInput == null)
 			{
@@ -223,6 +253,42 @@ public class Combat
 					return true;
 				}
 				// No potion: don't waste the turn, ask again.
+				continue;
+			}
+			if (playerInput.equals("lay on hands") || playerInput.equals("lay")
+					|| playerInput.equals("hands"))
+			{
+				if (LayOnHands())
+				{
+					return true;
+				}
+				continue;
+			}
+			if (playerInput.equals("smite") || playerInput.equals("greater smite")
+					|| playerInput.equals("divine smite"))
+			{
+				// Declaring is free; the use is spent when a hit lands.
+				boolean greater = playerInput.startsWith("greater");
+				if (greater && this.character.greaterSmiteRemaining() <= 0)
+				{
+					Typewriter.Type("\nNo greater smites left.", Style.WARNING);
+					continue;
+				}
+				if (!greater && this.character.smiteRemaining() <= 0
+						&& this.character.greaterSmiteRemaining() > 0)
+				{
+					greater = true;
+				}
+				if (!greater && this.character.smiteRemaining() <= 0)
+				{
+					Typewriter.Type("\nNo smite uses left. Rest in town to restore them.",
+							Style.WARNING);
+					continue;
+				}
+				this.smiteDeclared = !greater;
+				this.greaterSmiteDeclared = greater;
+				Typewriter.Type("\nYou ready a " + (greater ? "greater " : "")
+						+ "divine smite. Your next landed hit will carry it.", Style.XP);
 				continue;
 			}
 			if (playerInput.equals("run") || playerInput.equals("r") || playerInput.equals("flee"))
@@ -255,6 +321,26 @@ public class Combat
 			Typewriter.Type("\nAttacking " + this.enemy.name + " with " + weaponName);
 			Typewriter.Type("Rolling for damage");
 			roll = Math.max(1, Rng.roll(damageDice) + this.character.stats.core.GetStrengthMod());
+			if (this.smiteDeclared || this.greaterSmiteDeclared)
+			{
+				boolean greater = this.greaterSmiteDeclared;
+				if (this.character.spendSmite(greater))
+				{
+					int smite = Rng.roll(greater ? "3d8" : "2d8");
+					roll += smite;
+					boolean fallen = this.character.isFallenPaladin();
+					Typewriter.Type("Divine smite! Your blade flares with "
+							+ (fallen ? "dark, necrotic" : "radiant") + " light. +" + smite
+							+ " damage.", Style.XP);
+				}
+				this.smiteDeclared = false;
+				this.greaterSmiteDeclared = false;
+			}
+			if (this.enemy.rageActive && roll > 1)
+			{
+				roll = Math.max(1, roll / 2);
+				Typewriter.Type(this.enemy.name + "'s rage shrugs off half of it.", Style.ENEMY);
+			}
 			Typewriter.Type("Hit " + this.enemy.name + " for " + roll + " damage", Style.DAMAGE_DEALT);
 			this.enemy.hp -= roll;
 			this.damageDealt += roll;
@@ -285,6 +371,57 @@ public class Combat
 		potion.onUse(this.character);
 		Typewriter.Type("\nYou drink the " + potion.name + " and recover "
 				+ (this.character.health.current - before) + " HP.", Style.HEALING);
+		Typewriter.Type("You have " + this.character.health.current + " HP left.");
+		return true;
+	}
+
+	/**
+	 * Paladin Lay on Hands in combat: choose an amount up to pool and
+	 * missing HP (blank = as much as helps). False when unavailable,
+	 * so the turn isn't wasted.
+	 */
+	private boolean LayOnHands()
+	{
+		if (!this.character.isPaladin() || this.character.layOnHandsRemaining() <= 0)
+		{
+			Typewriter.Type("\nNo lay on hands pool left. Rest in town to restore it.",
+					Style.WARNING);
+			return false;
+		}
+		int missing = this.character.health.max - this.character.health.current;
+		if (missing <= 0)
+		{
+			Typewriter.Type("\nYou're already at full health.", Style.WARNING);
+			return false;
+		}
+		int most = Math.min(this.character.layOnHandsRemaining(), missing);
+		Typewriter.Type("\nHeal how much? (1-" + most + ", blank for " + most + ")");
+		String input = io.readLine();
+		if (input == null)
+		{
+			return false;
+		}
+		int amount = most;
+		if (!input.isBlank())
+		{
+			try
+			{
+				amount = Integer.parseInt(input.trim());
+			} catch (NumberFormatException e)
+			{
+				Typewriter.Type("\nThat's not a number.", Style.WARNING);
+				return false;
+			}
+		}
+		int healed = this.character.layOnHands(amount);
+		if (healed <= 0)
+		{
+			return false;
+		}
+		boolean fallen = this.character.isFallenPaladin();
+		Typewriter.Type("\nYou lay a " + (fallen ? "cold, dark" : "glowing")
+				+ " hand on your wounds and recover " + healed + " HP. (Pool left: "
+				+ this.character.layOnHandsRemaining() + ")", Style.HEALING);
 		Typewriter.Type("You have " + this.character.health.current + " HP left.");
 		return true;
 	}
@@ -322,6 +459,44 @@ public class Combat
 	private void EnemyTurn()
 	{
 		UpdateTitleWindow();
+		// Barbarian rage: once bloodied, for the rest of the fight.
+		if (this.enemy.canRage && !this.enemy.rageActive && this.enemy.hp * 2 <= this.enemyStartHp)
+		{
+			this.enemy.rageActive = true;
+			this.enemy.damageBonus += 2;
+			Typewriter.Type("\n" + this.enemy.name + " ROARS. Rage! (+2 damage, weapon damage "
+					+ "against them halved)", Style.ENEMY);
+		}
+		// Fighter Second Wind: once per fight, costs the turn.
+		if (this.enemy.secondWindDice != null && !this.enemy.secondWindUsed
+				&& this.enemy.hp * 2 <= this.enemyStartHp)
+		{
+			this.enemy.secondWindUsed = true;
+			int heal = Rng.roll(this.enemy.secondWindDice);
+			this.enemy.hp += heal;
+			Typewriter.Type("\n" + this.enemy.name + " catches a second wind and recovers "
+					+ heal + " HP.", Style.HEALING);
+			Typewriter.Type("Enemy has " + this.enemy.hp + " HP left.");
+			return;
+		}
+		// Paladin lay on hands: once per fight, when badly hurt, and
+		// it costs her the turn. Clearly messaged, never silent.
+		if (this.enemy.layOnHandsPool > 0 && !this.enemy.layOnHandsUsed
+				&& this.enemy.hp * 2 <= this.enemyStartHp)
+		{
+			this.enemy.layOnHandsUsed = true;
+			// Same pool rule as player paladins (5 x level), spent at
+			// most 10 at a time: she is defending her inn, not
+			// executing a guest. The rest of the pool persists.
+			int heal = Math.min(10, this.enemy.layOnHandsPool);
+			this.enemy.layOnHandsPool -= heal;
+			this.enemy.hp += heal;
+			Typewriter.Type("\n" + this.enemy.name
+					+ " presses a glowing hand to her wounds. Lay on hands -- she recovers "
+					+ heal + " HP.", Style.HEALING);
+			Typewriter.Type("Enemy has " + this.enemy.hp + " HP left.");
+			return;
+		}
 		EAction act = this.enemy.actions.get(Rng.nextInt(this.enemy.actions.size()));
 		Typewriter.Type("\n" + this.enemy.name + " readies to use " + act.name, Style.ENEMY);
 		Typewriter.Type("\nRolling for attack.");
@@ -330,15 +505,52 @@ public class Combat
 		if (roll >= this.character.ac)
 		{
 			Typewriter.Type("\n" + this.enemy.name + " attacks with " + act.name, Style.ENEMY);
-			int damage = Math.max(1, Rng.roll(act.hit));
+			int damage = Math.max(1, Rng.roll(act.hit) + this.enemy.damageBonus);
+			if (this.enemy.sneakAttackDice != null)
+			{
+				int sneak = Rng.roll(this.enemy.sneakAttackDice);
+				damage += sneak;
+				this.enemy.sneakAttackDice = null;
+				Typewriter.Type("Sneak attack! +" + sneak + " damage.", Style.ENEMY);
+			}
+			if (this.enemy.smiteDice != null && this.enemy.smitesLeft > 0
+					&& !this.enemy.smiteUsedThisFight)
+			{
+				int smite = Rng.roll(this.enemy.smiteDice);
+				damage += smite;
+				this.enemy.smitesLeft--;
+				this.enemy.smiteUsedThisFight = true;
+				Typewriter.Type("Divine smite! " + this.enemy.name + "'s blade flares with "
+						+ (this.enemy.smiteNecrotic ? "dark, necrotic" : "radiant") + " light. +"
+						+ smite + " damage.", Style.ENEMY);
+			}
 			this.character.health.Remove(damage);
 			Typewriter.Type("Hits you for " + damage, Style.DAMAGE_TAKEN);
+			if (this.enemy.canFlurry && !this.enemy.flurryUsed && this.character.health.current > 0)
+			{
+				this.enemy.flurryUsed = true;
+				int flurryRoll = Rng.roll("d20") + this.enemy.attackBonus;
+				if (flurryRoll >= this.character.ac)
+				{
+					int flurry = Math.max(1, Rng.roll("1d4") + this.enemy.damageBonus);
+					this.character.health.Remove(flurry);
+					Typewriter.Type("Flurry of Blows! An extra strike hits you for " + flurry + ".",
+							Style.ENEMY);
+				} else
+				{
+					Typewriter.Type("Flurry of Blows! The extra strike whistles past you.",
+							Style.ENEMY);
+				}
+			}
 			CheckPlayerHP();
 		} else
 		{
 			Typewriter.Type("\n" + this.enemy.name + " misses with " + act.name);
 		}
 	}
+
+	/** HP the enemy started this fight with (lay on hands triggers at half). */
+	private int enemyStartHp;
 
 	private void CheckPlayerHP()
 	{

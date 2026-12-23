@@ -1,16 +1,42 @@
 package com.rohzek.rpg.game.town;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import com.rohzek.rpg.game.character.Inventory;
 import com.rohzek.rpg.game.character.stats.Core;
 import com.rohzek.rpg.game.enemies.Enemy;
-import com.rohzek.rpg.game.enemies.actions.EAction;
+import com.rohzek.rpg.game.items.Armor;
+import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.Items;
+import com.rohzek.rpg.game.items.Shield;
 import com.rohzek.rpg.game.items.Weapon;
+import com.rohzek.rpg.game.npc.NpcSheet;
 
 /**
  * The three people who ARE the town. Each has a real character sheet
- * (race, class, level, stats, HP, AC, one weapon -- the same
- * one-weapon rule as dungeon enemies) because a player can try to
- * steal from them, attack them, talk them down, or kill them.
+ * (race, class, level, stats, HP, one weapon -- the same one-weapon
+ * rule as dungeon enemies) and wears decent gear, because a player
+ * can try to steal from them, attack them, talk them down, or kill
+ * them. Fighting one is meant to be a major challenge with a major
+ * reward: their gear is better than anything on Rose's opening
+ * shelves, lands in the tile loot pool if they die, and still leaves
+ * headroom for stronger and magic gear later.
+ *
+ * AC, attack bonus, and damage are DERIVED from gear + stats +
+ * level, the same math players use: AC = 10 + Dex mod + armor bonus
+ * (chest full, other pieces +1 up to +3, shield half rounded up);
+ * attack = proficiency + ability mod (Dex for Rose's finesse
+ * shortsword, Str for the others); damage = weapon die + ability
+ * mod. Class flavor abilities, kept small and principled (no magic
+ * system): Rose's first landed hit each fight is a sneak attack
+ * (+1d6), Erika the Paladin smites once per fight (+2d8 radiant on
+ * her first landed hit) and can lay on hands once per fight
+ * (heals 10, costs her turn).
+ *
+ * Rogues don't use shields: Rose's AC is Dex + studded leather, no
+ * shield. Elior (Fighter) and Erika (Paladin) keep theirs.
  *
  * They are named for people Erika knows; keep them playful and
  * capable, never mocking. Their dialogue (see {@link TownDialogue})
@@ -20,18 +46,25 @@ import com.rohzek.rpg.game.items.Weapon;
  */
 public enum TownNpc
 {
-	ROSE("Rose", "the Merchant", "Half-Elf", "Rogue", 5, 38, 15, 5, 200, "Shortsword",
+	ROSE("Rose", "the Merchant", "Half-Elf", "Rogue", 5, 42, 250, "Shortsword+1",
+			new String[] { "Studded Leather Breastplate", "Studded Leather Greaves",
+					"Studded Leather Boots" },
+			null, new String[] { "Small Potion of Healing" },
 			new int[] { 12, 17, 13, 14, 15, 16 }, 14,
 			"Rose keeps the only shop for miles and prices like she knows it. "
 					+ "Her stock is finite, her memory is not."),
-	ELIOR("Elior", "the Banker", "Dwarf", "Fighter", 6, 55, 17, 6, 250, "Mace",
+	ELIOR("Elior", "the Banker", "Dwarf", "Fighter", 6, 52, 300, "Mace+1",
+			new String[] { "Iron Breastplate", "Iron Greaves" }, "Leather Heater Shield",
+			new String[] { "Potion of Healing" },
 			new int[] { 16, 11, 17, 15, 14, 12 }, 13,
 			"Elior counts coins the way other people breathe. The vault behind "
 					+ "him holds whatever the town has trusted him with."),
-	ERIKA("Erika", "the Innkeeper", "Human", "Barbarian", 5, 60, 14, 6, 250, "Quarterstaff",
-			new int[] { 17, 13, 16, 12, 14, 15 }, 12,
-			"Erika runs the inn, remembers every guest, and has heard every "
-					+ "excuse for why the last one never came back.");
+	ERIKA("Erika", "the Innkeeper", "Human", "Paladin", 5, 44, 300, "Longsword+1",
+			new String[] { "Iron Breastplate", "Iron Greaves" }, "Leather Kite Shield",
+			new String[] { "Holy Symbol", "Potion of Healing" },
+			new int[] { 16, 11, 15, 11, 14, 16 }, 12,
+			"Erika runs the inn, remembers every guest, and keeps an oath the "
+					+ "way other people keep a ledger. The holy symbol is not decoration.");
 
 	public final String name;
 	public final String title;
@@ -39,10 +72,14 @@ public enum TownNpc
 	public final String characterClass;
 	public final int level;
 	public final int maxHp;
-	public final int ac;
-	public final int attackBonus;
 	public final int xp;
 	public final String weaponName;
+	/** Worn armor pieces, by catalog name. */
+	public final String[] armorNames;
+	/** Shield by catalog name, or null (Rose: rogues don't use shields). */
+	public final String shieldName;
+	/** Other carried gear (holy symbol, potions), by catalog name. */
+	public final String[] carriedNames;
 	/** Strength, Dexterity, Constitution, Intelligence, Wisdom, Charisma. */
 	public final int[] stats;
 	/** Base difficulty of stealing from them, before opinion. */
@@ -50,7 +87,8 @@ public enum TownNpc
 	public final String blurb;
 
 	TownNpc(String name, String title, String race, String characterClass, int level, int maxHp,
-			int ac, int attackBonus, int xp, String weaponName, int[] stats, int stealDc, String blurb)
+			int xp, String weaponName, String[] armorNames, String shieldName,
+			String[] carriedNames, int[] stats, int stealDc, String blurb)
 	{
 		this.name = name;
 		this.title = title;
@@ -58,10 +96,11 @@ public enum TownNpc
 		this.characterClass = characterClass;
 		this.level = level;
 		this.maxHp = maxHp;
-		this.ac = ac;
-		this.attackBonus = attackBonus;
 		this.xp = xp;
 		this.weaponName = weaponName;
+		this.armorNames = armorNames;
+		this.shieldName = shieldName;
+		this.carriedNames = carriedNames;
 		this.stats = stats;
 		this.stealDc = stealDc;
 		this.blurb = blurb;
@@ -72,21 +111,120 @@ public enum TownNpc
 		return name + " " + title;
 	}
 
+	/** 5e alignment. Erika is Lawful Good -- a paladin whose oath holds. */
+	public String alignment()
+	{
+		return switch (this)
+		{
+		case ROSE -> "Chaotic Neutral";
+		case ELIOR -> "Lawful Neutral";
+		case ERIKA -> "Lawful Good";
+		};
+	}
+
 	public Weapon weapon()
 	{
 		return (Weapon) Items.byName(weaponName);
 	}
 
-	/** Their character sheet, as shown by talk/examine. */
+	public List<Armor> armorPieces()
+	{
+		List<Armor> pieces = new ArrayList<>();
+		for (String armorName : armorNames)
+		{
+			pieces.add((Armor) Items.byName(armorName));
+		}
+		return pieces;
+	}
+
+	public Shield shield()
+	{
+		return shieldName == null ? null : (Shield) Items.byName(shieldName);
+	}
+
+	/** Everything they wear and carry, weapon first. Loot pool on death. */
+	public List<String> gearNames()
+	{
+		List<String> gear = new ArrayList<>();
+		gear.add(weaponName);
+		gear.addAll(List.of(armorNames));
+		if (shieldName != null)
+		{
+			gear.add(shieldName);
+		}
+		gear.addAll(List.of(carriedNames));
+		return gear;
+	}
+
+	/** Total catalog value of their gear, in gold -- the size of the reward. */
+	public double gearValueGold()
+	{
+		double total = 0;
+		for (String gearName : gearNames())
+		{
+			Item item = Items.byName(gearName);
+			if (item != null)
+			{
+				total += item.value;
+			}
+		}
+		return total;
+	}
+
+	private Core core()
+	{
+		return new Core(stats[0], stats[1], stats[2], stats[3], stats[4], stats[5]);
+	}
+
+	/** Same proficiency curve as player characters. */
+	public int proficiency()
+	{
+		return (int) Math.floor(2.0 + 0.25 * (level - 2));
+	}
+
+	/** Ability modifier behind their weapon: Dex (finesse) for Rose, Str otherwise. */
+	public int abilityMod()
+	{
+		Core core = core();
+		return this == ROSE ? core.GetDexterityMod() : core.GetStrengthMod();
+	}
+
+	public int attackBonus()
+	{
+		return proficiency() + abilityMod();
+	}
+
+	/** 10 + Dex mod + worn armor/shield bonus, player formula. */
+	public int ac()
+	{
+		return 10 + core().GetDexterityMod()
+				+ Inventory.armorClassBonusOf(armorPieces(), shield());
+	}
+
+	/** Class flavor abilities, for the sheet. Empty when none. */
+	public String abilitiesText()
+	{
+		return switch (this)
+		{
+		case ROSE -> "Sneak attack: first landed hit each fight deals +3d6 (level 5 rogue).";
+		case ELIOR -> "Second Wind: once per fight at half HP, heals 1d10+6. "
+				+ "He is simply very hard to move.";
+		case ERIKA -> "Divine smite: first landed hit each fight deals +2d8 radiant. "
+				+ "Lay on hands: heals herself 10 HP once per fight.";
+		};
+	}
+
+	/** Their character sheet, as shown by talk/examine. Gear included. */
 	public String sheet(int currentHp, int opinion)
 	{
 		String[] labels = { "STR", "DEX", "CON", "INT", "WIS", "CHA" };
 		StringBuilder sheet = new StringBuilder();
 		sheet.append(fullName()).append(" -- level ").append(level).append(' ').append(race)
-				.append(' ').append(characterClass).append('\n');
-		sheet.append("HP ").append(currentHp).append('/').append(maxHp).append("  AC ").append(ac)
-				.append("  Weapon: ").append(weaponName).append(" (").append(weapon().damage)
-				.append(")\n");
+				.append(' ').append(characterClass).append(", ").append(alignment()).append('\n');
+		sheet.append("HP ").append(currentHp).append('/').append(maxHp).append("  AC ")
+				.append(ac()).append("  Attack +").append(attackBonus()).append("  Damage ")
+				.append(weapon().damage).append(abilityMod() >= 0 ? "+" : "")
+				.append(abilityMod()).append('\n');
 		for (int i = 0; i < labels.length; i++)
 		{
 			if (i > 0)
@@ -95,9 +233,36 @@ public enum TownNpc
 			}
 			sheet.append(labels[i]).append(' ').append(stats[i]);
 		}
+		sheet.append("\nWearing: ").append(String.join(", ", gearNames()));
+		if (shieldName == null)
+		{
+			sheet.append(" (no shield -- rogues don't use them)");
+		}
+		sheet.append("\n").append(abilitiesText());
 		sheet.append("\nOpinion of you: ").append(Town.opinionLabel(opinion));
 		sheet.append("\n").append(blurb);
 		return sheet.toString();
+	}
+
+	/** This NPC as a shared NpcSheet (registry mirror + combat). */
+	public NpcSheet toSheet()
+	{
+		NpcSheet sheet = new NpcSheet();
+		sheet.name = name;
+		sheet.race = race;
+		sheet.className = characterClass;
+		sheet.level = level;
+		sheet.maxHp = maxHp;
+		sheet.xp = xp;
+		sheet.weaponName = weaponName;
+		sheet.armorNames = new ArrayList<>(List.of(armorNames));
+		sheet.shieldName = shieldName;
+		sheet.carriedNames = new ArrayList<>(List.of(carriedNames));
+		sheet.stats = stats.clone();
+		sheet.alignment = alignment();
+		sheet.stealDc = stealDc;
+		sheet.blurb = blurb;
+		return sheet;
 	}
 
 	/**
@@ -108,21 +273,37 @@ public enum TownNpc
 	 */
 	public Enemy toEnemy(int currentHp)
 	{
-		Weapon weapon = weapon();
-		EAction action = new EAction(weapon.name, weapon.damage,
-				EAction.ActionType.MELEE_WEAPON_ATTACK, weapon.type, 5, 1);
-		Enemy enemy = new Enemy(name, Enemy.EnemyType.HUMANOID, null, "1d1", ac, xp,
-				new Core(stats[0], stats[1], stats[2], stats[3], stats[4], stats[5]), 30,
-				new com.rohzek.rpg.game.character.Inventory(), java.util.List.of(action));
-		enemy.hp = Math.max(1, currentHp);
-		enemy.attackBonus = attackBonus;
-		enemy.fixedLoot = true;
-		return enemy;
+		// Full paladin resources; Game passes persisted remainders.
+		return toEnemy(currentHp, layOnHandsMax(), smiteMax(), greaterSmiteMax());
+	}
+
+	/** Lay on Hands pool maximum, same rule as player paladins. */
+	public int layOnHandsMax()
+	{
+		return this == ERIKA ? 5 * level : 0;
+	}
+
+	public int smiteMax()
+	{
+		return this == ERIKA ? 4 : 0;
+	}
+
+	public int greaterSmiteMax()
+	{
+		return this == ERIKA ? 2 : 0;
+	}
+
+	public Enemy toEnemy(int currentHp, int layOnHandsPool, int smites, int greaterSmites)
+	{
+		// Same class abilities as every NPC (NpcSheet): Rose sneak
+		// attack scaled by level, Elior Second Wind, Erika paladin
+		// pool/smites with persisted remainders passed in.
+		return toSheet().toEnemy(currentHp, layOnHandsPool, smites, greaterSmites, false);
 	}
 
 	public static TownNpc byName(String text)
 	{
-		String wanted = text == null ? "" : text.trim().toLowerCase();
+		String wanted = text == null ? "" : text.trim().toLowerCase(Locale.ROOT);
 		for (TownNpc npc : values())
 		{
 			if (npc.name.equalsIgnoreCase(wanted)

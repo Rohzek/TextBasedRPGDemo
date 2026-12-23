@@ -13,7 +13,7 @@ public final class CommandParser
 	public enum Type
 	{
 		LOOK, SEARCH, WALK, TAKE, USE, TALK, FIGHT, INVENTORY, CHARACTER, EQUIP, UNEQUIP,
-		HELP, SAVE, QUIT, DESCEND, LEAVE, UNKNOWN, EMPTY
+		HELP, SAVE, QUIT, DESCEND, LEAVE, LAY_ON_HANDS, STEAL, GIVE, HEAL, UNKNOWN, EMPTY
 	}
 
 	public static final class Command
@@ -51,6 +51,12 @@ public final class CommandParser
 		if (Direction.parse(verb) != null && words.length == 1)
 		{
 			return new Command(Type.WALK, verb, null);
+		}
+
+		if (text.equals("lay on hands") || text.startsWith("lay on hands "))
+		{
+			return new Command(Type.LAY_ON_HANDS,
+					text.substring("lay on hands".length()).trim(), null);
 		}
 
 		switch (verb)
@@ -120,6 +126,14 @@ public final class CommandParser
 			return new Command(Type.DESCEND, rest, null);
 		case "leave":
 			return new Command(Type.LEAVE, rest, null);
+		case "steal":
+		case "pickpocket":
+			// Unlisted, same as town: not in action lists or help.
+			return new Command(Type.STEAL, stripLeading(rest, "from "), null);
+		case "give":
+			return new Command(Type.GIVE, rest, null);
+		case "heal":
+			return new Command(Type.HEAL, rest, null);
 		default:
 			return new Command(Type.UNKNOWN, text, null);
 		}

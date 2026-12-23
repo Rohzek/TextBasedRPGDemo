@@ -291,6 +291,43 @@ public final class RunSave
 		json.addProperty("searched", room.searched);
 		json.addProperty("feature_resolved", room.featureResolved);
 		json.addProperty("npc_talked", room.npcTalked);
+		json.addProperty("npc_hp", room.npcHp);
+		json.addProperty("npc_max_hp", room.npcMaxHp);
+		json.addProperty("npc_resolved", room.npcResolved);
+		json.addProperty("npc_partial_reward", room.npcPartialReward);
+		json.addProperty("npc_reward_item", room.npcRewardItem);
+		json.add("npc_reward_coins", TownCoinsJson.of(room.npcRewardCoins));
+		json.addProperty("npc_id", room.npcId);
+		json.addProperty("npc_personal_name", room.npcPersonalName);
+		json.addProperty("npc_race", room.npcRace);
+		json.addProperty("npc_class", room.npcClass);
+		json.addProperty("npc_level", room.npcLevel);
+		json.addProperty("npc_alignment", room.npcAlignment);
+		JsonArray npcStats = new JsonArray();
+		for (int stat : room.npcStats)
+		{
+			npcStats.add(stat);
+		}
+		json.add("npc_stats", npcStats);
+		json.addProperty("npc_weapon", room.npcWeapon);
+		json.add("npc_armor", stringArray(room.npcArmor));
+		json.addProperty("npc_shield", room.npcShield);
+		json.add("npc_carried", stringArray(room.npcCarried));
+		json.add("npc_coins", TownCoinsJson.of(room.npcCoins));
+		json.addProperty("npc_opinion", room.npcOpinion);
+		json.addProperty("npc_steal_dc", room.npcStealDc);
+		json.addProperty("npc_dead", room.npcDead);
+		json.addProperty("npc_returning", room.npcReturning);
+		json.addProperty("npc_helped", room.npcHelped);
+		json.addProperty("npc_healed_flag", room.npcHealedFlag);
+		json.addProperty("npc_robbed", room.npcRobbed);
+		json.addProperty("npc_attacked", room.npcAttacked);
+		json.addProperty("npc_harmed", room.npcHarmed);
+		json.addProperty("npc_times_met", room.npcTimesMet);
+		json.addProperty("npc_lay_pool", room.npcLayPool);
+		json.addProperty("npc_smites", room.npcSmites);
+		json.addProperty("npc_greater_smites", room.npcGreaterSmites);
+		json.addProperty("npc_second_wind_used", room.npcSecondWindUsed);
 		return json;
 	}
 
@@ -329,6 +366,69 @@ public final class RunSave
 		room.searched = json.get("searched").getAsBoolean();
 		room.featureResolved = json.get("feature_resolved").getAsBoolean();
 		room.npcTalked = json.get("npc_talked").getAsBoolean();
+		room.npcHp = json.has("npc_hp") ? json.get("npc_hp").getAsInt() : 0;
+		room.npcMaxHp = json.has("npc_max_hp") ? json.get("npc_max_hp").getAsInt() : 0;
+		room.npcResolved = json.has("npc_resolved") && json.get("npc_resolved").getAsBoolean();
+		room.npcPartialReward = json.has("npc_partial_reward")
+				&& json.get("npc_partial_reward").getAsBoolean();
+		room.npcRewardItem = getNullableString(json, "npc_reward_item");
+		room.npcRewardCoins = TownCoinsJson.read(json, "npc_reward_coins", null);
+		room.npcId = getNullableString(json, "npc_id");
+		room.npcPersonalName = getNullableString(json, "npc_personal_name");
+		room.npcRace = getNullableString(json, "npc_race");
+		room.npcClass = getNullableString(json, "npc_class");
+		room.npcLevel = json.has("npc_level") ? json.get("npc_level").getAsInt() : 0;
+		room.npcAlignment = getNullableString(json, "npc_alignment");
+		if (json.has("npc_stats") && json.get("npc_stats").isJsonArray())
+		{
+			for (JsonElement element : json.getAsJsonArray("npc_stats"))
+			{
+				room.npcStats.add(element.getAsInt());
+			}
+		}
+		room.npcWeapon = getNullableString(json, "npc_weapon");
+		if (json.has("npc_armor"))
+		{
+			room.npcArmor = stringList(json.getAsJsonArray("npc_armor"));
+		}
+		room.npcShield = getNullableString(json, "npc_shield");
+		if (json.has("npc_carried"))
+		{
+			room.npcCarried = stringList(json.getAsJsonArray("npc_carried"));
+		}
+		room.npcCoins = TownCoinsJson.read(json, "npc_coins", null);
+		room.npcOpinion = json.has("npc_opinion") ? json.get("npc_opinion").getAsInt() : 0;
+		room.npcStealDc = json.has("npc_steal_dc") ? json.get("npc_steal_dc").getAsInt() : 12;
+		room.npcDead = json.has("npc_dead") && json.get("npc_dead").getAsBoolean();
+		room.npcReturning = json.has("npc_returning") && json.get("npc_returning").getAsBoolean();
+		room.npcHelped = json.has("npc_helped") && json.get("npc_helped").getAsBoolean();
+		room.npcHealedFlag = json.has("npc_healed_flag")
+				&& json.get("npc_healed_flag").getAsBoolean();
+		room.npcRobbed = json.has("npc_robbed") && json.get("npc_robbed").getAsBoolean();
+		room.npcAttacked = json.has("npc_attacked") && json.get("npc_attacked").getAsBoolean();
+		room.npcHarmed = json.has("npc_harmed") && json.get("npc_harmed").getAsBoolean();
+		room.npcTimesMet = json.has("npc_times_met") ? json.get("npc_times_met").getAsInt() : 0;
+		room.npcLayPool = json.has("npc_lay_pool") ? json.get("npc_lay_pool").getAsInt() : -1;
+		room.npcSmites = json.has("npc_smites") ? json.get("npc_smites").getAsInt() : -1;
+		room.npcGreaterSmites = json.has("npc_greater_smites")
+				? json.get("npc_greater_smites").getAsInt() : -1;
+		room.npcSecondWindUsed = json.has("npc_second_wind_used")
+				&& json.get("npc_second_wind_used").getAsBoolean();
+		if (room.npcKind != null && room.npcClass == null)
+		{
+			// Run save from before dungeon NPC sheets: give them one,
+			// deterministically from the room, preserving wounds.
+			int hp = room.npcHp;
+			int maxHp = room.npcMaxHp;
+			com.rohzek.rpg.game.npc.NpcSheet sheet = com.rohzek.rpg.game.npc.NpcSheet.generate(1,
+					new java.util.Random(room.id * 31L + 7));
+			room.applyNpcSheet(sheet);
+			if (maxHp > 0)
+			{
+				room.npcMaxHp = Math.max(maxHp, sheet.maxHp);
+			}
+			room.npcHp = hp > 0 ? Math.min(hp, room.npcMaxHp) : room.npcMaxHp;
+		}
 		return room;
 	}
 

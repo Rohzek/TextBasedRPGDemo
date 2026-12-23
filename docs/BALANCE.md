@@ -80,3 +80,28 @@ are the difficulty knobs.
   same enemy attack/AC curve.
 - **Merchant tiers** (by bosses beaten) gate current gear; the top
   tier (iron, longsword+1) is deliberately not the ceiling.
+
+
+## Town NPC fights (0.2.1-alpha)
+
+Geared NPCs (docs/TOWN.md table), simulated with Combat math,
+20k trials: L1 modest (HP 11, AC 15, +2, 1d6+1, 2 lesser potions),
+L4 good (HP 27, AC 18, +4, 1d8+1+2, 3 potions 2d4+2), L5 good
+(HP 33, AC 19, +5, 1d8+1+3, 3 potions). Heal at <=35% HP.
+
+| Player | Rose (sneak 3d6) | Elior (Second Wind) | Erika (smite/LoH) |
+|---|---|---|---|
+| L1 modest | 0.0% | 0.0% | 0.0% |
+| L4 good | 23.8% | 11.2% | 10.5% |
+| L5 good | 62.8% | 45.3% | 42.1% |
+
+A level-5 player paladin (pool 25, 4+2 smites) does substantially
+better than the generic L5 profile -- that is the class working as
+intended, priced by town-rest-only restoration. NPC AI restraint
+(one smite / 10 pool per fight for Erika, remainders persist) is a
+veto point: unrestricted parity would push her far past these rates.
+
+Proficiency mapping veto points: leather/studded = light, iron =
+heavy, no medium armor exists yet (Barbarians can't wear iron);
+simple/martial weapon lists in Proficiencies.java. Fallen paladins
+keep Lay on Hands and smite numbers (flavor only) -- veto point.

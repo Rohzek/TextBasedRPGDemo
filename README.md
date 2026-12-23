@@ -10,7 +10,7 @@ homes in mind:
 2. **A web version** — planned as a TypeScript port playable in the browser
    on [rohzek.com](https://rohzek.com). See [docs/WEB_PORT.md](docs/WEB_PORT.md).
 
-As of 0.2.0-alpha the dungeon is playable: character generation (race, age,
+As of 0.2.1-alpha the dungeon is playable: character generation (race, age,
 class, god, alignment, languages, stats), a persistent town you walk
 around tile by tile (Rose the Merchant, Elior the Banker, Erika the
 Innkeeper -- who remember every character you've ever been), and randomly
@@ -75,6 +75,23 @@ tile lists its actions. Services live on their tiles: `shop` at Rose's,
 `bank` at Elior's, `inn` at Erika's, `enter dungeon` at the gate.
 `talk` shows an NPC's character sheet. There may be other things you can
 try typing near an NPC. The game won't list them.
+
+Rules are D&D 5e-flavored: class proficiencies are enforced when
+equipping (Barbarian light/medium + shields; Fighter/Paladin all;
+Monk no armor/shield, unarmored AC 10+Dex+Wis; Rogue light armor, no
+shield -- rogues don't use shields), with no alignment restrictions
+for any class. One house rule: a Paladin who is not Lawful Good or
+Lawful Neutral is a Fallen Paladin (Oathbreaker). Paladins get Lay
+on Hands (pool 5 x level, from level 1) and Divine Smite (from
+level 2, +2d8 radiant, necrotic if fallen), restored by resting in
+town; the descend rest heal does not restore them.
+
+Every NPC -- town and dungeon -- is a real character with a class,
+level, stats, class-legal gear, one weapon, class abilities, opinion,
+and a sheet file in `npcs/` in the game home. Dungeon NPCs can show
+back up in later runs, remembering how you treated them; dead ones
+never return. Wounded adventurers in the dungeon can be healed with
+Lay on Hands or a potion, or left and revisited.
 
 In the dungeon (each room lists its actions; `help` shows all):
 

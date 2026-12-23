@@ -18,9 +18,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.rohzek.rpg.game.character.Character;
 import com.rohzek.rpg.game.character.Coins;
+import com.rohzek.rpg.game.character.classes.Proficiencies;
 import com.rohzek.rpg.game.character.Money;
 import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.Items;
+import com.rohzek.rpg.game.npc.NpcRegistry;
 import com.rohzek.rpg.util.AppPaths;
 
 /**
@@ -55,7 +57,15 @@ import com.rohzek.rpg.util.AppPaths;
  */
 public class Town
 {
-	public static final int VERSION = 1;
+	/**
+	 * Save format version. v2: NPC class/gear upgrade (Erika the
+	 * Paladin, geared NPCs). Class and gear live in the TownNpc enum,
+	 * not the save, so a v1 town migrates by simply loading: stock,
+	 * opinions, deaths, and loot pools are untouched, dead NPCs stay
+	 * dead, and living NPCs pick up the new sheet (current HP clamped
+	 * to the new maximum).
+	 */
+	public static final int VERSION = 2;
 	public static final int BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp, once ever
 	public static final int INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
 
@@ -150,6 +160,14 @@ public class Town
 		public boolean alive = true;
 		public int opinion = 0;
 		public int currentHp;
+		/**
+		 * Erika's paladin resources remaining (-1 = full). Same rules
+		 * as player paladins; persist across fights, restore when she
+		 * rests (run ends / character death, like her HP).
+		 */
+		public int layOnHandsPool = -1;
+		public int smiteUses = -1;
+		public int greaterSmiteUses = -1;
 
 		NpcState(int maxHp)
 		{
@@ -365,9 +383,17 @@ public class Town
 		character.inventory.setCoins(purse);
 		character.inventory.items.add(stockItem.copy());
 		this.roseStock.merge(stockItem.name, -1, Integer::sum);
-		return "You buy the " + stockItem.name + " for " + Money.describeCopper(price) + ". "
-				+ transaction.describe("You hand over") + " Purse: "
+		String message = "You buy the " + stockItem.name + " for " + Money.describeCopper(price)
+				+ ". " + transaction.describe("You hand over") + " Purse: "
 				+ Money.describePurse(character.inventory) + ".";
+		// Buying is unrestricted; using it may not be. Rose says so.
+		if (!Proficiencies.canEquip(character.className(), stockItem))
+		{
+			message += " Rose raises an eyebrow. \"You know a " + character.className()
+					+ " can't actually use that, " + character.name
+					+ "? Your coin, your pack, your problem.\"";
+		}
+		return message;
 	}
 
 	/**
@@ -427,6 +453,9 @@ public class Town
 			if (state.alive)
 			{
 				state.currentHp = npc.maxHp;
+				state.layOnHandsPool = -1;
+				state.smiteUses = -1;
+				state.greaterSmiteUses = -1;
 			}
 		}
 	}
@@ -440,6 +469,9 @@ public class Town
 			if (state.alive)
 			{
 				state.currentHp = npc.maxHp;
+				state.layOnHandsPool = -1;
+				state.smiteUses = -1;
+				state.greaterSmiteUses = -1;
 			}
 		}
 	}
@@ -455,7 +487,47 @@ public class Town
 
 	public static Town load()
 	{
-		return load(townFile());
+		Town town = load(townFile());
+		town.syncNpcSheets();
+		return town;
+	}
+
+	/**
+	 * Mirror Rose/Elior/Erika into npcs/town-<name>.npc. town.json
+	 * stays authoritative for town services/state; these sheets are
+	 * the registry copies every generated NPC gets.
+	 */
+	public void syncNpcSheets()
+	{
+		for (TownNpc npc : TownNpc.values())
+		{
+			NpcRegistry.Record record = new NpcRegistry.Record();
+			record.id = "town-" + npc.name.toLowerCase(java.util.Locale.ROOT);
+			record.origin = "town";
+			record.sheet = npc.toSheet();
+			NpcState state = state(npc);
+			record.currentHp = state.currentHp;
+			record.opinion = state.opinion;
+			record.alive = state.alive;
+			record.coins = switch (npc)
+			{
+			case ROSE -> this.roseTill.copy();
+			case ELIOR -> this.bankReserve.copy();
+			case ERIKA -> this.innTill.copy();
+			};
+			NpcRegistry.Record existing = NpcRegistry.byId(record.id);
+			if (existing != null)
+			{
+				record.helped = existing.helped;
+				record.healed = existing.healed;
+				record.robbed = existing.robbed;
+				record.attacked = existing.attacked;
+				record.harmed = existing.harmed;
+				record.timesMet = existing.timesMet;
+				record.lastCharacter = existing.lastCharacter;
+			}
+			NpcRegistry.write(record);
+		}
 	}
 
 	public static Town load(Path file)
@@ -487,6 +559,7 @@ public class Town
 	public void save()
 	{
 		save(townFile());
+		syncNpcSheets();
 	}
 
 	public void save(Path file)
@@ -540,6 +613,9 @@ public class Town
 			npcJson.addProperty("alive", state.alive);
 			npcJson.addProperty("opinion", state.opinion);
 			npcJson.addProperty("current_hp", state.currentHp);
+			npcJson.addProperty("lay_on_hands_pool", state.layOnHandsPool);
+			npcJson.addProperty("smite_uses", state.smiteUses);
+			npcJson.addProperty("greater_smite_uses", state.greaterSmiteUses);
 			npcsJson.add(npc.name, npcJson);
 		}
 		json.add("npcs", npcsJson);
@@ -603,7 +679,12 @@ public class Town
 			NpcState state = town.state(npc);
 			state.alive = npcJson.get("alive").getAsBoolean();
 			state.opinion = npcJson.get("opinion").getAsInt();
-			state.currentHp = npcJson.get("current_hp").getAsInt();
+			// Clamp to the (possibly rebalanced) maximum; a v1 Erika
+			// at 60 HP becomes a 44 HP paladin, not a 60 HP one.
+			state.currentHp = Math.min(npcJson.get("current_hp").getAsInt(), npc.maxHp);
+			state.layOnHandsPool = getOrMinusOne(npcJson, "lay_on_hands_pool");
+			state.smiteUses = getOrMinusOne(npcJson, "smite_uses");
+			state.greaterSmiteUses = getOrMinusOne(npcJson, "greater_smite_uses");
 		}
 		town.lootPools.clear();
 		if (json.has("loot_pools"))
@@ -652,6 +733,12 @@ public class Town
 		}
 		return new Coins(getOrZero(json, "copper"), getOrZero(json, "silver"),
 				getOrZero(json, "electrum"), getOrZero(json, "gold"), getOrZero(json, "platinum"));
+	}
+
+	private static int getOrMinusOne(JsonObject json, String key)
+	{
+		JsonElement element = json.get(key);
+		return element == null ? -1 : element.getAsInt();
 	}
 
 	private static int getOrZero(JsonObject json, String key)

@@ -110,3 +110,25 @@ wholesale in phase 1. The old code is in git history if ever needed.
   storage so players get the same menu without deleting app storage
   by hand. Confirmations and warnings live in the menu logic, shared
   by both front ends.
+
+
+## NPCs, paladins, registry (0.2.1-alpha)
+
+- One NPC ruleset (`game/npc/NpcSheet`): class/level/stats/alignment/
+  class-legal gear/one weapon/derived AC-attack-damage/class
+  abilities (rage, Second Wind, flurry, paladin pool/smites, sneak
+  scaling). Town NPCs are fixed sheets + town.json state; dungeon
+  NPCs are seeded per floor, state denormalized into the .run room
+  (`npc_*` fields), opinion/history included.
+- Registry: `npcs/<id>.npc` JSON sheets (see docs/TOWN.md). Web:
+  same records in browser/site storage behind SaveStorage
+  (`npcRegistryCount`/`clearNpcRegistry`); returning-NPC draw
+  (35%, helped weighted) happens at floor generation/adoption.
+- Player paladin resources in .char/run snapshot:
+  `lay_on_hands_pool`, `smite_uses`, `greater_smite_uses`
+  (-1 = full; old saves default full). Restore on town long rest,
+  not on descend. Fallen paladin is derived from alignment.
+- Proficiencies (`character/classes/Proficiencies`): 5e gates on
+  equip only; illegal equipped gear unequips to pack on load with a
+  notice, never deleted. Combat-test loadout is computed, not
+  equipped, so restrictions don't apply there.

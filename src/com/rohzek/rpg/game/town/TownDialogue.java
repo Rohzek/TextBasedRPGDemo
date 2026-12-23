@@ -20,7 +20,7 @@ public final class TownDialogue
 	public enum Situation
 	{
 		FIRST_MEET, NEW_FACE_AFTER_DEATH, RETURNING, LOW_OPINION, TALK, CAUGHT_STEALING,
-		DEFUSED, TRANSACTION, DEAD_PLACE
+		DEFUSED, TRANSACTION, DEAD_PLACE, FALLEN_PALADIN
 	}
 
 	private static final String[][][] LINES =
@@ -68,6 +68,8 @@ public final class TownDialogue
 					// DEAD_PLACE
 					{ "The shop stands empty, shelves picked over. Rose is gone, and the town "
 							+ "has no merchant anymore." },
+					// FALLEN_PALADIN (only Erika has lines; unused for Rose)
+					{ "\"Fallen paladin, {name}? Erika's going to have opinions. Loud ones.\"" },
 			},
 			// ELIOR
 			{
@@ -107,6 +109,8 @@ public final class TownDialogue
 							"\"There, {name}. Exact change, exact record. As it should be.\"" },
 					{ "The bank is dark, the vault door hanging open. Elior is gone, and there "
 							+ "is no one left to keep the town's money." },
+					// FALLEN_PALADIN (only Erika has lines; unused for Elior)
+					{ "\"An oathbreaker, {name}. I keep accounts, not oaths. Erika keeps both.\"" },
 			},
 			// ERIKA
 			{
@@ -139,11 +143,15 @@ public final class TownDialogue
 							"\"I remember every guest, {name}. Every single one. It's a gift. "
 									+ "It's a curse. It's mostly a gift.\"",
 							"\"If you die down there, {name}, I'll keep your things safe and your "
-									+ "name in the book. That's the deal. That's always been the deal.\"" },
+									+ "name in the book. That's the deal. That's always been the deal.\"",
+							"\"Yes, the holy symbol is real, {name}. Paladin first, innkeeper "
+									+ "second -- the oath just happens to cover keeping guests' "
+									+ "belongings safe. And guests. Mostly.\"" },
 					{ "\"{name}! Hands off my guests' things! And my till! Especially my till!\"",
-							"\"Oh no you don't, {name}. I have a staff and I know how to use it. "
-									+ "Ask the last person who tried. Oh wait. You can't.\"" },
-					{ "\"Alright, alright, {name}. Staff's down. But rent just went up, "
+							"\"Oh no you don't, {name}. I have a sword, a shield, and an oath, "
+									+ "and I know how to use all three.\"" },
+					{ "\"Alright, alright, {name}. Sword's down -- the oath prefers mercy "
+									+ "anyway. But rent just went up, "
 									+ "and I am telling Rose and Elior everything.\"",
 							"\"...Fine, {name}. We pretend this never happened. My prices won't "
 									+ "pretend, but I will.\"" },
@@ -153,6 +161,16 @@ public final class TownDialogue
 									+ "probably.\"" },
 					{ "The inn is quiet, the hearth cold. Erika is gone, and no one keeps "
 							+ "the room upstairs anymore." },
+					// FALLEN_PALADIN: Erika is Lawful Good; she can tell.
+					{ "\"{name}. I can see the tarnish from here. An oath isn't a "
+									+ "suggestion, and yours is... broken. The room is still two "
+									+ "gold. Mercy is part of the oath. So is honesty.\"",
+							"\"A fallen paladin at my inn. {name}, I will feed you, house you, "
+									+ "and keep your things safe. I will not pretend I don't "
+									+ "know what you are. Neither should you.\"",
+							"\"{name}. Whatever you swore, and whatever you did instead -- "
+									+ "the symbol remembers. So do I. Rent's the same. "
+									+ "My opinion isn't.\"" },
 			},
 	};
 

@@ -64,6 +64,10 @@ public class Save
 		json.addProperty("bosses_beaten", character.bossesBeaten);
 		json.addProperty("inn_room_access", character.innRoomAccess);
 		json.addProperty("town_tile", character.townTile);
+		// Paladin resources remaining (-1 = full; absent in old saves).
+		json.addProperty("lay_on_hands_pool", character.layOnHandsPool);
+		json.addProperty("smite_uses", character.smiteUses);
+		json.addProperty("greater_smite_uses", character.greaterSmiteUses);
 
 		Gson gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
 		return gson.toJson(json);
