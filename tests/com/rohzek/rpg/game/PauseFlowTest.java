@@ -30,7 +30,7 @@ class PauseFlowTest
 				"new", "female", "PauseTest", "Human", "30", "Common",
 				"Cleric", "4", "", "", "", "yes",
 				"", // intro pause before town
-				"save and quit", "quit"));
+				"save and quit", "", "quit"));
 		String out = io.output();
 		int welcome = out.indexOf("welcome to");
 		int firstPause = out.indexOf("Press Enter to continue");
@@ -51,6 +51,52 @@ class PauseFlowTest
 				"save and quit", "quit"));
 		assertFalse(io.output().contains("Press Enter to continue"), io.output());
 		assertTrue(io.output().contains("Town Gate"), io.output());
+	}
+
+	@Test
+	void townAndDungeonFarewellsPauseInteractive(@TempDir Path home)
+	{
+		FakeIO io = run(home, true, List.of(
+				"", "new", "female", "FareTest", "Human", "30", "Common",
+				"Cleric", "4", "", "", "", "yes", "",
+				"enter dungeon", "quit", "", // camp farewell pause
+				"load", "FareTest", "resume", "quit", "", // resume, quit again
+				"quit"));
+		String out = io.output();
+		int camp = out.indexOf("You make camp in the dark");
+		int campPause = out.indexOf("Press Enter to continue", camp);
+		int title = out.indexOf("=== Text Based RPG", camp);
+		assertTrue(camp >= 0 && campPause > camp && title > campPause, out);
+	}
+
+	@Test
+	void townSaveAndQuitFarewellPausesBeforeTitle(@TempDir Path home)
+	{
+		FakeIO io = run(home, true, List.of(
+				"", "new", "female", "SeeYou", "Human", "30", "Common",
+				"Cleric", "4", "", "", "", "yes", "",
+				"save and quit", "", "quit"));
+		String out = io.output();
+		int farewell = out.indexOf("See you next time");
+		int pause = out.indexOf("Press Enter to continue", farewell);
+		int title = out.indexOf("=== Text Based RPG", farewell);
+		assertTrue(farewell >= 0 && pause > farewell && title > pause, out);
+	}
+
+	@Test
+	void finalFarewellPausesOnlyInteractive()
+	{
+		FakeIO interactive = new FakeIO(List.of(""), true);
+		RPGGame.setIO(interactive);
+		RPGGame.farewell(interactive);
+		assertTrue(interactive.output().contains("Thanks for playing!"));
+		assertTrue(interactive.output().contains("Press Enter to continue"));
+
+		FakeIO piped = new FakeIO(List.of(), false);
+		RPGGame.setIO(piped);
+		RPGGame.farewell(piped);
+		assertTrue(piped.output().contains("Thanks for playing!"));
+		assertFalse(piped.output().contains("Press Enter to continue"));
 	}
 
 	private FakeIO run(Path home, boolean interactive, List<String> lines)

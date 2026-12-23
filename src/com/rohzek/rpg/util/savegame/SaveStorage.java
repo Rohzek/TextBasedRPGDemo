@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
+import java.nio.charset.StandardCharsets;
+
 import com.rohzek.rpg.game.town.Town;
 import com.rohzek.rpg.util.AppPaths;
 
@@ -54,6 +56,12 @@ public interface SaveStorage
 
 	/** Clear the NPC registry. Returns sheets deleted. Town itself unaffected. */
 	int clearNpcRegistry();
+
+	/** Settings JSON (settings.json), or null if none stored yet. */
+	String readSettings();
+
+	/** Persist settings JSON. Web port: browser storage, same shape. */
+	void writeSettings(String json);
 
 	/** The downloadable game's file-backed storage. */
 	static SaveStorage files()
@@ -154,6 +162,35 @@ public interface SaveStorage
 		public int clearNpcRegistry()
 		{
 			return com.rohzek.rpg.game.npc.NpcRegistry.clear();
+		}
+
+		@Override
+		public String readSettings()
+		{
+			Path file = AppPaths.settingsDir().resolve("settings.json");
+			try
+			{
+				return Files.exists(file)
+						? Files.readString(file, StandardCharsets.UTF_8) : null;
+			} catch (IOException e)
+			{
+				e.printStackTrace();
+				return null;
+			}
+		}
+
+		@Override
+		public void writeSettings(String json)
+		{
+			Path file = AppPaths.settingsDir().resolve("settings.json");
+			try
+			{
+				Files.createDirectories(file.getParent());
+				Files.writeString(file, json, StandardCharsets.UTF_8);
+			} catch (IOException e)
+			{
+				e.printStackTrace();
+			}
 		}
 
 		@Override

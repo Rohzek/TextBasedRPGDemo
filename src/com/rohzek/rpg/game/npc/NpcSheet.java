@@ -340,7 +340,7 @@ public class NpcSheet
 		{
 		case "Barbarian" -> "Rage: at half HP, +2 damage and weapon damage against them is halved.";
 		case "Fighter" -> "Second Wind: once per fight at half HP, heals 1d10+" + level + ".";
-		case "Monk" -> "Unarmored defense (AC 10+Dex+Wis). Flurry of Blows: one extra strike per fight.";
+		case "Monk" -> "Monk defense (AC 10+Dex+Wis). Flurry of Blows: one extra strike per fight.";
 		case "Paladin" -> "Lay on Hands pool " + layOnHandsMax() + "; Divine Smite x" + smiteMax()
 				+ (greaterSmiteMax() > 0 ? " (+" + greaterSmiteMax() + " greater)" : "")
 				+ (level < 2 ? " (smite from level 2)" : "")
@@ -375,14 +375,6 @@ public class NpcSheet
 			sheet.append(labels[i]).append(' ').append(stats[i]);
 		}
 		sheet.append("\nWearing: ").append(String.join(", ", gearNames()));
-		if (shieldName == null && className.equals("Rogue"))
-		{
-			sheet.append(" (no shield -- rogues don't use them)");
-		}
-		if (className.equals("Monk"))
-		{
-			sheet.append(" (no armor or shield -- monks don't use them)");
-		}
 		sheet.append("\n").append(Proficiencies.describe(className));
 		sheet.append("\n").append(abilitiesText());
 		sheet.append("\nOpinion of you: ").append(opinionLabel(opinion));

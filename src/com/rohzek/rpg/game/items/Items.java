@@ -208,7 +208,10 @@ public class Items
 				new Item("Holy Symbol", 25.0D, 1.0F),
 				new Item("Spellbook", 50.0D, 3.0F),
 				new Item("Arcane Focus", 10.0D, 1.0F),
-				new Item("Lute", 35.0D, 2.0F));
+				new Item("Lute", 35.0D, 2.0F),
+				// Lamp the wandering drunk's whole estate, roughly.
+				new Item("Cracked Lute", 6.0D, 2.0F),
+				new Item("Bottle of Cheap Wine", 1.0D, 1.0F));
 
 	}
 

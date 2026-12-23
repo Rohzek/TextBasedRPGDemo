@@ -43,7 +43,7 @@ java -jar TextBasedRPGDemo.jar --help
 
 A new character starts with **a dagger and a randomized purse**
 ((2d6+2) x 5 gold, plus a little silver and copper -- the roll is shown at
-creation). No armor, no test loadout. Spend the purse at Rose the
+creation), in traveling clothes. Spend the purse at Rose the
 Merchant in town first if the roll was kind; if it wasn't, the dagger and
 your wits will have to do.
 
@@ -73,7 +73,8 @@ runs are alike.
 
 ### Commands
 
-In town you walk tile to tile (`walk north`, `n`, `look around`); each
+In town you walk tile to tile (`walk north`, `n`, `look around`; `back`/
+`go back`/`return`/`leave` returns to the last tile); each
 tile lists its actions. Services live on their tiles: `shop` at Rose's,
 `bank` at Elior's, `inn` at Erika's, `enter dungeon` at the gate.
 `talk` shows an NPC's character sheet. There may be other things you can
@@ -82,10 +83,10 @@ try typing near an NPC. The game won't list them.
 Rules are D&D 5e-flavored. All twelve classes are playable --
 Barbarian, Bard, Cleric, Druid, Fighter, Monk, Paladin, Ranger,
 Rogue, Sorcerer, Warlock, Wizard -- with 5e proficiencies enforced
-when equipping (Wizard/Sorcerer no armor; Druid no metal armor or
-shield, and iron is metal; Rogue light armor, no shield -- rogues
-don't use shields; Monk unarmored AC 10+Dex+Wis), and no alignment
-restrictions for any class. One house rule: a Paladin who is not
+when equipping (Wizards and Sorcerers fight in traveling clothes;
+Druids wear light/medium non-metal armor and shields, and iron is
+metal; Rogues wear light armor; Monks use monk defense, AC
+10+Dex+Wis). Alignment is the player's choice for every class. One house rule: a Paladin who is not
 Lawful Good or Lawful Neutral is a Fallen Paladin (Oathbreaker).
 
 Ability scores at creation are yours to place: rolled array (six
@@ -125,6 +126,8 @@ In the dungeon (each room lists its actions; `help` shows all):
 look / look around     a closer, more detailed look at the room
 search                 hunt for hidden loot or secrets
 walk north (or n)      move; go/move and bare directions work too
+back / go back         return the way you came (leave too, except in
+                       the boss chamber where leave banks your loot)
 take <item>            pick up visible loot (take all works)
 use <item>             drink a potion, etc.
 use <item> on <thing>  interact with a room feature (outcomes vary!)
@@ -140,7 +143,7 @@ save / quit            save the run and stop; resume later
 
 Combat (Attack / Heal / Run) is tuned **hard**: attacks use your equipped
 weapon (damage adds your Strength modifier), AC comes from equipped armor
-and shield (10 + Dex modifier unarmored; pieces stack with diminishing
+and shield (10 + Dex modifier in traveling clothes; pieces stack with diminishing
 returns), enemies roll d20 + their attack bonus against your AC and deal
 their weapon's damage, Heal drinks your weakest healing potion, and Run
 flees to the previous room with the enemy still alive. Every enemy
@@ -211,6 +214,12 @@ them somewhere else.
 `type_speed` is the typewriter delay in milliseconds per character; set it
 to `0` for instant text. `color` toggles semantic text color (default on
 where the terminal supports it; `NO_COLOR` in the environment wins).
+You don't need to edit the file: `settings` on the title menu (or typed
+unlisted during exploration, e.g. `speed fast`, `text speed instant`,
+`speed 10`) opens an in-game screen for text speed
+(instant/fast/normal/slow or custom ms) and color on/off. Changes apply
+immediately and persist -- important for web players, who can't reach
+the file. Merchant/stock lists always print instantly; piped input too.
 Older settings files without a key keep the default. Deleting
 `town.json` resets the town completely -- stock, bank, inn storage,
 opinions, and any NPC who died. That is the only way they come back. An example save and settings file are in

@@ -184,6 +184,97 @@ class TownTest
 	}
 
 	@Test
+	void stockNotationReadsAsAvailability()
+	{
+		Town town = new Town();
+		Character character = characterWith(new Coins(0, 0, 0, 100, 0));
+		// Fresh listing: current over most-ever-held.
+		assertEquals("(10/10 in stock)", town.stockNotation("Lesser Potion of Healing"));
+		assertEquals("(1/1 in stock)", town.aliStockNotation("Fire Bolt"));
+		// Buying drops the numerator only.
+		town.buyFromRose(character, Items.byName("Lesser Potion of Healing"));
+		assertEquals("(9/10 in stock)", town.stockNotation("Lesser Potion of Healing"));
+		// Depleted: sold out, denominator remembered, listing retained.
+		town.buyFromRose(character, Items.byName("Leather Breastplate"));
+		assertEquals("(0/1 in stock -- sold out)", town.stockNotation("Leather Breastplate"));
+		assertTrue(town.stockListings().contains("Leather Breastplate"));
+		// Sell-backs above the original peak raise the denominator,
+		// so the fraction never exceeds 1: 1 breastplate in stock,
+		// sell a second (looted) one -> (2/2 in stock).
+		town.sellToRose(character, character.inventory.items.get(1));
+		assertEquals("(1/1 in stock)", town.stockNotation("Leather Breastplate"));
+		character.inventory.items.add(Items.byName("Leather Breastplate").copy());
+		town.sellToRose(character,
+				character.inventory.items.get(character.inventory.items.size() - 1));
+		assertEquals("(2/2 in stock)", town.stockNotation("Leather Breastplate"));
+		// Ali scrolls deplete the same way.
+		town.aliStock.merge("Fire Bolt", -1, Integer::sum);
+		assertEquals("(0/1 in stock -- sold out)", town.aliStockNotation("Fire Bolt"));
+		// Peaks persist through save/load.
+		Town reloaded = Town.fromJson(town.toJson());
+		assertEquals("(2/2 in stock)", reloaded.stockNotation("Leather Breastplate"));
+		assertEquals("(9/10 in stock)", reloaded.stockNotation("Lesser Potion of Healing"));
+		// Pre-notation saves rebuild denominators from shipments.
+		String oldJson = town.toJson().replaceAll("(?s),\s*\"rose_stock_max\": \\{.*?\\}", "")
+				.replaceAll("(?s),\s*\"ali_stock_max\": \\{.*?\\}", "");
+		Town migrated = Town.fromJson(oldJson);
+		assertEquals("(9/10 in stock)", migrated.stockNotation("Lesser Potion of Healing"));
+		assertEquals("(0/1 in stock -- sold out)", migrated.aliStockNotation("Fire Bolt"));
+	}
+
+	@Test
+	void lampWandersPersistsAndDiesPermanently()
+	{
+		Rng.seed(42);
+		Town town = new Town();
+		assertTrue(town.alive(TownNpc.LAMP));
+		assertTrue(town.lampHere(town.lampTileId));
+		assertTrue(town.lampPresenceLine().contains("Lamp"));
+		// Seeded random walk: he changes tile over repeated moves and
+		// only ever lands on Lamp tiles (never dungeon/graveyard/shops).
+		java.util.Set<String> visited = new java.util.HashSet<>();
+		visited.add(town.lampTileId);
+		for (int i = 0; i < 200; i++)
+		{
+			town.wanderLamp();
+			visited.add(town.lampTileId);
+			assertFalse(java.util.Set.of("graveyard", "bank", "shop", "spell-shop")
+					.contains(town.lampTileId), town.lampTileId);
+		}
+		assertTrue(visited.size() >= 3, visited.toString());
+		// Position, mood, coins, gifts, and opinion persist.
+		town.lampTileId = "well";
+		town.lampMood = 1;
+		town.lampCoins.add(Coins.SP, 1);
+		town.lampGifts = 3;
+		town.adjustOpinion(TownNpc.LAMP, 15);
+		Town reloaded = Town.fromJson(town.toJson());
+		assertEquals("well", reloaded.lampTileId);
+		assertEquals(1, reloaded.lampMood);
+		assertEquals(3, reloaded.lampGifts);
+		assertEquals(15, reloaded.opinion(TownNpc.LAMP));
+		assertTrue(reloaded.lampPresenceLine().contains("asleep against the well"),
+				reloaded.lampPresenceLine());
+		// Sheet is real: Bard 2, bottle and lute in the gear list.
+		String sheet = TownNpc.LAMP.sheet(TownNpc.LAMP.maxHp, 0);
+		assertTrue(sheet.contains("level 2"), sheet);
+		assertTrue(sheet.contains("Bard"), sheet);
+		assertTrue(sheet.contains("Bottle of Cheap Wine"), sheet);
+		assertTrue(TownNpc.LAMP.toSheet().gearIsClassLegal());
+		// Death is permanent across save/load and he stops wandering.
+		reloaded.state(TownNpc.LAMP).alive = false;
+		Town afterDeath = Town.fromJson(reloaded.toJson());
+		assertFalse(afterDeath.alive(TownNpc.LAMP));
+		assertFalse(afterDeath.lampHere(afterDeath.lampTileId));
+		String where = afterDeath.lampTileId;
+		for (int i = 0; i < 50; i++)
+		{
+			assertFalse(afterDeath.wanderLamp());
+		}
+		assertEquals(where, afterDeath.lampTileId);
+	}
+
+	@Test
 	void buyRefusedWhenBrokeOrTillCannotChange()
 	{
 		Town town = new Town();

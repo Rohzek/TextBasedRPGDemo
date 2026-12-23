@@ -24,6 +24,7 @@ import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.game.npc.NpcRegistry;
 import com.rohzek.rpg.util.AppPaths;
+import com.rohzek.rpg.util.Rng;
 
 /**
  * The town, persistent across characters and runs. One JSON file
@@ -109,6 +110,12 @@ public class Town
 
 	// Rose's shop.
 	public final Map<String, Integer> roseStock = new LinkedHashMap<>();
+	/**
+	 * Most of each listing Rose has ever held at once (the denominator
+	 * in "(7/10 in stock)"). Shipments and sell-backs raise it when
+	 * stock passes the old peak, so the fraction never exceeds 1.
+	 */
+	public final Map<String, Integer> roseStockMax = new LinkedHashMap<>();
 	public Coins roseTill = new Coins(100, 50, 10, 20, 0);
 	/** Highest shipment tier delivered (1-based). */
 	public int shipmentsDelivered = 0;
@@ -124,10 +131,24 @@ public class Town
 	public Coins innTill = new Coins(50, 20, 4, 5, 0);
 	/** Ali's finite spell scrolls (spell name -> count) and till. */
 	public final Map<String, Integer> aliStock = new LinkedHashMap<>();
+	/** Ali's version of roseStockMax, per spell scroll. */
+	public final Map<String, Integer> aliStockMax = new LinkedHashMap<>();
 	public Coins aliTill = new Coins(50, 30, 5, 10, 0);
 	public int aliShipmentsDelivered = 0;
 	/** Mousey's donation box: church healing payments land here. */
 	public Coins churchTill = new Coins(100, 40, 5, 5, 0);
+
+	/**
+	 * Lamp the wandering drunk: where he is, what he's doing, and the
+	 * few coins to his name. All persist across characters and
+	 * deaths, like everything else in town.json.
+	 */
+	public String lampTileId = "square";
+	/** 0 mumbling, 1 asleep, 2 singing. Rerolled when he moves. */
+	public int lampMood = 0;
+	public Coins lampCoins = new Coins(23, 4, 0, 0, 0);
+	/** Coins players have given Lamp, ever. He remembers. */
+	public int lampGifts = 0;
 
 	/**
 	 * Loot pools by tile id: everything a dead NPC had -- gear, coins,
@@ -388,6 +409,7 @@ public class Town
 				String name = (String) entry[0];
 				int quantity = (Integer) entry[1];
 				this.roseStock.merge(name, quantity, Integer::sum);
+				noteStockPeak(this.roseStock, this.roseStockMax, name);
 			}
 		}
 	}
@@ -413,6 +435,7 @@ public class Town
 			for (String spell : ALI_SHIPMENTS[this.aliShipmentsDelivered - 1])
 			{
 				this.aliStock.merge(spell, 1, Integer::sum);
+				noteStockPeak(this.aliStock, this.aliStockMax, spell);
 			}
 		}
 	}
@@ -437,6 +460,81 @@ public class Town
 		return TIER_HINTS[tier - 1].replace("{name}", character.name);
 	}
 
+	// ------------------------------------------------------------------
+	// Lamp, wandering
+	// ------------------------------------------------------------------
+
+	/**
+	 * Tiles Lamp drifts through, weighted: inn/square/alley most,
+	 * streets/well/market often, gate and church porch rarely. The
+	 * shop, bank, spell shop, and graveyard stay Lamp-free -- their
+	 * keepers shoo him out, and even Lamp respects the graveyard.
+	 * He never enters the dungeon.
+	 */
+	private static final Map<String, Integer> LAMP_TILES = Map.of(
+			"inn", 3, "square", 3, "alley", 3, "well", 2, "market", 2,
+			"north-street", 2, "south-street", 2, "gate", 1, "church", 1);
+
+	public boolean lampHere(String tileId)
+	{
+		return alive(TownNpc.LAMP) && this.lampTileId.equals(tileId);
+	}
+
+	/**
+	 * One step of Lamp's random walk, called as the player moves and
+	 * acts around town. Usually he stays put; sometimes he ambles to
+	 * an adjacent Lamp tile and his mood rerolls. True if he moved.
+	 */
+	public boolean wanderLamp()
+	{
+		if (!alive(TownNpc.LAMP) || Rng.nextInt(100) >= 55)
+		{
+			return false;
+		}
+		List<TownMap.Tile> options = new ArrayList<>();
+		for (TownMap.Tile next : TownMap.exits(TownMap.byId(this.lampTileId)).values())
+		{
+			int weight = LAMP_TILES.getOrDefault(next.id, 0);
+			for (int i = 0; i < weight; i++)
+			{
+				options.add(next);
+			}
+		}
+		if (options.isEmpty())
+		{
+			return false;
+		}
+		this.lampTileId = options.get(Rng.nextInt(options.size())).id;
+		int mood = Rng.nextInt(100);
+		this.lampMood = mood < 30 ? 1 : mood < 50 ? 2 : 0;
+		return true;
+	}
+
+	/** How Lamp presents on this tile, for the tile description. */
+	public String lampPresenceLine()
+	{
+		String where = switch (this.lampTileId)
+		{
+		case "well" -> "against the well";
+		case "inn" -> "by the inn door, where the warm air spills out";
+		case "alley" -> "among the alley crates";
+		case "market" -> "under a market stall awning";
+		case "church" -> "on the church steps";
+		case "gate" -> "by the gatepost, watching the stairs";
+		case "square" -> "on a square bench";
+		default -> "against a street wall";
+		};
+		return switch (this.lampMood)
+		{
+		case 1 -> "Lamp the Drunk is asleep " + where + ", bottle cradled like a lute.";
+		case 2 -> "Lamp the Drunk is singing " + where
+				+ ", cracked lute and all. It is almost in tune.";
+		default -> "Lamp the Drunk is mumbling " + where
+				+ ", mid-conversation with nobody. Opinion of you: "
+				+ opinionLabel(opinion(TownNpc.LAMP)) + ".";
+		};
+	}
+
 	/** Stock listings with quantity > 0, in shelf order. */
 	public List<String> stockNames()
 	{
@@ -454,6 +552,43 @@ public class Town
 	public int stockQuantity(String itemName)
 	{
 		return this.roseStock.getOrDefault(itemName, 0);
+	}
+
+	/** Every Rose listing ever stocked, sold-out ones included. */
+	public List<String> stockListings()
+	{
+		return new ArrayList<>(this.roseStock.keySet());
+	}
+
+	private static void noteStockPeak(Map<String, Integer> stock,
+			Map<String, Integer> peaks, String name)
+	{
+		peaks.merge(name, stock.getOrDefault(name, 0), Math::max);
+	}
+
+	/**
+	 * "(7/10 in stock)" -- current over most-ever-held, so a listing
+	 * reads as availability, never as a quantity handed over. Sold
+	 * out says so: "(0/10 in stock -- sold out)".
+	 */
+	public String stockNotation(String itemName)
+	{
+		return notation(stockQuantity(itemName),
+				this.roseStockMax.getOrDefault(itemName, stockQuantity(itemName)));
+	}
+
+	/** Ali's scroll version of stockNotation. */
+	public String aliStockNotation(String spellName)
+	{
+		int quantity = this.aliStock.getOrDefault(spellName, 0);
+		return notation(quantity, this.aliStockMax.getOrDefault(spellName, quantity));
+	}
+
+	private static String notation(int quantity, int peak)
+	{
+		int max = Math.max(peak, quantity);
+		return "(" + quantity + "/" + max + " in stock"
+				+ (quantity <= 0 ? " -- sold out" : "") + ")";
 	}
 
 	/**
@@ -524,6 +659,7 @@ public class Town
 		character.inventory.setCoins(purse);
 		character.inventory.items.remove(item);
 		this.roseStock.merge(item.name, 1, Integer::sum);
+		noteStockPeak(this.roseStock, this.roseStockMax, item.name);
 		return "You sell the " + item.name + " for " + Money.describeCopper(price) + ". "
 				+ transaction.describe("Rose pays") + " Purse: "
 				+ Money.describePurse(character.inventory) + ".";
@@ -619,6 +755,7 @@ public class Town
 			case ERIKA -> this.innTill.copy();
 			case ALI -> this.aliTill.copy();
 			case MOUSEY -> this.churchTill.copy();
+			case LAMP -> this.lampCoins.copy();
 			};
 			NpcRegistry.Record existing = NpcRegistry.byId(record.id);
 			if (existing != null)
@@ -699,6 +836,12 @@ public class Town
 			stock.addProperty(entry.getKey(), entry.getValue());
 		}
 		json.add("rose_stock", stock);
+		JsonObject stockMax = new JsonObject();
+		for (Map.Entry<String, Integer> entry : this.roseStockMax.entrySet())
+		{
+			stockMax.addProperty(entry.getKey(), entry.getValue());
+		}
+		json.add("rose_stock_max", stockMax);
 		json.add("rose_till", coinsJson(this.roseTill));
 		json.addProperty("shipments_delivered", this.shipmentsDelivered);
 		json.addProperty("bank_account_open", this.bankAccountOpen);
@@ -717,9 +860,19 @@ public class Town
 			aliStockJson.addProperty(entry.getKey(), entry.getValue());
 		}
 		json.add("ali_stock", aliStockJson);
+		JsonObject aliStockMaxJson = new JsonObject();
+		for (Map.Entry<String, Integer> entry : this.aliStockMax.entrySet())
+		{
+			aliStockMaxJson.addProperty(entry.getKey(), entry.getValue());
+		}
+		json.add("ali_stock_max", aliStockMaxJson);
 		json.add("ali_till", coinsJson(this.aliTill));
 		json.addProperty("ali_shipments_delivered", this.aliShipmentsDelivered);
 		json.add("church_till", coinsJson(this.churchTill));
+		json.addProperty("lamp_tile", this.lampTileId);
+		json.addProperty("lamp_mood", this.lampMood);
+		json.add("lamp_coins", coinsJson(this.lampCoins));
+		json.addProperty("lamp_gifts", this.lampGifts);
 		JsonObject npcsJson = new JsonObject();
 		for (TownNpc npc : TownNpc.values())
 		{
@@ -788,6 +941,31 @@ public class Town
 		}
 		town.roseTill = coinsFromJson(json.getAsJsonObject("rose_till"));
 		town.shipmentsDelivered = json.get("shipments_delivered").getAsInt();
+		town.roseStockMax.clear();
+		if (json.has("rose_stock_max"))
+		{
+			for (Map.Entry<String, JsonElement> entry : json.getAsJsonObject("rose_stock_max")
+					.entrySet())
+			{
+				town.roseStockMax.put(entry.getKey(), entry.getValue().getAsInt());
+			}
+		} else
+		{
+			// Pre-notation save: rebuild peaks from every shipment the
+			// town has received, so "(3/10 in stock)" keeps its 10.
+			for (int tier = 0; tier < Math.min(town.shipmentsDelivered, SHIPMENTS.length); tier++)
+			{
+				for (Object[] entry : SHIPMENTS[tier])
+				{
+					town.roseStockMax.merge((String) entry[0], (Integer) entry[1],
+							Integer::sum);
+				}
+			}
+		}
+		for (String name : town.roseStock.keySet())
+		{
+			noteStockPeak(town.roseStock, town.roseStockMax, name);
+		}
 		town.bankAccountOpen = json.get("bank_account_open").getAsBoolean();
 		town.bankBalance = coinsFromJson(json.getAsJsonObject("bank_balance"));
 		town.bankReserve = coinsFromJson(json.getAsJsonObject("bank_reserve"));
@@ -809,6 +987,39 @@ public class Town
 			town.aliShipmentsDelivered = json.has("ali_shipments_delivered")
 					? json.get("ali_shipments_delivered").getAsInt() : 1;
 			town.churchTill = coinsFromJson(json.getAsJsonObject("church_till"));
+			town.aliStockMax.clear();
+			if (json.has("ali_stock_max"))
+			{
+				for (Map.Entry<String, JsonElement> entry : json
+						.getAsJsonObject("ali_stock_max").entrySet())
+				{
+					town.aliStockMax.put(entry.getKey(), entry.getValue().getAsInt());
+				}
+			} else
+			{
+				for (int tier = 0; tier < Math.min(town.aliShipmentsDelivered,
+						ALI_SHIPMENTS.length); tier++)
+				{
+					for (String spell : ALI_SHIPMENTS[tier])
+					{
+						town.aliStockMax.merge(spell, 1, Integer::sum);
+					}
+				}
+			}
+			for (String spell : town.aliStock.keySet())
+			{
+				noteStockPeak(town.aliStock, town.aliStockMax, spell);
+			}
+		}
+		if (json.has("lamp_tile"))
+		{
+			town.lampTileId = json.get("lamp_tile").getAsString();
+			town.lampMood = json.has("lamp_mood") ? json.get("lamp_mood").getAsInt() : 0;
+			if (json.has("lamp_coins"))
+			{
+				town.lampCoins = coinsFromJson(json.getAsJsonObject("lamp_coins"));
+			}
+			town.lampGifts = json.has("lamp_gifts") ? json.get("lamp_gifts").getAsInt() : 0;
 		}
 		JsonObject npcsJson = json.getAsJsonObject("npcs");
 		for (TownNpc npc : TownNpc.values())

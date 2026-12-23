@@ -32,6 +32,13 @@ class CommandParserTest
 		assertEquals(Type.QUIT, CommandParser.parse("quit").type);
 		assertEquals(Type.DESCEND, CommandParser.parse("descend").type);
 		assertEquals(Type.LEAVE, CommandParser.parse("leave").type);
+		assertEquals(Type.BACK, CommandParser.parse("back").type);
+		assertEquals(Type.BACK, CommandParser.parse("go back").type);
+		assertEquals(Type.BACK, CommandParser.parse("return").type);
+		assertEquals(Type.SETTINGS, CommandParser.parse("settings").type);
+		assertEquals(Type.SETTINGS, CommandParser.parse("text speed").type);
+		assertEquals(Type.SETTINGS, CommandParser.parse("speed fast").type);
+		assertEquals(Type.SETTINGS, CommandParser.parse("speed instant").type);
 	}
 
 	@Test

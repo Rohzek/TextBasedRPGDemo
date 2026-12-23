@@ -246,11 +246,30 @@ public class Exploration
 		case QUIT:
 			autosave();
 			Typewriter.Type("You make camp in the dark and rest. (Run saved; resume it from the title.)");
+			// Farewell pause before the title screen clears it.
+			pauseAndClear();
 			return Result.QUIT_SAVED;
 		case DESCEND:
 			return descend(room);
+		case SETTINGS:
+			if (!com.rohzek.rpg.game.SettingsMenu.open(io, command.argument))
+			{
+				autosave();
+				return Result.QUIT_SAVED;
+			}
+			return null;
+		case BACK:
+			return goBack(room);
 		case LEAVE:
-			return leave(room);
+			// "leave" banks loot only in the defeated boss's chamber
+			// (and at the descend/leave prompt). In free exploration
+			// it is a back shortcut -- including leaving a wounded
+			// NPC be, which is just walking back the way you came.
+			if (this.bossDefeated && room.kind == Room.Kind.BOSS)
+			{
+				return leave(room);
+			}
+			return goBack(room);
 		default:
 			Typewriter.Type("I don't understand \"" + command.argument
 					+ "\". Try one of these: " + actionList(room), Style.WARNING);
@@ -509,6 +528,10 @@ public class Exploration
 			}
 		}
 		actions.add("walk " + String.join("/", exits));
+		if (this.enteredFrom != null && room.exits.contains(this.enteredFrom))
+		{
+			actions.add("back");
+		}
 		if (this.bossDefeated && room.kind == Room.Kind.BOSS)
 		{
 			actions.add("descend");
@@ -576,6 +599,8 @@ public class Exploration
 		Typewriter.Type("  examine <thing>        look closely (x <thing>, look at <thing>)");
 		Typewriter.Type("  search                 hunt for hidden loot or secrets");
 		Typewriter.Type("  walk north (or n)      move; go/move and bare directions work too");
+		Typewriter.Type("  back / go back         return the way you came (leave works too,");
+		Typewriter.Type("                         except in the boss chamber, where it banks loot)");
 		Typewriter.Type("  take <item>            pick up visible loot (take all works)");
 		Typewriter.Type("  use <item>             drink a potion, etc.");
 		Typewriter.Type("  use <item> on <thing>  interact with a room feature");
@@ -617,6 +642,24 @@ public class Exploration
 		next.visited = true;
 		autosave();
 		return null;
+	}
+
+	/**
+	 * "back" / "go back" / "return" (and "leave" outside the boss
+	 * chamber): move through the entered-from exit. Repeating it
+	 * toggles between the two rooms, since each move re-aims the
+	 * way back. Counts as a normal move.
+	 */
+	private Result goBack(Room room)
+	{
+		if (this.enteredFrom == null || !room.exits.contains(this.enteredFrom)
+				|| this.dungeon.neighbor(room, this.enteredFrom) == null)
+		{
+			Typewriter.Type("There's no way back from here -- this is where "
+					+ "you came in. Exits: " + exitLabels(room) + ".", Style.WARNING);
+			return null;
+		}
+		return walk(this.enteredFrom.label);
 	}
 
 	private String exitLabels(Room room)

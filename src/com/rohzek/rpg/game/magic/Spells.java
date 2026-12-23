@@ -72,7 +72,7 @@ public final class Spells
 			new Spell("Shield", 1, of("Wizard", "Sorcerer"), Kind.SHIELD, "", false,
 					"+5 AC until your next turn."),
 			new Spell("Mage Armor", 1, of("Wizard", "Sorcerer"), Kind.MAGE_ARMOR, "", false,
-					"AC 13 + Dex while unarmored, for the fight/floor."),
+					"AC 13 + Dex in traveling clothes, for the fight/floor."),
 			new Spell("Guiding Bolt", 1, of("Cleric"), Kind.DAMAGE, "4d6", false,
 					"Radiant bolt. Spell attack."),
 			new Spell("Thunderwave", 1, of("Bard", "Druid", "Sorcerer", "Wizard"), Kind.DAMAGE,

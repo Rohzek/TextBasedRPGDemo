@@ -75,7 +75,17 @@ public enum TownNpc
 			"Leather Heater Shield", new String[] { "Holy Symbol", "Potion of Healing" },
 			new int[] { 12, 12, 14, 11, 17, 15 }, 12,
 			"Mousey keeps the church, the donation box, and a very gentle price list "
-					+ "for putting adventurers back together.");
+					+ "for putting adventurers back together."),
+	// Lamp has no building: he wanders the town (see Town.wanderLamp).
+	// A Bard 2 fallen on hard times -- dangerous-ish to a fresh
+	// character, a shameful errand for a mid-level one.
+	LAMP("Lamp", "the Drunk", "Human", "Bard", 2, 18, 50, "Dagger",
+			new String[] { "Leather Boots" }, null,
+			new String[] { "Cracked Lute", "Bottle of Cheap Wine" },
+			new int[] { 11, 13, 12, 10, 9, 15 }, 9,
+			"Lamp was a bard once, and on good nights still is. The town "
+					+ "keeps him the way it keeps the well: mostly by not "
+					+ "thinking about it.");
 
 	public final String name;
 	public final String title;
@@ -132,6 +142,7 @@ public enum TownNpc
 		case ERIKA -> "Lawful Good";
 		case ALI -> "Neutral Good";
 		case MOUSEY -> "Lawful Good";
+		case LAMP -> "Chaotic Neutral";
 		};
 	}
 
@@ -240,10 +251,6 @@ public enum TownNpc
 			sheet.append(labels[i]).append(' ').append(stats[i]);
 		}
 		sheet.append("\nWearing: ").append(String.join(", ", gearNames()));
-		if (shieldName == null)
-		{
-			sheet.append(" (no shield -- rogues don't use them)");
-		}
 		sheet.append("\n").append(abilitiesText());
 		sheet.append("\nOpinion of you: ").append(Town.opinionLabel(opinion));
 		sheet.append("\n").append(blurb);
