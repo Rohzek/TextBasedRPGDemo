@@ -1,5 +1,6 @@
 {
   "measurements": "imperial",
   "type_speed": 20,
-  "color": true
+  "color": true,
+  "dynamic_text": true
 }

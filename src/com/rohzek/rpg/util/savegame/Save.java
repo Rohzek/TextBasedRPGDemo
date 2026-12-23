@@ -70,6 +70,18 @@ public class Save
 			lookedTiles.add(tile);
 		}
 		json.add("looked_tiles", lookedTiles);
+		JsonArray visitedTiles = new JsonArray();
+		for (String tile : character.visitedTiles)
+		{
+			visitedTiles.add(tile);
+		}
+		json.add("visited_tiles", visitedTiles);
+		JsonArray examinedTiles = new JsonArray();
+		for (String tile : character.examinedTiles)
+		{
+			examinedTiles.add(tile);
+		}
+		json.add("examined_tiles", examinedTiles);
 		// Paladin resources remaining (-1 = full; absent in old saves).
 		json.addProperty("lay_on_hands_pool", character.layOnHandsPool);
 		json.addProperty("smite_uses", character.smiteUses);

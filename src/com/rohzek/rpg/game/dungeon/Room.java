@@ -106,6 +106,13 @@ public class Room
 	public boolean visited;
 	/** Looked around: entry then shows the expanded description. */
 	public boolean lookedAround;
+	/** Examined something here (dynamic text: familiar, fastest). */
+	public boolean examined;
+	/**
+	 * Times this room's description has been shown this run
+	 * (dynamic text: 0 = first visit at base speed, then repeat).
+	 */
+	public int descriptionsShown;
 	public boolean searched;
 	public boolean featureResolved;
 	public boolean npcTalked;

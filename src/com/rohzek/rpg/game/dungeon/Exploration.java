@@ -18,6 +18,7 @@ import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.game.items.Weapon;
 import com.rohzek.rpg.game.npc.NpcRegistry;
 import com.rohzek.rpg.game.npc.NpcSheet;
+import com.rohzek.rpg.util.DynamicText;
 import com.rohzek.rpg.util.GameIO;
 import com.rohzek.rpg.util.Style;
 import com.rohzek.rpg.util.Rng;
@@ -173,6 +174,7 @@ public class Exploration
 			} else
 			{
 				examine(room, command.argument);
+				autosave();
 			}
 			return null;
 		case SEARCH:
@@ -281,7 +283,27 @@ public class Exploration
 	// Room presentation
 	// ------------------------------------------------------------------
 
+	/**
+	 * Describe a room at its dynamic-text tier: first description
+	 * at base speed, re-descriptions/revisits faster, looked-around
+	 * or examined rooms fastest. Per run, in the .run save.
+	 */
 	private void describeRoom(Room room, boolean full)
+	{
+		DynamicText.Tier tier = DynamicText.roomTier(room.descriptionsShown,
+				room.lookedAround, room.examined);
+		room.descriptionsShown++;
+		Typewriter.pushDelay(DynamicText.delayMs(tier));
+		try
+		{
+			describeRoomBody(room, full);
+		} finally
+		{
+			Typewriter.popDelay();
+		}
+	}
+
+	private void describeRoomBody(Room room, boolean full)
 	{
 		io.setTitle("RPG " + RPGGame.VERSION + " -- Floor " + this.dungeon.floor + " -- "
 				+ this.character.name + " HP: " + this.character.health.current + "/"
@@ -351,6 +373,19 @@ public class Exploration
 	private void lookAround(Room room)
 	{
 		room.lookedAround = true;
+		// The expanded description is the big one: familiar tier.
+		Typewriter.pushDelay(DynamicText.delayMs(DynamicText.Tier.FAMILIAR));
+		try
+		{
+			lookAroundBody(room);
+		} finally
+		{
+			Typewriter.popDelay();
+		}
+	}
+
+	private void lookAroundBody(Room room)
+	{
 		Typewriter.Type("\nYou look around carefully.", Style.TITLE);
 		if (this.character.className().equals("Ranger"))
 		{
@@ -470,7 +505,12 @@ public class Exploration
 				com.rohzek.rpg.game.Examine.match(targets, q);
 		switch (result.kind())
 		{
-		case FOUND -> Typewriter.Type("\n" + result.target().text());
+		case FOUND -> {
+			Typewriter.Type("\n" + result.target().text());
+			// Examining something makes the room familiar:
+			// its description types fastest from now on.
+			room.examined = true;
+		}
 		case AMBIGUOUS -> {
 			List<String> names = new ArrayList<>();
 			for (com.rohzek.rpg.game.Examine.Target candidate : result.candidates())
@@ -615,6 +655,8 @@ public class Exploration
 		Typewriter.Type("  cast <spell>           cast a known spell (heals work on wounded NPCs)");
 		Typewriter.Type("  descend / leave        after the boss: go deeper, or bank your loot");
 		Typewriter.Type("  save / quit            save the run and stop; resume later");
+		Typewriter.Type("  settings               text speed, dynamic text, units, color");
+		Typewriter.Type("                         (known rooms describe faster; 'dynamic off' stops that)");
 		Typewriter.Type("\nDeath is permanent. Leaving is only possible after the boss.");
 	}
 

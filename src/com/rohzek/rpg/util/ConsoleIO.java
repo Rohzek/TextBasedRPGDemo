@@ -184,13 +184,19 @@ public class ConsoleIO implements GameIO
 	@Override
 	public void print(String message, Style style)
 	{
-		printStyled(message, style, false);
+		printStyled(message, style, Settings.typeSpeed);
 	}
 
 	@Override
 	public void printInstant(String message, Style style)
 	{
-		printStyled(message, style, true);
+		printStyled(message, style, 0L);
+	}
+
+	@Override
+	public void printAtSpeed(String message, Style style, long delayMs)
+	{
+		printStyled(message, style, Math.max(0L, delayMs));
 	}
 
 	/**
@@ -198,14 +204,14 @@ public class ConsoleIO implements GameIO
 	 * first character, reset once after the last -- so the typewriter
 	 * effect never breaks or resets color mid-line.
 	 */
-	private void printStyled(String message, Style style, boolean instant)
+	private void printStyled(String message, Style style, long delayMs)
 	{
 		boolean colored = colorEnabled() && style != Style.DEFAULT && !style.ansi.isEmpty();
 		if (colored)
 		{
 			out.print("\033[" + style.ansi + "m");
 		}
-		if (instant || !interactive() || Settings.typeSpeed <= 0)
+		if (delayMs <= 0 || !interactive())
 		{
 			out.print(message);
 		} else
@@ -216,7 +222,7 @@ public class ConsoleIO implements GameIO
 				out.flush();
 				try
 				{
-					Thread.sleep(Settings.typeSpeed);
+					Thread.sleep(delayMs);
 				} catch (InterruptedException e)
 				{
 					Thread.currentThread().interrupt();
