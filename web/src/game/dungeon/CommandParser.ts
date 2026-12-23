@@ -103,11 +103,9 @@ export class CommandParser {
       case "talk":
       case "speak":
       case "chat":
-        return new CommandParser.Command(
-          CommandParser.Type.TALK,
-          CommandParser.stripLeading(rest, "to "),
-          null,
-        );
+      case "ask":
+        // Full text kept: 'ask prisoner about home' routes by topic.
+        return new CommandParser.Command(CommandParser.Type.TALK, text, null);
       case "fight":
       case "attack":
       case "kill":

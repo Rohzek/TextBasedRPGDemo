@@ -19,8 +19,10 @@ import { Enemy } from "./enemies/Enemy.js";
 import { Item } from "./items/Item.js";
 import { Items } from "./items/Items.js";
 import { Spells } from "./magic/Spells.js";
+import { Dialogue, Topic, Tone } from "./npc/Dialogue.js";
 import { NpcRegistry } from "./npc/NpcRegistry.js";
 import { Town } from "./town/Town.js";
+import { TownConversation } from "./town/TownConversation.js";
 import { TownDialogue } from "./town/TownDialogue.js";
 import { TownMap } from "./town/TownMap.js";
 import { TownNpc } from "./town/TownNpc.js";
@@ -1700,9 +1702,30 @@ export class Game {
 				}
 				continue;
 			}
+			let ask = Dialogue.parseAsk(choice, TownConversation.npcNames());
+			if (ask !== null)
+			{
+				let service: string | null = await this.askTown(tile, ask);
+				if (service !== null)
+				{
+					await this.openTownService(service, tile);
+				}
+				await this.saveCharacter();
+				await this.town().save();
+				if (!await this.pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
 			if (Game.isTalkCommand(choice) && choice !== "talk")
 			{
-				await this.talkByName(tile, Game.talkTarget(choice));
+				let service: string | null = await this.talkByName(tile,
+						Game.talkTarget(choice), null, "", "");
+				if (service !== null)
+				{
+					await this.openTownService(service, tile);
+				}
 				await this.saveCharacter();
 				await this.town().save();
 				if (!await this.pauseAndClear())
@@ -1715,7 +1738,11 @@ export class Game {
 			{
 				if (this.town().lampHere(tile.id))
 				{
-					await this.talkToNpc(TownNpc.LAMP);
+					let service: string | null = await this.talkToNpc(TownNpc.LAMP);
+					if (service !== null)
+					{
+						await this.openTownService(service, tile);
+					}
 				} else
 				{
 					await Typewriter.Type("Lamp isn't here. He wanders -- try the inn, "
@@ -1885,14 +1912,20 @@ export class Game {
 				}
 				break;
 			case "talk":
-			case "examine":
-			case "sheet":
 				if (tile.npc !== null && this.town().alive(tile.npc))
 				{
-					await this.talkToNpc(tile.npc);
+					let service: string | null = await this.talkToNpc(tile.npc);
+					if (service !== null)
+					{
+						await this.openTownService(service, tile);
+					}
 				} else if (this.town().lampHere(tile.id))
 				{
-					await this.talkToNpc(TownNpc.LAMP);
+					let service: string | null = await this.talkToNpc(TownNpc.LAMP);
+					if (service !== null)
+					{
+						await this.openTownService(service, tile);
+					}
 				} else if (tile.npc !== null)
 				{
 					await Typewriter.Type(TownDialogue.line(tile.npc,
@@ -1901,6 +1934,24 @@ export class Game {
 				} else
 				{
 					await Typewriter.Type("No one here to talk to.", Style.WARNING);
+				}
+				break;
+			case "examine":
+			case "sheet":
+				if (tile.npc !== null && this.town().alive(tile.npc))
+				{
+					await this.printNpcSheet(tile.npc);
+				} else if (this.town().lampHere(tile.id))
+				{
+					await this.printNpcSheet(TownNpc.LAMP);
+				} else if (tile.npc !== null)
+				{
+					await Typewriter.Type(TownDialogue.line(tile.npc,
+							TownDialogue.Situation.DEAD_PLACE, this.town(), this.character.name),
+							Style.NPC);
+				} else
+				{
+					await Typewriter.Type("No one here to look over.", Style.WARNING);
 				}
 				break;
 			case "read":
@@ -1999,7 +2050,8 @@ export class Game {
 						+ "the alley, Mousey's church east of the market. Dungeon: the gate. "
 						+ "HP does not refill by leaving -- Mousey heals for a sum; inn rest "
 						+ "restores slots/pool, not HP. 'enter room' at the inn goes "
-						+ "upstairs to your storage; 'map' shows discovered places "
+						+ "upstairs to your storage; 'talk' opens a conversation "
+						+ "('ask Rose about dungeon' jumps to a topic); 'map' shows discovered places "
 						+ "('map off' hides it).",
 						Style.COMMAND);
 				await Typewriter.Type(Proficiencies
@@ -2204,7 +2256,8 @@ export class Game {
 	 * if he's here. Naming someone elsewhere says where they are
 	 * instead of silently refreshing the scene.
 	 */
-	private async talkByName(tile: TownMap.Tile, target: string): Promise<void> {
+	private async talkByName(tile: TownMap.Tile, target: string,
+			topic: Topic | null, other: string, rawTopic: string): Promise<string | null> {
 		let named: TownNpc | null = null;
 		for (const npc of TownNpc.values())
 		{
@@ -2220,34 +2273,32 @@ export class Game {
 							? tile.npc.name + " is here -- just 'talk'."
 							: this.town().lampHere(tile.id)
 									? "Lamp is here -- just 'talk'."
-									: "No one here to talk to."),
+										: "No one here to talk to."),
 					Style.WARNING);
-			return;
+			return null;
 		}
 		if (named === TownNpc.LAMP)
 		{
 			if (this.town().lampHere(tile.id))
 			{
-				await this.talkToNpc(TownNpc.LAMP);
-			} else
-			{
-				await Typewriter.Type("Lamp isn't here. He wanders -- try the inn, "
-						+ "the square, the alley, the well.", Style.WARNING);
+				return await this.talkToNpc(TownNpc.LAMP, topic, other, rawTopic);
 			}
-			return;
+			await Typewriter.Type("Lamp isn't here. He wanders -- try the inn, "
+						+ "the square, the alley, the well.", Style.WARNING);
+			return null;
 		}
 		if (tile.npc === named)
 		{
 			if (this.town().alive(named))
 			{
-				await this.talkToNpc(named);
+				return await this.talkToNpc(named, topic, other, rawTopic);
 			} else
 			{
 				await Typewriter.Type(TownDialogue.line(named,
 						TownDialogue.Situation.DEAD_PLACE, this.town(),
 						this.character.name), Style.NPC);
 			}
-			return;
+			return null;
 		}
 		let where: string;
 		switch (named)
@@ -2261,34 +2312,357 @@ export class Game {
 		}
 		await Typewriter.Type(named.name + " isn't here. " + where + " Walk there first.",
 				Style.WARNING);
+		return null;
 	}
 
-	private async talkToNpc(npc: TownNpc): Promise<void> {
-		let situation: TownDialogue.Situation = npc === TownNpc.ERIKA
-				&& this.character.isFallenPaladin() ? TownDialogue.Situation.FALLEN_PALADIN
-						: TownDialogue.Situation.TALK;
-		await Typewriter.Type(TownDialogue.line(npc, situation, this.town(), this.character.name),
-				Style.NPC);
-		await Typewriter.Type("\n" + npc.sheet(this.town().state(npc).currentHp, this.town().opinion(npc)),
-				Style.NPC);
-		if (npc === TownNpc.LAMP && Rng.nextInt(100) < 45)
-		{
-			let hints: string[] = [
-					"\"Psst. {name}. The wounded ones down there -- heal 'em and they "
-							+ "remember. Rob 'em and they remember louder.\"",
-					"\"Rose's stock is all there is, {name}. When the longsword's "
-							+ "gone, it's gone. Buy before you need it.\"",
-					"\"Mousey patches you for silver, {name}. Cheaper than dying. "
-							+ "I should know, I owe her for both.\"",
-					"\"Search the dead ends, {name}. Best loot hides where the "
-							+ "path gives up. Drunk's honor.\"",
-					"\"Ali teaches spells for coin, {name}, but only ones your "
-							+ "class can hold. He checked mine once. Rude.\"",
-					"\"Leave only through a dead boss, {name}. The stairs have "
-							+ "opinions about cowards. So do I, and I'm one.\"" ];
-			await Typewriter.Type(hints[Rng.nextInt(hints.length)]
-					.replaceAll("{name}", () => this.character.name), Style.NPC);
+	/** 'ask Rose about dungeon' on a tile: named, or whoever is here. */
+	private async askTown(tile: TownMap.Tile,
+			ask: { target: string; topic: Topic | null; other: string;
+					rawTopic: string }): Promise<string | null> {
+		if (ask.target !== "") {
+			return await this.talkByName(tile, ask.target, ask.topic,
+					ask.other, ask.rawTopic);
 		}
+		if (tile.npc !== null && this.town().alive(tile.npc)) {
+			return await this.talkToNpc(tile.npc, ask.topic, ask.other,
+					ask.rawTopic);
+		}
+		if (this.town().lampHere(tile.id)) {
+			return await this.talkToNpc(TownNpc.LAMP, ask.topic, ask.other,
+					ask.rawTopic);
+		}
+		if (tile.npc !== null) {
+			await Typewriter.Type(TownDialogue.line(tile.npc,
+					TownDialogue.Situation.DEAD_PLACE, this.town(),
+					this.character.name), Style.NPC);
+		} else {
+			await Typewriter.Type("No one here to ask.", Style.WARNING);
+		}
+		return null;
+	}
+
+	/** Talk/ask inside a service menu; naming someone else points there. */
+	private async talkInService(npc: TownNpc, text: string): Promise<void> {
+		let ask = Dialogue.parseAsk(text, TownConversation.npcNames());
+		if (ask !== null && ask.target !== ""
+				&& ask.target.toLowerCase() !== npc.name.toLowerCase()) {
+			let named: TownNpc | null = TownConversation.byName(ask.target);
+			if (named === TownNpc.LAMP) {
+				await Typewriter.Type("Lamp isn't in here. He wanders -- try the inn, "
+						+ "the square, the alley, the well.", Style.WARNING);
+			} else if (named !== null) {
+				await Typewriter.Type(named.name + " isn't here. Finish here, then "
+						+ "walk over and ask in person.", Style.WARNING);
+			}
+			return;
+		}
+		if (ask !== null) {
+			await this.talkToNpc(npc, ask.topic, ask.other, ask.rawTopic);
+		} else {
+			let target: string = Game.talkTarget(text);
+			if (target !== "" && target.toLowerCase() !== npc.name.toLowerCase()
+					&& TownConversation.byName(target) !== null) {
+				await Typewriter.Type(TownConversation.byName(target)!.name
+						+ " isn't here. " + npc.name + " is.", Style.WARNING);
+				return;
+			}
+			await this.talkToNpc(npc);
+		}
+	}
+
+	/** Open the service a conversation shortcut asked for, on this tile. */
+	private async openTownService(service: string,
+			tile: TownMap.Tile): Promise<void> {
+		switch (service) {
+		case "shop": await this.merchantScreen(); break;
+		case "bank": await this.bankScreen(); break;
+		case "inn": await this.innScreen(); break;
+		case "spells": await this.spellShopScreen(); break;
+		case "church": await this.churchScreen(); break;
+		case "give coin": await this.giveLampCoin(tile); break;
+		default: break;
+		}
+	}
+
+	private async printNpcSheet(npc: TownNpc): Promise<void> {
+		await Typewriter.Type("\n" + npc.sheet(this.town().state(npc).currentHp,
+				this.town().opinion(npc)), Style.NPC);
+	}
+
+	/**
+	 * A real conversation: greeting that knows the visit count,
+	 * opinion, wounds, gear, level, race, class, alignment and a
+	 * fallen paladin; topic buttons/popups (or typed keywords /
+	 * 'ask about ...'); follow-ups to ask deeper or answer kind,
+	 * neutral or rude (small, capped, once-per-topic opinion
+	 * effects -- see Dialogue). Returns the service command chosen
+	 * from inside the conversation ("shop", "bank", ..., "give
+	 * coin" for Lamp), or null when it simply ends. Dead NPCs
+	 * never talk. EOF ends it cleanly.
+	 */
+	private async talkToNpc(npc: TownNpc,
+			initialTopic: Topic | null = null, initialOther: string = "",
+			rawTopic: string = ""): Promise<string | null> {
+		if (!this.town().alive(npc)) {
+			await Typewriter.Type(TownDialogue.line(npc,
+					TownDialogue.Situation.DEAD_PLACE, this.town(),
+					this.character.name), Style.NPC);
+			return null;
+		}
+		let visits: number = this.town().noteDialogueVisit(npc,
+				this.character.name);
+		this.town().save();
+		await this.sayNpc(npc, TownConversation.greeting(npc, this.town(),
+				this.character, visits, this.knownFace));
+		let pending: Topic | null = initialTopic;
+		let pendingOther: string = initialOther;
+		if (pending === null && rawTopic !== "") {
+			await Typewriter.Type(npc.name + " considers that. \"Ask me about "
+					+ "myself, trade, gossip, the dungeon, the others, or "
+					+ "recent events, " + this.character.name + ".\"",
+					Style.WARNING);
+		}
+		while (true) {
+			if (pending !== null) {
+				let topic: Topic = pending;
+				let other: string = pendingOther;
+				pending = null;
+				pendingOther = "";
+				if (topic === Topic.GOODBYE) {
+					await this.sayNpc(npc, TownConversation.goodbyeLine(npc,
+							this.town(), this.character));
+					return null;
+				}
+				if (topic === Topic.SHEET) {
+					await this.printNpcSheet(npc);
+					continue;
+				}
+				let outcome: string | null = await this.discussTownTopic(npc,
+						topic, other);
+				if (outcome === null) {
+					continue;
+				}
+				if (outcome.startsWith("topic:")) {
+					pending = Topic.values().find(
+							(t) => t.name === outcome.substring(6)) ?? null;
+					continue;
+				}
+				if (outcome === "goodbye") {
+					await this.sayNpc(npc, TownConversation.goodbyeLine(npc,
+							this.town(), this.character));
+					return null;
+				}
+				return outcome === "" ? null : outcome;
+			}
+			await this.printTownTopicMenu(npc);
+			let input: string | null = await this.readLine();
+			if (input === null) {
+				await this.saveCharacter();
+				this.town().save();
+				return null;
+			}
+			let text: string = input.trim().toLowerCase();
+			if (text === "") {
+				continue;
+			}
+			if (Dialogue.isGoodbye(text)) {
+				await this.sayNpc(npc, TownConversation.goodbyeLine(npc,
+						this.town(), this.character));
+				return null;
+			}
+			let service: string | null = await this.conversationService(npc, text);
+			if (service !== null && service !== "") {
+				return service;
+			}
+			if (service !== null) {
+				continue;
+			}
+			let ask = Dialogue.parseAsk(text, TownConversation.npcNames());
+			if (ask !== null && ask.target !== ""
+					&& ask.target.toLowerCase() !== npc.name.toLowerCase()) {
+				await Typewriter.Type("That is a question for " + ask.target
+						+ ", not " + npc.name + ".", Style.WARNING);
+				continue;
+			}
+			let topic: Topic | null = Dialogue.parseTopicChoice(text,
+					TownConversation.MENU, TownConversation.npcNames());
+			if (topic === null) {
+				await Typewriter.Type("Pick a number, or ask about: yourself, "
+						+ "trade, gossip, dungeon, others, recent events. "
+						+ "'" + TownConversation.serviceCommand(npc)
+						+ "' for service, 'goodbye' to leave.",
+						Style.WARNING);
+				continue;
+			}
+			pending = topic;
+			pendingOther = ask !== null ? ask.other
+					: Dialogue.otherNamed(text, TownConversation.npcNames());
+		}
+	}
+
+	/** One topic plus its follow-up branch; outcome codes as above. */
+	private async discussTownTopic(npc: TownNpc, topic: Topic,
+			other: string): Promise<string | null> {
+		let state = this.town().state(npc);
+		Dialogue.noteTopic(state.dialogueTopicsDone, this.character.name, topic);
+		let otherNpc: TownNpc | null = other === "" ? null
+				: TownConversation.byName(other);
+		await this.sayNpc(npc, TownConversation.topicLine(npc, topic,
+				this.town(), this.character, otherNpc));
+		this.town().save();
+		while (true) {
+			await this.printFollowUpMenu(npc);
+			let input: string | null = await this.readLine();
+			if (input === null) {
+				await this.saveCharacter();
+				this.town().save();
+				return "";
+			}
+			let text: string = input.trim().toLowerCase();
+			if (text === "") {
+				continue;
+			}
+			if (Dialogue.isGoodbye(text) || text === "6") {
+				return "goodbye";
+			}
+			if (text === "5" || text === "topics"
+					|| text === "back to topics" || text === "menu") {
+				return null;
+			}
+			let service: string | null = await this.conversationService(npc, text);
+			if (service !== null && service !== "") {
+				return service;
+			}
+			if (service !== null) {
+				continue;
+			}
+			let tone: Tone | null = Dialogue.parseTone(text);
+			if (tone === Tone.DEEPER) {
+				await this.sayNpc(npc, TownConversation.deeperLine(npc, topic,
+						this.town(), this.character));
+				continue;
+			}
+			if (tone !== null) {
+				let repeat: boolean = (tone === Tone.KIND || tone === Tone.RUDE)
+						&& Dialogue.toneAlreadyUsed(state.dialogueOpinionSeen,
+								this.character.name, topic, tone);
+				await this.sayNpc(npc, TownConversation.toneLine(npc, tone,
+						this.town(), this.character));
+				let delta: number = Dialogue.applyToneOpinion(
+						state.dialogueOpinionSeen, this.character.name, topic,
+						tone, this.town().opinion(npc));
+				if (delta !== 0) {
+					this.town().adjustOpinion(npc, delta);
+					await Typewriter.Type("(" + npc.name + "'s opinion of "
+							+ this.character.name + ": "
+							+ Town.opinionLabel(this.town().opinion(npc)) + ".)",
+							Style.ITEM);
+				} else if (repeat) {
+					await Typewriter.Type("(" + npc.name + " has heard that from "
+							+ this.character.name
+							+ " before; opinion unchanged.)", Style.ITEM);
+				}
+				this.town().save();
+				return null;
+			}
+			let next: Topic | null = Dialogue.parseTopicChoice(text,
+					TownConversation.MENU, TownConversation.npcNames());
+			if (next !== null && next !== Topic.GOODBYE) {
+				return "topic:" + next.name;
+			}
+			await Typewriter.Type("1 ask deeper, 2 kind, 3 neutral, 4 rude, "
+					+ "5 back to topics, 6 goodbye -- or type a topic.",
+					Style.WARNING);
+		}
+	}
+
+	/** Colored speaker name, quoted line: NPCs address the character. */
+	private async sayNpc(npc: TownNpc, line: string): Promise<void> {
+		await Typewriter.Type("\n" + npc.name + ": \"" + line + "\"", Style.NPC);
+	}
+
+	private async printTownTopicMenu(npc: TownNpc): Promise<void> {
+		let menu: string = "\nTalking with " + npc.fullName() + " ("
+				+ Town.opinionLabel(this.town().opinion(npc)) + "):";
+		let choices: ContextChoice[] = [];
+		let actions: string[] = [];
+		for (let i = 0; i < TownConversation.MENU.length; i++) {
+			let topic: Topic = TownConversation.MENU[i];
+			menu += "\n  " + (i + 1) + ". "
+					+ TownConversation.topicLabel(npc, topic);
+			choices.push({ kind: "topic",
+					label: TownConversation.topicLabel(npc, topic),
+					command: TownConversation.topicCommand(topic) });
+			actions.push(TownConversation.topicCommand(topic));
+		}
+		menu += "\n  " + TownConversation.serviceLabel(npc)
+				+ " ('" + TownConversation.serviceCommand(npc) + "')";
+		choices.push({ kind: "service",
+				label: TownConversation.serviceLabel(npc),
+				command: TownConversation.serviceCommand(npc) });
+		actions.push(TownConversation.serviceCommand(npc));
+		this.io.setContextChoices?.(choices);
+		this.setActions(actions);
+		await Typewriter.TypeInstant(menu, Style.COMMAND);
+		await this.printActionOptions("[number or keyword / ask about <topic> / "
+				+ TownConversation.serviceCommand(npc) + " / goodbye]");
+	}
+
+	private async printFollowUpMenu(npc: TownNpc): Promise<void> {
+		let choices: ContextChoice[] = [
+			{ kind: "response", label: "Ask deeper", command: "ask deeper" },
+			{ kind: "response", label: "Say something kind", command: "kind" },
+			{ kind: "response", label: "Keep it neutral", command: "neutral" },
+			{ kind: "response", label: "Say something rude", command: "rude" },
+			{ kind: "response", label: "Back to topics", command: "topics" },
+			{ kind: "response", label: "Say goodbye", command: "goodbye" },
+			{ kind: "service", label: TownConversation.serviceLabel(npc),
+					command: TownConversation.serviceCommand(npc) },
+		];
+		this.io.setContextChoices?.(choices);
+		this.setActions(["ask deeper", "kind", "neutral", "rude", "topics",
+				"goodbye", TownConversation.serviceCommand(npc)]);
+		await Typewriter.TypeInstant("\n  1. Ask deeper\n  2. Say something kind"
+				+ "\n  3. Keep it neutral\n  4. Say something rude"
+				+ "\n  5. Back to topics\n  6. Say goodbye",
+				Style.COMMAND);
+		await this.printActionOptions("[1-6 / deeper / kind / neutral / rude / "
+				+ TownConversation.serviceCommand(npc) + " / goodbye]");
+	}
+
+	/**
+	 * The service shortcut typed inside a conversation, or null.
+	 * Another NPC's service is pointed out, not silently opened.
+	 */
+	private async conversationService(npc: TownNpc,
+			text: string): Promise<string | null> {
+		let own: string = TownConversation.serviceCommand(npc);
+		if (text === own) {
+			return own;
+		}
+		let wanted: string | null;
+		switch (text) {
+		case "merchant": case "buy": case "sell": wanted = "shop"; break;
+		case "banker": wanted = "bank"; break;
+		case "innkeeper": case "room": case "rest": wanted = "inn"; break;
+		case "learn": case "spell shop": wanted = "spells"; break;
+		case "heal": case "healing": wanted = "church"; break;
+		case "coin": case "give lamp coin": case "give lamp a coin":
+			wanted = "give coin"; break;
+		case "shop": case "bank": case "inn": case "spells": case "church":
+		case "give coin": wanted = text; break;
+		default: wanted = null; break;
+		}
+		if (wanted === null) {
+			return null;
+		}
+		if (wanted === own) {
+			return own;
+		}
+		await Typewriter.Type(npc.name + " cannot do that here, "
+				+ this.character.name + ". That is another door in town.",
+				Style.WARNING);
+		return "";
 	}
 
 	/** Give Lamp a coin: opinion up, sometimes a rumor or a saved potion. */
@@ -2789,9 +3163,13 @@ export class Game {
 			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ROSE)!))
 			{
 				// Steal/attack resolved (or combat happened).
-			} else if (Game.isTalkCommand(text) || text === "examine" || text === "sheet")
+			} else if (Game.isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) !== null)
 			{
-				await this.talkToNpc(TownNpc.ROSE);
+				await this.talkInService(TownNpc.ROSE, text);
+			} else if (text === "examine" || text === "sheet")
+			{
+				await this.printNpcSheet(TownNpc.ROSE);
 			} else if (text.startsWith("buy "))
 			{
 				let wanted: string = text.substring(4).replace(/^the /, "").trim();
@@ -2954,9 +3332,13 @@ export class Game {
 			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ELIOR)!))
 			{
 				// Resolved.
-			} else if (Game.isTalkCommand(text) || text === "examine" || text === "sheet")
+			} else if (Game.isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) !== null)
 			{
-				await this.talkToNpc(TownNpc.ELIOR);
+				await this.talkInService(TownNpc.ELIOR, text);
+			} else if (text === "examine" || text === "sheet")
+			{
+				await this.printNpcSheet(TownNpc.ELIOR);
 			} else if (text === "open account" || text === "account"
 					|| text === "open")
 			{
@@ -3239,9 +3621,13 @@ export class Game {
 			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ERIKA)!))
 			{
 				// Resolved.
-			} else if (Game.isTalkCommand(text) || text === "examine" || text === "sheet")
+			} else if (Game.isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) !== null)
 			{
-				await this.talkToNpc(TownNpc.ERIKA);
+				await this.talkInService(TownNpc.ERIKA, text);
+			} else if (text === "examine" || text === "sheet")
+			{
+				await this.printNpcSheet(TownNpc.ERIKA);
 			} else if (text === "rest" || text === "long rest" || text === "sleep")
 			{
 				await this.restAtInn();
@@ -3467,7 +3853,9 @@ export class Game {
 			this.clearPanels();
 			return 2;
 		}
-		if (Game.isTalkCommand(choice) || choice.startsWith("give coin")
+		if (Game.isTalkCommand(choice)
+				|| Dialogue.parseAsk(choice, TownConversation.npcNames()) !== null
+				|| choice.startsWith("give coin")
 				|| choice === "lamp" || choice === "erika")
 		{
 			await Typewriter.Type("No one is up here but you. Erika and Lamp stay "
@@ -3718,9 +4106,13 @@ export class Game {
 			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ALI)!))
 			{
 				// Resolved.
-			} else if (Game.isTalkCommand(text) || text === "examine" || text === "sheet")
+			} else if (Game.isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) !== null)
 			{
-				await this.talkToNpc(TownNpc.ALI);
+				await this.talkInService(TownNpc.ALI, text);
+			} else if (text === "examine" || text === "sheet")
+			{
+				await this.printNpcSheet(TownNpc.ALI);
 			} else if (text.startsWith("learn ") || text.startsWith("buy "))
 			{
 				await this.learnSpell(text.replace(/^(learn|buy)\s+/, "").trim());
@@ -3869,9 +4261,13 @@ export class Game {
 			if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.MOUSEY)!))
 			{
 				// Resolved.
-			} else if (Game.isTalkCommand(text) || text === "examine" || text === "sheet")
+			} else if (Game.isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) !== null)
 			{
-				await this.talkToNpc(TownNpc.MOUSEY);
+				await this.talkInService(TownNpc.MOUSEY, text);
+			} else if (text === "examine" || text === "sheet")
+			{
+				await this.printNpcSheet(TownNpc.MOUSEY);
 			} else if (text === "heal" || text.startsWith("heal "))
 			{
 				let amount: number = missing;

@@ -27,7 +27,11 @@ import { ItemPotion } from "../items/ItemPotion.js";
 import { Items } from "../items/Items.js";
 import { Weapon } from "../items/Weapon.js";
 import { Spells } from "../magic/Spells.js";
+import { Dialogue, Topic, Tone } from "../npc/Dialogue.js";
+import { DungeonDialogue } from "../npc/DungeonDialogue.js";
+import type { DungeonContext } from "../npc/DungeonDialogue.js";
 import { NpcRegistry } from "../npc/NpcRegistry.js";
+import { Town } from "../town/Town.js";
 import { Units } from "../../util/Units.js";
 import { CommandParser } from "./CommandParser.js";
 import { Direction } from "./Direction.js";
@@ -257,7 +261,7 @@ export class Exploration {
       case CommandParser.Type.USE:
         return this.use(room, command);
       case CommandParser.Type.TALK:
-        await this.talk(room);
+        await this.talk(room, command.argument);
         this.autosave();
         return null;
       case CommandParser.Type.FIGHT:
@@ -871,7 +875,7 @@ export class Exploration {
     await Typewriter.Type("  use <item>             drink a potion, etc.");
     await Typewriter.Type("  use <item> on <thing>  interact with a room feature");
     await Typewriter.Type("  open chest             ...carefully. Some chests bite.");
-    await Typewriter.Type("  talk                   speak with whoever is here (shows their sheet)");
+    await Typewriter.Type("  talk                   converse with whoever is here (ask <name> about home/seen/warning)");
     await Typewriter.Type("  heal / give potion     help a wounded adventurer");
     await Typewriter.Type("  fight                  start combat with the room's enemy");
     await Typewriter.Type("  inventory / character  your pack, purse, and stats");
@@ -1638,71 +1642,54 @@ export class Exploration {
     }
   }
 
-  private async talk(room: Room): Promise<void> {
+  /**
+   * A real conversation with whoever is here: generated traits and
+   * a home town, returning memory (helped/healed, robbed,
+   * attacked) in the greeting and the memory topic, topic
+   * buttons/popups or typed keywords (why / seen / home / warning
+   * / themselves / memory / sheet / goodbye), and
+   * deeper/kind/neutral/rude follow-ups with the same capped
+   * anti-farm opinion rules as town (see Dialogue). First-talk
+   * benefits (prisoner potion, pilgrim water, ghost XP, rival
+   * coins, wounded options) fire exactly once, on opening, as
+   * before; hostile NPCs still refuse. Dead or resolved NPCs
+   * never talk.
+   */
+  private async talk(room: Room, argument: string): Promise<void> {
     if (!room.npcPresent()) {
-      await Typewriter.Type("There's no one here to talk to.");
-      return;
-    }
-    const name = room.npcPersonalName;
-    const hint = this.bossHint(room, this.dungeonField.bossRoom());
-    const hostile = room.npcOpinion <= -30;
-    const cold = room.npcOpinion < -10;
-    if (room.npcReturning && !room.npcTalked) {
-      // Fourth-wall aware, like the town: they know the player,
-      // address only the character by name.
-      if (room.npcHealedFlag || room.npcHelped) {
+      if (room.npcDead && room.npcPersonalName !== null) {
         await Typewriter.Type(
-          name +
-            ' lights up. "You again -- well, ' +
-            this.character.name +
-            ', this time. You helped me once. I don\'t forget that."',
-          Style.NPC,
-        );
-      } else if (room.npcRobbed || room.npcAttacked || room.npcHarmed) {
-        await Typewriter.Type(
-          name +
-            " steps back, hand near their " +
-            room.npcWeapon +
-            '. "I remember you, whatever name you\'re wearing, ' +
-            this.character.name +
-            '. Keep your hands where I can see them."',
-          Style.NPC,
+          room.npcPersonalName + " is gone. The dead do not converse.",
+          Style.WARNING,
         );
       } else {
-        await Typewriter.Type(
-          name +
-            ' nods. "We keep meeting down here, ' +
-            this.character.name +
-            '. Funny, that."',
-          Style.NPC,
-        );
+        await Typewriter.Type("There's no one here to talk to.");
       }
+      return;
+    }
+    const name = room.npcPersonalName as string;
+    const hostile = room.npcOpinion <= -30;
+    const cold = room.npcOpinion < -10;
+    const firstTalk = !room.npcTalked;
+    room.npcDialogueVisits++;
+    const visits = (room.npcDialogueVisitsBy.get(this.character.name) ?? 0) + 1;
+    room.npcDialogueVisitsBy.set(this.character.name, visits);
+    if (room.npcPersonality.length === 0) {
+      room.npcPersonality = Dialogue.traitsFor(this.npcDialogueKey(room));
     }
     if (hostile) {
       await Typewriter.Type(
         name + ' wants nothing to do with you. "Walk away, ' + this.character.name + '."',
         Style.NPC,
       );
-    } else {
+      room.npcTalked = true;
+      NpcRegistry.updateFromRoom(room, this.character.name);
+      return;
+    }
+    await this.sayDungeonNpc(room, DungeonDialogue.greeting(this.dungeonContext(room, visits)));
+    if (firstTalk && !cold) {
       switch (room.npcKind) {
         case "wounded":
-          await Typewriter.Type(
-            name +
-              " is clutching a wound (" +
-              room.npcHp +
-              "/" +
-              room.npcMaxHp +
-              ' HP). "' +
-              ("Paladin" === room.npcClass
-                ? "An oath doesn't stop bleeding, apparently. My own hands are " +
-                  "spent -- yours aren't."
-                : "Bit off more than I could chew. Heal me, spare a potion, " +
-                  "or leave me -- I'll still be here if you come back.") +
-              " " +
-              hint +
-              '"',
-            Style.NPC,
-          );
           await Typewriter.Type(
             "Options: heal (paladin Lay on Hands), give potion, " +
               "or walk away and return later.",
@@ -1710,58 +1697,30 @@ export class Exploration {
           );
           break;
         case "prisoner":
-          await Typewriter.Type(
-            name +
-              ' rattles their chains. "Please... the boss keeps ' +
-              "the keys. " +
-              hint +
-              ' Take this, I hid it from them."',
-            Style.NPC,
-          );
-          if (!room.npcTalked && !cold) {
-            this.character.inventory.items.push(Items.LESSER_POTION_OF_HEALING.copy());
-            await Typewriter.Type("Received: Lesser Potion of Healing.");
-            this.markHelped(room);
-          }
+          this.character.inventory.items.push(Items.LESSER_POTION_OF_HEALING.copy());
+          await Typewriter.Type("Received: Lesser Potion of Healing.");
+          this.markHelped(room);
           break;
-        case "pilgrim":
+        case "pilgrim": {
+          const before = this.character.health.current;
+          this.character.health.Restore(Rng.roll("1d6+2"));
           await Typewriter.Type(
-            name + ' bows. "The deep places test us all. ' + hint + '"',
-            Style.NPC,
+            "They share blessed water; you recover " +
+              (this.character.health.current - before) +
+              " HP.",
           );
-          if (!room.npcTalked && !cold) {
-            const before = this.character.health.current;
-            this.character.health.Restore(Rng.roll("1d6+2"));
-            await Typewriter.Type(
-              "They share blessed water; you recover " +
-                (this.character.health.current - before) +
-                " HP.",
-            );
-            this.markHelped(room);
-          }
+          this.markHelped(room);
           break;
+        }
         case "ghost":
+          await this.character.GainEXP(10 * this.dungeonField.floor);
           await Typewriter.Type(
-            name +
-              "'s ghost drifts closer. \"I died down here, you know. " +
-              hint +
-              ' Don\'t make my mistake: potions, friend. Always potions."',
-            Style.NPC,
+            "Their story teaches you something. (+" + 10 * this.dungeonField.floor + " XP)",
           );
-          if (!room.npcTalked && !cold) {
-            await this.character.GainEXP(10 * this.dungeonField.floor);
-            await Typewriter.Type(
-              "Their story teaches you something. (+" + 10 * this.dungeonField.floor + " XP)",
-            );
-            this.markHelped(room);
-          }
+          this.markHelped(room);
           break;
         case "rival":
-          await Typewriter.Type(
-            name + ' grins. "Race you to the boss. ' + hint + ' Here, for luck."',
-            Style.NPC,
-          );
-          if (!room.npcTalked && !cold && !room.npcCoins.isEmpty()) {
+          if (!room.npcCoins.isEmpty()) {
             const gift = room.npcCoins.copy();
             room.npcCoins.clear();
             this.character.inventory.addCoins(gift);
@@ -1770,19 +1729,273 @@ export class Exploration {
           }
           break;
         default:
-          await Typewriter.Type(name + ' nods at you. "' + hint + '"', Style.NPC);
           break;
       }
-      if (cold && !room.npcTalked) {
-        await Typewriter.Type(
-          name + " helps no further. Opinion matters, even down here.",
-          Style.WARNING,
-        );
-      }
+    } else if (firstTalk && cold) {
+      await Typewriter.Type(
+        name + " helps no further. Opinion matters, even down here.",
+        Style.WARNING,
+      );
     }
     room.npcTalked = true;
-    await Typewriter.Type("\n" + room.npcSheet().sheet(room.npcHp, room.npcOpinion), Style.NPC);
     NpcRegistry.updateFromRoom(room, this.character.name);
+    this.autosave();
+
+    const ask = Dialogue.parseAsk(argument ?? "", [name, room.npcKind as string]);
+    let pending: Topic | null = ask === null ? null : Exploration.mapDungeonTopic(ask.topic);
+    if (pending === null && ask !== null && ask.rawTopic !== "") {
+      await Typewriter.Type(
+        name + " shakes their head. \"Ask why I'm here, what I've seen, " +
+          "about home, for a warning, or what I remember, " +
+          this.character.name + ".\"",
+        Style.WARNING,
+      );
+    }
+    while (true) {
+      if (!room.npcPresent()) {
+        return;
+      }
+      if (pending !== null) {
+        const topic = pending;
+        pending = null;
+        if (topic === Topic.GOODBYE) {
+          await this.sayDungeonNpc(room, DungeonDialogue.goodbyeLine(this.dungeonContext(room, visits)));
+          return;
+        }
+        if (topic === Topic.SHEET) {
+          await Typewriter.Type("\n" + room.npcSheet().sheet(room.npcHp, room.npcOpinion), Style.NPC);
+          continue;
+        }
+        const outcome = await this.discussDungeonTopic(room, topic, visits);
+        if (outcome === null) {
+          continue;
+        }
+        if (outcome.startsWith("topic:")) {
+          pending = Topic.values().find((t) => t.name === outcome.substring(6)) ?? null;
+          continue;
+        }
+        if (outcome === "goodbye") {
+          await this.sayDungeonNpc(room, DungeonDialogue.goodbyeLine(this.dungeonContext(room, visits)));
+        }
+        return;
+      }
+      await this.printDungeonTopicMenu(room);
+      const input = await this.io.readLine();
+      if (input === null) {
+        this.autosave();
+        return;
+      }
+      const text = input.trim().toLowerCase();
+      if (text === "") {
+        continue;
+      }
+      if (Dialogue.isGoodbye(text)) {
+        await this.sayDungeonNpc(room, DungeonDialogue.goodbyeLine(this.dungeonContext(room, visits)));
+        return;
+      }
+      if (room.npcKind === "wounded" && (text === "heal" || text.startsWith("heal "))) {
+        await this.healWounded(room, text.substring(4).trim());
+        this.autosave();
+        return;
+      }
+      if (room.npcKind === "wounded" && text.startsWith("give")) {
+        await this.givePotion(room, text.substring(4).trim());
+        this.autosave();
+        return;
+      }
+      const topic = Dialogue.parseTopicChoice(text, DungeonDialogue.MENU,
+        [name, room.npcKind as string]);
+      if (topic === null) {
+        await Typewriter.Type(
+          "Pick a number, or ask about: why, seen, home, warning, " +
+            "yourself, memory. 'goodbye' to leave.",
+          Style.WARNING,
+        );
+        continue;
+      }
+      pending = topic;
+    }
+  }
+
+  /** One dungeon topic plus follow-ups; outcome codes as in town. */
+  private async discussDungeonTopic(room: Room, topic: Topic,
+      visits: number): Promise<string | null> {
+    Dialogue.noteTopic(room.npcDialogueTopicsDone, this.character.name, topic);
+    await this.sayDungeonNpc(room, DungeonDialogue.topicLine(topic, this.dungeonContext(room, visits)));
+    NpcRegistry.updateFromRoom(room, this.character.name);
+    this.autosave();
+    while (true) {
+      await this.printDungeonFollowUpMenu(room);
+      const input = await this.io.readLine();
+      if (input === null) {
+        this.autosave();
+        return "";
+      }
+      const text = input.trim().toLowerCase();
+      if (text === "") {
+        continue;
+      }
+      if (Dialogue.isGoodbye(text) || text === "6") {
+        return "goodbye";
+      }
+      if (text === "5" || text === "topics" || text === "back to topics" || text === "menu") {
+        return null;
+      }
+      if (room.npcKind === "wounded" && (text === "heal" || text.startsWith("heal "))) {
+        await this.healWounded(room, text.substring(4).trim());
+        this.autosave();
+        return "";
+      }
+      if (room.npcKind === "wounded" && text.startsWith("give")) {
+        await this.givePotion(room, text.substring(4).trim());
+        this.autosave();
+        return "";
+      }
+      const tone: Tone | null = Dialogue.parseTone(text);
+      if (tone === Tone.DEEPER) {
+        await this.sayDungeonNpc(room, DungeonDialogue.deeperLine(topic, this.dungeonContext(room, visits)));
+        continue;
+      }
+      if (tone !== null) {
+        const repeat = (tone === Tone.KIND || tone === Tone.RUDE) &&
+          Dialogue.toneAlreadyUsed(room.npcDialogueOpinionSeen,
+            this.character.name, topic, tone);
+        await this.sayDungeonNpc(room, DungeonDialogue.toneLine(tone, this.dungeonContext(room, visits)));
+        const delta = Dialogue.applyToneOpinion(room.npcDialogueOpinionSeen,
+          this.character.name, topic, tone, room.npcOpinion);
+        if (delta !== 0) {
+          room.npcOpinion = Math.max(-100, Math.min(100, room.npcOpinion + delta));
+          await Typewriter.Type(
+            "(" + room.npcPersonalName + "'s opinion of " + this.character.name +
+              ": " + Town.opinionLabel(room.npcOpinion) + ".)",
+            Style.ITEM,
+          );
+        } else if (repeat) {
+          await Typewriter.Type(
+            "(" + room.npcPersonalName + " has heard that from " +
+              this.character.name + " before; opinion unchanged.)",
+            Style.ITEM,
+          );
+        }
+        NpcRegistry.updateFromRoom(room, this.character.name);
+        this.autosave();
+        return null;
+      }
+      const next = Dialogue.parseTopicChoice(text, DungeonDialogue.MENU,
+        [room.npcPersonalName as string, room.npcKind as string]);
+      if (next !== null && next !== Topic.GOODBYE) {
+        return "topic:" + next.name;
+      }
+      await Typewriter.Type(
+        "1 ask deeper, 2 kind, 3 neutral, 4 rude, 5 back to topics, " +
+          "6 goodbye -- or type a topic.",
+        Style.WARNING,
+      );
+    }
+  }
+
+  private npcDialogueKey(room: Room): string {
+    return room.npcId !== null ? room.npcId
+      : room.npcPersonalName + "|" + room.npcKind;
+  }
+
+  private dungeonContext(room: Room, visits: number): DungeonContext {
+    const alignment = this.character.character_class?.getAlignment()?.name ?? "";
+    return {
+      characterName: this.character.name,
+      kind: room.npcKind as string,
+      npcName: room.npcPersonalName as string,
+      race: room.npcRace as string,
+      className: room.npcClass as string,
+      alignment: room.npcAlignment as string,
+      level: room.npcLevel,
+      weapon: room.npcWeapon as string,
+      floor: this.dungeonField.floor,
+      hint: this.bossHint(room, this.dungeonField.bossRoom()),
+      traits: room.npcPersonality,
+      home: Dialogue.homeFor(this.npcDialogueKey(room)),
+      opinion: room.npcOpinion,
+      returning: room.npcReturning,
+      helped: room.npcHelped,
+      healed: room.npcHealedFlag,
+      robbed: room.npcRobbed,
+      attacked: room.npcAttacked,
+      harmed: room.npcHarmed,
+      timesMet: room.npcTimesMet,
+      visits,
+      charRace: this.character.race?.name ?? "",
+      charClass: this.character.className(),
+      charAlignment: alignment,
+      fallen: this.character.isFallenPaladin(),
+      charHp: this.character.health.current,
+      charMaxHp: this.character.health.max,
+      charLevel: this.character.level,
+    };
+  }
+
+  /** Town topic words heard down here map to dungeon topics. */
+  private static mapDungeonTopic(topic: Topic | null): Topic | null {
+    if (topic === null) {
+      return null;
+    }
+    switch (topic) {
+      case Topic.SERVICE: return Topic.WARNING;
+      case Topic.GOSSIP: case Topic.EVENTS: case Topic.OTHERS: return Topic.MEMORY;
+      case Topic.DUNGEON: return Topic.SEEN;
+      default: return topic;
+    }
+  }
+
+  private async sayDungeonNpc(room: Room, line: string): Promise<void> {
+    await Typewriter.Type("\n" + room.npcPersonalName + ": \"" + line + "\"", Style.NPC);
+  }
+
+  private async printDungeonTopicMenu(room: Room): Promise<void> {
+    let menu = "\nTalking with " + room.npcPersonalName + " (" + room.npcKind + "):";
+    const choices: ContextChoice[] = [];
+    const actions: string[] = [];
+    for (let i = 0; i < DungeonDialogue.MENU.length; i++) {
+      const topic = DungeonDialogue.MENU[i];
+      menu += "\n  " + (i + 1) + ". " +
+        DungeonDialogue.topicLabel(topic, room.npcPersonalName as string);
+      choices.push({ kind: "topic",
+        label: DungeonDialogue.topicLabel(topic, room.npcPersonalName as string),
+        command: DungeonDialogue.topicCommand(topic) });
+      actions.push(DungeonDialogue.topicCommand(topic));
+    }
+    if (room.npcKind === "wounded") {
+      menu += "\n  heal / give potion -- help them, then step back";
+      choices.push({ kind: "service", label: "Heal them", command: "heal" });
+      choices.push({ kind: "service", label: "Give a potion", command: "give potion" });
+      actions.push("heal", "give potion");
+    }
+    this.io.setContextChoices?.(choices);
+    this.io.setActions?.(actions);
+    await Typewriter.TypeInstant(menu, Style.COMMAND);
+    if (printsActionOptions(this.io)) {
+      await Typewriter.TypeInstant("[number or keyword / ask about <topic> / goodbye]", Style.COMMAND);
+    }
+  }
+
+  private async printDungeonFollowUpMenu(room: Room): Promise<void> {
+    const choices: ContextChoice[] = [
+      { kind: "response", label: "Ask deeper", command: "ask deeper" },
+      { kind: "response", label: "Say something kind", command: "kind" },
+      { kind: "response", label: "Keep it neutral", command: "neutral" },
+      { kind: "response", label: "Say something rude", command: "rude" },
+      { kind: "response", label: "Back to topics", command: "topics" },
+      { kind: "response", label: "Say goodbye", command: "goodbye" },
+    ];
+    this.io.setContextChoices?.(choices);
+    this.io.setActions?.(["ask deeper", "kind", "neutral", "rude", "topics", "goodbye"]);
+    await Typewriter.TypeInstant(
+      "\n  1. Ask deeper\n  2. Say something kind\n  3. Keep it neutral" +
+        "\n  4. Say something rude\n  5. Back to topics\n  6. Say goodbye",
+      Style.COMMAND,
+    );
+    if (printsActionOptions(this.io)) {
+      await Typewriter.TypeInstant("[1-6 / deeper / kind / neutral / rude / goodbye]", Style.COMMAND);
+    }
   }
 
   private markHelped(room: Room): void {

@@ -192,7 +192,8 @@ class DungeonNpcTest
 		Rng.seed(3);
 		new Exploration(io, paladin, dungeon, room.id, room.id, false).run();
 		String out = io.output();
-		assertTrue(out.contains("clutching a wound"), out);
+		assertTrue(out.contains("Talking with " + room.npcPersonalName), out);
+		assertTrue(out.contains("Options: heal"), out);
 		assertTrue(room.npcResolved, out);
 		assertTrue(room.npcHealedFlag);
 		assertTrue(room.npcOpinion >= 25);

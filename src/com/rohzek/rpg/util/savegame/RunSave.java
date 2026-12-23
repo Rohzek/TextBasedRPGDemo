@@ -331,6 +331,16 @@ public final class RunSave
 		json.addProperty("npc_smites", room.npcSmites);
 		json.addProperty("npc_greater_smites", room.npcGreaterSmites);
 		json.addProperty("npc_second_wind_used", room.npcSecondWindUsed);
+		json.add("npc_personality", stringArray(room.npcPersonality));
+		json.addProperty("npc_dialogue_visits", room.npcDialogueVisits);
+		JsonObject dialogueVisitsBy = new JsonObject();
+		for (java.util.Map.Entry<String, Integer> entry : room.npcDialogueVisitsBy.entrySet())
+		{
+			dialogueVisitsBy.addProperty(entry.getKey(), entry.getValue());
+		}
+		json.add("npc_dialogue_visits_by", dialogueVisitsBy);
+		json.add("npc_dialogue_topics_done", stringArray(room.npcDialogueTopicsDone));
+		json.add("npc_dialogue_opinion_seen", stringArray(room.npcDialogueOpinionSeen));
 		return json;
 	}
 
@@ -430,6 +440,34 @@ public final class RunSave
 				? json.get("npc_greater_smites").getAsInt() : -1;
 		room.npcSecondWindUsed = json.has("npc_second_wind_used")
 				&& json.get("npc_second_wind_used").getAsBoolean();
+		// Conversation state; absent in older run saves (migration).
+		if (json.has("npc_personality") && json.get("npc_personality").isJsonArray())
+		{
+			room.npcPersonality = stringList(json.getAsJsonArray("npc_personality"));
+		}
+		room.npcDialogueVisits = json.has("npc_dialogue_visits")
+				? json.get("npc_dialogue_visits").getAsInt() : 0;
+		if (json.has("npc_dialogue_visits_by")
+				&& json.get("npc_dialogue_visits_by").isJsonObject())
+		{
+			for (java.util.Map.Entry<String, JsonElement> entry : json
+					.getAsJsonObject("npc_dialogue_visits_by").entrySet())
+			{
+				room.npcDialogueVisitsBy.put(entry.getKey(), entry.getValue().getAsInt());
+			}
+		}
+		if (json.has("npc_dialogue_topics_done")
+				&& json.get("npc_dialogue_topics_done").isJsonArray())
+		{
+			room.npcDialogueTopicsDone =
+					stringList(json.getAsJsonArray("npc_dialogue_topics_done"));
+		}
+		if (json.has("npc_dialogue_opinion_seen")
+				&& json.get("npc_dialogue_opinion_seen").isJsonArray())
+		{
+			room.npcDialogueOpinionSeen =
+					stringList(json.getAsJsonArray("npc_dialogue_opinion_seen"));
+		}
 		if (room.npcKind != null && room.npcClass == null)
 		{
 			// Run save from before dungeon NPC sheets: give them one,

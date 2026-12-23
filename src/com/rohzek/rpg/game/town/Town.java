@@ -66,7 +66,7 @@ public class Town
 	 * dead, and living NPCs pick up the new sheet (current HP clamped
 	 * to the new maximum).
 	 */
-	public static final int VERSION = 3;
+	public static final int VERSION = 4;
 	public static final int BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp, once ever
 	public static final int INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
 
@@ -231,6 +231,16 @@ public class Town
 		public int layOnHandsPool = -1;
 		public int smiteUses = -1;
 		public int greaterSmiteUses = -1;
+		/**
+		 * Conversation state (v4): total talks, talks per character
+		 * name, topics discussed ("character|TOPIC") and kind/rude
+		 * follow-ups already used ("character|TOPIC|TONE", the
+		 * anti-farm record). Absent in older towns; defaults empty.
+		 */
+		public int dialogueVisits = 0;
+		public final Map<String, Integer> dialogueVisitsBy = new LinkedHashMap<>();
+		public final List<String> dialogueTopicsDone = new ArrayList<>();
+		public final List<String> dialogueOpinionSeen = new ArrayList<>();
 
 		NpcState(int maxHp)
 		{
@@ -319,6 +329,22 @@ public class Town
 	public int opinion(TownNpc npc)
 	{
 		return state(npc).opinion;
+	}
+
+	/** Record a conversation opening; returns this character's visit count. */
+	public int noteDialogueVisit(TownNpc npc, String characterName)
+	{
+		NpcState state = state(npc);
+		state.dialogueVisits++;
+		int visits = state.dialogueVisitsBy.getOrDefault(characterName, 0) + 1;
+		state.dialogueVisitsBy.put(characterName, visits);
+		return visits;
+	}
+
+	/** Conversations this character has had with this NPC. */
+	public int dialogueVisitsFor(TownNpc npc, String characterName)
+	{
+		return state(npc).dialogueVisitsBy.getOrDefault(characterName, 0);
 	}
 
 	public void adjustOpinion(TownNpc npc, int delta)
@@ -768,6 +794,11 @@ public class Town
 			record.currentHp = state.currentHp;
 			record.opinion = state.opinion;
 			record.alive = state.alive;
+			// town.json is authoritative for town dialogue state.
+			record.dialogueVisits = state.dialogueVisits;
+			record.dialogueVisitsBy = new LinkedHashMap<>(state.dialogueVisitsBy);
+			record.dialogueTopicsDone = new ArrayList<>(state.dialogueTopicsDone);
+			record.dialogueOpinionSeen = new ArrayList<>(state.dialogueOpinionSeen);
 			record.coins = switch (npc)
 			{
 			case ROSE -> this.roseTill.copy();
@@ -904,6 +935,25 @@ public class Town
 			npcJson.addProperty("lay_on_hands_pool", state.layOnHandsPool);
 			npcJson.addProperty("smite_uses", state.smiteUses);
 			npcJson.addProperty("greater_smite_uses", state.greaterSmiteUses);
+			npcJson.addProperty("dialogue_visits", state.dialogueVisits);
+			JsonObject visitsBy = new JsonObject();
+			for (Map.Entry<String, Integer> entry : state.dialogueVisitsBy.entrySet())
+			{
+				visitsBy.addProperty(entry.getKey(), entry.getValue());
+			}
+			npcJson.add("dialogue_visits_by", visitsBy);
+			JsonArray topicsDone = new JsonArray();
+			for (String key : state.dialogueTopicsDone)
+			{
+				topicsDone.add(key);
+			}
+			npcJson.add("dialogue_topics_done", topicsDone);
+			JsonArray opinionSeen = new JsonArray();
+			for (String key : state.dialogueOpinionSeen)
+			{
+				opinionSeen.add(key);
+			}
+			npcJson.add("dialogue_opinion_seen", opinionSeen);
 			npcsJson.add(npc.name, npcJson);
 		}
 		json.add("npcs", npcsJson);
@@ -1058,6 +1108,33 @@ public class Town
 			state.layOnHandsPool = getOrMinusOne(npcJson, "lay_on_hands_pool");
 			state.smiteUses = getOrMinusOne(npcJson, "smite_uses");
 			state.greaterSmiteUses = getOrMinusOne(npcJson, "greater_smite_uses");
+			// v4 dialogue state; absent in older towns (migration).
+			state.dialogueVisits = getOrZero(npcJson, "dialogue_visits");
+			if (npcJson.has("dialogue_visits_by")
+					&& npcJson.get("dialogue_visits_by").isJsonObject())
+			{
+				for (Map.Entry<String, JsonElement> entry : npcJson
+						.getAsJsonObject("dialogue_visits_by").entrySet())
+				{
+					state.dialogueVisitsBy.put(entry.getKey(), entry.getValue().getAsInt());
+				}
+			}
+			if (npcJson.has("dialogue_topics_done")
+					&& npcJson.get("dialogue_topics_done").isJsonArray())
+			{
+				for (JsonElement element : npcJson.getAsJsonArray("dialogue_topics_done"))
+				{
+					state.dialogueTopicsDone.add(element.getAsString());
+				}
+			}
+			if (npcJson.has("dialogue_opinion_seen")
+					&& npcJson.get("dialogue_opinion_seen").isJsonArray())
+			{
+				for (JsonElement element : npcJson.getAsJsonArray("dialogue_opinion_seen"))
+				{
+					state.dialogueOpinionSeen.add(element.getAsString());
+				}
+			}
 		}
 		town.lootPools.clear();
 		if (json.has("loot_pools"))

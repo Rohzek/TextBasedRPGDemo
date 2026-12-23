@@ -122,7 +122,9 @@ public final class CommandParser
 		case "talk":
 		case "speak":
 		case "chat":
-			return new Command(Type.TALK, stripLeading(rest, "to "), null);
+		case "ask":
+			// Full text kept: 'ask prisoner about home' routes by topic.
+			return new Command(Type.TALK, text, null);
 		case "fight":
 		case "attack":
 		case "kill":

@@ -182,7 +182,9 @@ test("parser: verb synonyms", () => {
 
 test("parser: arguments and use-target splitting", () => {
   assert.strictEqual(CommandParser.parse("pick up the dagger").argument, "the dagger");
-  assert.strictEqual(CommandParser.parse("talk to pilgrim").argument, "pilgrim");
+  assert.strictEqual(CommandParser.parse("talk to pilgrim").argument, "talk to pilgrim");
+  assert.strictEqual(CommandParser.parse("ask pilgrim about home").type, CommandParser.Type.TALK);
+  assert.strictEqual(CommandParser.parse("ask pilgrim about home").argument, "ask pilgrim about home");
   assert.strictEqual(CommandParser.parse("steal from pilgrim").argument, "pilgrim");
   assert.strictEqual(CommandParser.parse("lay on hands 5").argument, "5");
 

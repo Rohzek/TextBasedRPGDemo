@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -76,6 +78,13 @@ public final class NpcRegistry
 		public boolean attacked;
 		public boolean harmed;
 		public int timesMet;
+		/** Generated personality traits (dungeon NPCs); see Dialogue. */
+		public List<String> personality = new ArrayList<>();
+		/** Conversation state: visits, per-character visits, topics, anti-farm keys. */
+		public int dialogueVisits;
+		public Map<String, Integer> dialogueVisitsBy = new LinkedHashMap<>();
+		public List<String> dialogueTopicsDone = new ArrayList<>();
+		public List<String> dialogueOpinionSeen = new ArrayList<>();
 		public String lastSeen = "";
 		public String lastCharacter = "";
 	}
@@ -221,6 +230,8 @@ public final class NpcRegistry
 				Record record = room.toNpcRecord();
 				record.id = newId();
 				record.origin = "dungeon";
+				record.personality = Dialogue.traitsFor(record.id);
+				room.npcPersonality = new ArrayList<>(record.personality);
 				record.timesMet = 1;
 				record.lastCharacter = characterName;
 				room.npcId = record.id;
@@ -287,6 +298,30 @@ public final class NpcRegistry
 			record.attacked |= existing.attacked;
 			record.harmed |= existing.harmed;
 			record.timesMet = Math.max(existing.timesMet, record.timesMet);
+			if (record.personality.isEmpty())
+			{
+				record.personality = new ArrayList<>(existing.personality);
+			}
+			record.dialogueVisits = Math.max(existing.dialogueVisits,
+					record.dialogueVisits);
+			for (Map.Entry<String, Integer> entry : existing.dialogueVisitsBy.entrySet())
+			{
+				record.dialogueVisitsBy.merge(entry.getKey(), entry.getValue(), Math::max);
+			}
+			for (String key : existing.dialogueTopicsDone)
+			{
+				if (!record.dialogueTopicsDone.contains(key))
+				{
+					record.dialogueTopicsDone.add(key);
+				}
+			}
+			for (String key : existing.dialogueOpinionSeen)
+			{
+				if (!record.dialogueOpinionSeen.contains(key))
+				{
+					record.dialogueOpinionSeen.add(key);
+				}
+			}
 			record.alive = record.alive && existing.alive || !room.npcDead;
 			if (room.npcDead)
 			{
@@ -347,6 +382,18 @@ public final class NpcRegistry
 		history.addProperty("harmed", record.harmed);
 		history.addProperty("times_met", record.timesMet);
 		json.add("history", history);
+		json.add("personality", stringArray(record.personality));
+		JsonObject dialogue = new JsonObject();
+		dialogue.addProperty("visits", record.dialogueVisits);
+		JsonObject visitsBy = new JsonObject();
+		for (Map.Entry<String, Integer> entry : record.dialogueVisitsBy.entrySet())
+		{
+			visitsBy.addProperty(entry.getKey(), entry.getValue());
+		}
+		dialogue.add("visits_by", visitsBy);
+		dialogue.add("topics_done", stringArray(record.dialogueTopicsDone));
+		dialogue.add("opinion_seen", stringArray(record.dialogueOpinionSeen));
+		json.add("dialogue", dialogue);
 		json.addProperty("last_seen", record.lastSeen);
 		json.addProperty("last_character", record.lastCharacter);
 		json.addProperty("steal_dc", sheet.stealDc);
@@ -398,6 +445,30 @@ public final class NpcRegistry
 				record.attacked = bool(history, "attacked");
 				record.harmed = bool(history, "harmed");
 				record.timesMet = integer(history, "times_met", 0);
+			}
+			record.personality = stringList(json, "personality");
+			if (json.has("dialogue") && json.get("dialogue").isJsonObject())
+			{
+				JsonObject dialogue = json.getAsJsonObject("dialogue");
+				record.dialogueVisits = integer(dialogue, "visits", 0);
+				if (dialogue.has("visits_by") && dialogue.get("visits_by").isJsonObject())
+				{
+					for (Map.Entry<String, JsonElement> entry : dialogue
+							.getAsJsonObject("visits_by").entrySet())
+					{
+						record.dialogueVisitsBy.put(entry.getKey(),
+								entry.getValue().getAsInt());
+					}
+				}
+				record.dialogueTopicsDone = stringList(dialogue, "topics_done");
+				record.dialogueOpinionSeen = stringList(dialogue, "opinion_seen");
+			}
+			// Older sheets have no personality: derive the same traits
+			// the NPC would have been generated with, from the stable id.
+			if (record.personality.isEmpty() && "dungeon".equals(record.origin)
+					&& record.id != null)
+			{
+				record.personality = Dialogue.traitsFor(record.id);
 			}
 			record.lastSeen = str(json, "last_seen");
 			record.lastCharacter = str(json, "last_character");

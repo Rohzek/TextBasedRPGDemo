@@ -91,6 +91,11 @@ export class Room {
   npcAttacked = false;
   npcHarmed = false;
   npcTimesMet = 0;
+  npcPersonality: string[] = [];
+  npcDialogueVisits = 0;
+  npcDialogueVisitsBy: Map<string, number> = new Map();
+  npcDialogueTopicsDone: string[] = [];
+  npcDialogueOpinionSeen: string[] = [];
   npcLayPool = -1;
   npcSmites = -1;
   npcGreaterSmites = -1;
@@ -139,6 +144,9 @@ export class Room {
     }
     sheet.alignment = this.npcAlignment as string;
     sheet.stealDc = this.npcStealDc;
+    if (this.npcPersonality.length > 0) {
+      sheet.blurb = "Traits: " + this.npcPersonality.join("; ") + ".";
+    }
     return sheet;
   }
 
@@ -176,6 +184,11 @@ export class Room {
     this.npcAttacked = record.attacked;
     this.npcHarmed = record.harmed;
     this.npcTimesMet = record.timesMet;
+    this.npcPersonality = [...record.personality];
+    this.npcDialogueVisits = record.dialogueVisits;
+    this.npcDialogueVisitsBy = new Map(record.dialogueVisitsBy);
+    this.npcDialogueTopicsDone = [...record.dialogueTopicsDone];
+    this.npcDialogueOpinionSeen = [...record.dialogueOpinionSeen];
     this.npcReturning = returning;
     this.npcDead = !record.alive;
     if ("wounded" === this.npcKind) {
@@ -223,6 +236,11 @@ export class Room {
     record.attacked = this.npcAttacked;
     record.harmed = this.npcHarmed;
     record.timesMet = this.npcTimesMet;
+    record.personality = [...this.npcPersonality];
+    record.dialogueVisits = this.npcDialogueVisits;
+    record.dialogueVisitsBy = new Map(this.npcDialogueVisitsBy);
+    record.dialogueTopicsDone = [...this.npcDialogueTopicsDone];
+    record.dialogueOpinionSeen = [...this.npcDialogueOpinionSeen];
     return record;
   }
 

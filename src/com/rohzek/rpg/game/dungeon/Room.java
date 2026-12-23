@@ -97,6 +97,13 @@ public class Room
 	public boolean npcAttacked;
 	public boolean npcHarmed;
 	public int npcTimesMet;
+	/** Generated personality traits + conversation state (registry/run). */
+	public List<String> npcPersonality = new ArrayList<>();
+	public int npcDialogueVisits;
+	public java.util.Map<String, Integer> npcDialogueVisitsBy =
+			new java.util.LinkedHashMap<>();
+	public List<String> npcDialogueTopicsDone = new ArrayList<>();
+	public List<String> npcDialogueOpinionSeen = new ArrayList<>();
 	public int npcLayPool = -1;
 	public int npcSmites = -1;
 	public int npcGreaterSmites = -1;
@@ -149,6 +156,10 @@ public class Room
 		}
 		sheet.alignment = this.npcAlignment;
 		sheet.stealDc = this.npcStealDc;
+		if (!this.npcPersonality.isEmpty())
+		{
+			sheet.blurb = "Traits: " + String.join("; ", this.npcPersonality) + ".";
+		}
 		return sheet;
 	}
 
@@ -189,6 +200,11 @@ public class Room
 		this.npcAttacked = record.attacked;
 		this.npcHarmed = record.harmed;
 		this.npcTimesMet = record.timesMet;
+		this.npcPersonality = new ArrayList<>(record.personality);
+		this.npcDialogueVisits = record.dialogueVisits;
+		this.npcDialogueVisitsBy = new java.util.LinkedHashMap<>(record.dialogueVisitsBy);
+		this.npcDialogueTopicsDone = new ArrayList<>(record.dialogueTopicsDone);
+		this.npcDialogueOpinionSeen = new ArrayList<>(record.dialogueOpinionSeen);
 		this.npcReturning = returning;
 		this.npcDead = !record.alive;
 		if ("wounded".equals(this.npcKind))
@@ -227,6 +243,11 @@ public class Room
 		record.attacked = this.npcAttacked;
 		record.harmed = this.npcHarmed;
 		record.timesMet = this.npcTimesMet;
+		record.personality = new ArrayList<>(this.npcPersonality);
+		record.dialogueVisits = this.npcDialogueVisits;
+		record.dialogueVisitsBy = new java.util.LinkedHashMap<>(this.npcDialogueVisitsBy);
+		record.dialogueTopicsDone = new ArrayList<>(this.npcDialogueTopicsDone);
+		record.dialogueOpinionSeen = new ArrayList<>(this.npcDialogueOpinionSeen);
 		return record;
 	}
 
