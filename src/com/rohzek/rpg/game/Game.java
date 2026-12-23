@@ -143,7 +143,7 @@ public class Game
 		{
 			Typewriter.Type("Saved characters: " + saveNames());
 		}
-		Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
+		printActionOptions("[new / load / manage saves / settings / quit]");
 		while (true)
 		{
 			String input = readLine();
@@ -172,7 +172,7 @@ public class Game
 				{
 					Typewriter.Type("Saved characters: " + saveNames());
 				}
-				Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
+				printActionOptions("[new / load / manage saves / settings / quit]");
 				continue;
 			}
 			if (choice.equals("manage saves") || choice.equals("manage")
@@ -188,7 +188,7 @@ public class Game
 				{
 					Typewriter.Type("Saved characters: " + saveNames());
 				}
-				Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
+				printActionOptions("[new / load / manage saves / settings / quit]");
 				continue;
 			}
 			if (choice.equals("load"))
@@ -245,8 +245,7 @@ public class Game
 					+ (runs.isEmpty() ? "none" : String.join(", ", runs)));
 			Typewriter.Type("Persistent town: " + (storage.townExists() ? "saved" : "not saved yet"));
 			Typewriter.Type("NPC registry (npcs/ sheets): " + storage.npcRegistryCount() + " NPC(s)");
-			Typewriter.Type("[delete character / clear dungeon / reset town / clear npc registry / back]",
-					Style.COMMAND);
+			printActionOptions("[delete character / clear dungeon / reset town / clear npc registry / back]");
 			String input = readLine();
 			if (input == null)
 			{
@@ -584,7 +583,7 @@ public class Game
 				Typewriter.Type("Then resume, when you're ready. [resume / abandon]");
 				continue;
 			}
-			Typewriter.Type("[resume / abandon]");
+			printActionOptions("[resume / abandon]");
 		}
 	}
 
@@ -679,6 +678,72 @@ public class Game
 		return TownMap.byId(this.character.townTile);
 	}
 
+	/** Print an action-options list unless the front end opts out (web buttons). */
+	private void printActionOptions(String options)
+	{
+		if (io.printsActionOptions())
+		{
+			Typewriter.Type(options, Style.COMMAND);
+		}
+	}
+
+	/** Description state for a tile: who/what is here right now. */
+	private Descriptions.TownState townDescriptionState(TownMap.Tile tile)
+	{
+		Town.LootPool pool = town().lootPools.get(tile.id);
+		return new Descriptions.TownState(town().name, tile.id,
+				tile.npc == null ? null : tile.npc.name,
+				tile.npc != null && town().alive(tile.npc),
+				town().lampHere(tile.id), town().lampMood,
+				pool == null ? "none" : pool.isEmpty() ? "empty" : "present",
+				tile.feature);
+	}
+
+	/**
+	 * Context choices for web popups: examinables, the tile NPC
+	 * (and Lamp), unclaimed loot, and known spells. No-op on the
+	 * console (GameIO default).
+	 */
+	private void emitTownContext(TownMap.Tile tile)
+	{
+		List<GameIO.ContextChoice> choices = new ArrayList<>();
+		for (Examine.Target target : townExaminables(tile))
+		{
+			choices.add(new GameIO.ContextChoice("examinable", target.name(),
+					"examine " + target.name().toLowerCase(Locale.ROOT), null));
+		}
+		if (tile.npc != null && town().alive(tile.npc))
+		{
+			choices.add(new GameIO.ContextChoice("npc", tile.npc.fullName(),
+					"talk", Town.opinionLabel(town().opinion(tile.npc))));
+		}
+		if (town().lampHere(tile.id))
+		{
+			choices.add(new GameIO.ContextChoice("npc", TownNpc.LAMP.fullName(),
+					"talk", Town.opinionLabel(town().opinion(TownNpc.LAMP))));
+		}
+		Town.LootPool pool = town().lootPools.get(tile.id);
+		if (pool != null)
+		{
+			for (String item : pool.items)
+			{
+				choices.add(new GameIO.ContextChoice("item", item,
+						"take " + item.toLowerCase(Locale.ROOT), "unclaimed here"));
+			}
+			if (!pool.coins.isEmpty())
+			{
+				choices.add(new GameIO.ContextChoice("item", "coins", "take coins",
+						pool.coins.describe()));
+			}
+		}
+		for (String spell : this.character.knownSpells)
+		{
+			choices.add(new GameIO.ContextChoice("spell", spell,
+					"cast " + spell.toLowerCase(Locale.ROOT), null));
+		}
+		io.setContextChoices(choices);
+	}
+
 	/**
 	 * Describe a town tile at its dynamic-text tier: first visit at
 	 * base speed, repeat visits faster, looked-around/examined
@@ -719,10 +784,13 @@ public class Game
 				+ this.character.name + " HP: " + this.character.health.current + "/"
 				+ this.character.health.max);
 		Typewriter.Type("\n=== " + tile.name + " -- " + town.name + " ===", Style.TITLE);
-		Typewriter.Type(tile.describe(town()));
+		Descriptions.TownState descriptionState = townDescriptionState(tile);
+		Typewriter.Type(tile.describe(town()) + " "
+				+ Descriptions.townConcise(descriptionState));
 		if (full || this.character.lookedTiles.contains(tile.id))
 		{
-			Typewriter.Type(tile.describeLook(town()));
+			Typewriter.Type(tile.describeLook(town()) + " "
+					+ Descriptions.townLook(descriptionState));
 			if (tile.id.equals("graveyard") && town().newestMemorial() != null)
 			{
 				Typewriter.Type("The newest stone is fresh: "
@@ -772,10 +840,18 @@ public class Game
 			exits.add(exit.getKey().label + " to " + exit.getValue().name
 					+ (enteredFrom == exit.getKey() ? " (back)" : ""));
 		}
-		Typewriter.Type("Exits: " + String.join(", ", exits) + ".", Style.EXIT);
-		Typewriter.Type(this.character.name + " -- HP " + this.character.health.current + "/"
-				+ this.character.health.max + ", AC " + this.character.recalculateAC()
-				+ ", purse " + Money.describe(this.character.inventory));
+		// Exits in chat only when the map is hidden; the map panel /
+		// ASCII map carries them otherwise.
+		if (!Settings.showMap)
+		{
+			Typewriter.Type("Exits: " + String.join(", ", exits) + ".", Style.EXIT);
+		}
+		if (io.printsCharacterHeader())
+		{
+			Typewriter.Type(this.character.name + " -- HP " + this.character.health.current + "/"
+					+ this.character.health.max + ", AC " + this.character.recalculateAC()
+					+ ", purse " + Money.describe(this.character.inventory));
+		}
 		List<String> actions = new ArrayList<>();
 		actions.add("walk <direction>");
 		if (enteredFrom != null)
@@ -854,8 +930,9 @@ public class Game
 		actions.add("inventory");
 		actions.add("character");
 		actions.add("save and quit");
-		Typewriter.Type("[" + String.join(" / ", actions) + "]", Style.COMMAND);
+		printActionOptions("[" + String.join(" / ", actions) + "]");
 		printTownMapIfShown();
+		emitTownContext(tile);
 	}
 
 	/** ASCII discovered-places map under the scene, while show_map is on. */
@@ -881,10 +958,13 @@ public class Game
 				+ " -- " + this.character.name + " HP: " + this.character.health.current
 				+ "/" + this.character.health.max);
 		Typewriter.Type("\n=== " + tile.name + " -- " + town().name + " ===", Style.TITLE);
-		Typewriter.Type(tile.describe(town()));
+		Descriptions.TownState descriptionState = townDescriptionState(tile);
+		Typewriter.Type(tile.describe(town()) + " "
+				+ Descriptions.townConcise(descriptionState));
 		if (full || this.character.lookedTiles.contains(tile.id))
 		{
-			Typewriter.Type(tile.describeLook(town()));
+			Typewriter.Type(tile.describeLook(town()) + " "
+					+ Descriptions.townLook(descriptionState));
 		}
 		Typewriter.TypeInstant("Stored in the chest: "
 				+ (town().innStorage.isEmpty() ? "nothing yet"
@@ -897,16 +977,39 @@ public class Game
 		Typewriter.TypeInstant("In your pack: "
 				+ (pack.isEmpty() ? "nothing" : String.join(", ", pack)) + ".",
 				Style.ITEM);
-		Typewriter.Type("Exits: south to Erika's Inn (downstairs, the way back).",
-				Style.EXIT);
-		Typewriter.Type(this.character.name + " -- HP " + this.character.health.current
-				+ "/" + this.character.health.max + ", AC "
-				+ this.character.recalculateAC() + ", purse "
-				+ Money.describe(this.character.inventory));
-		Typewriter.Type("[store <item> / retrieve <item> / inventory / equip / rest / "
-				+ "look around / examine <thing> / back / save and quit]",
-				Style.COMMAND);
+		if (!Settings.showMap)
+		{
+			Typewriter.Type("Exits: south to Erika's Inn (downstairs, the way back).",
+					Style.EXIT);
+		}
+		if (io.printsCharacterHeader())
+		{
+			Typewriter.Type(this.character.name + " -- HP " + this.character.health.current
+					+ "/" + this.character.health.max + ", AC "
+					+ this.character.recalculateAC() + ", purse "
+					+ Money.describe(this.character.inventory));
+		}
+		printActionOptions("[store <item> / retrieve <item> / inventory / equip / rest / "
+				+ "look around / examine <thing> / back / save and quit]");
 		printTownMapIfShown();
+		// Context: examinables plus chest/pack items for popups.
+		List<GameIO.ContextChoice> choices = new ArrayList<>();
+		for (Examine.Target target : townExaminables(tile))
+		{
+			choices.add(new GameIO.ContextChoice("examinable", target.name(),
+					"examine " + target.name().toLowerCase(Locale.ROOT), null));
+		}
+		for (String stored : town().innStorage)
+		{
+			choices.add(new GameIO.ContextChoice("item", stored,
+					"retrieve " + stored.toLowerCase(Locale.ROOT), "in the chest"));
+		}
+		for (Item item : this.character.inventory.items)
+		{
+			choices.add(new GameIO.ContextChoice("item", item.name,
+					"store " + item.name.toLowerCase(Locale.ROOT), "in your pack"));
+		}
+		io.setContextChoices(choices);
 	}
 
 
@@ -939,7 +1042,9 @@ public class Game
 		switch (result.kind())
 		{
 		case FOUND -> {
-			Typewriter.Type("\n" + result.target().text());
+			Typewriter.Type("\n" + result.target().text()
+					+ Descriptions.examineDetail(town().name + "|" + tile.id,
+							result.target().name(), result.target().text()));
 			// Examining something makes the tile familiar:
 			// its description types fastest from now on.
 			if (!this.character.examinedTiles.contains(tile.id))
@@ -2555,7 +2660,7 @@ public class Game
 				Typewriter.TypeInstant("In your pack (Rose buys): " + String.join(", ", sellable),
 						Style.ITEM);
 			}
-			Typewriter.Type("[buy <name or number> / sell <name> / talk / leave]", Style.COMMAND);
+			printActionOptions("[buy <name or number> / sell <name> / talk / leave]");
 			String input = readLine();
 			if (input == null)
 			{
@@ -2710,11 +2815,11 @@ public class Game
 								Town.BANK_ACCOUNT_FEE_COPPER))
 						+ ", once, ever -- it outlives characters.", Style.PRICE);
 			}
-			Typewriter.Type(town().bankAccountOpen
+			printActionOptions(town().bankAccountOpen
 					? "[deposit <coins|all> / withdraw <coins|all> / convert all / "
 							+ "convert <coins> to <unit> / talk / leave]"
 					: "[open account / convert all / convert <coins> to <unit> / "
-							+ "talk / leave]", Style.COMMAND);
+							+ "talk / leave]");
 			String input = readLine();
 			if (input == null)
 			{
@@ -2996,10 +3101,9 @@ public class Game
 			}
 			Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
-			Typewriter.Type(this.character.innRoomAccess
+			printActionOptions(this.character.innRoomAccess
 					? "[enter room / rest / talk / leave]"
-					: "[enter room / rent room / rest / talk / leave]",
-					Style.COMMAND);
+					: "[enter room / rent room / rest / talk / leave]");
 			String input = readLine();
 			if (input == null)
 			{
@@ -3416,7 +3520,7 @@ public class Game
 					: String.join(", ", this.character.knownSpells)), Style.COMMAND);
 			Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
-			Typewriter.Type("[learn <spell> / talk / leave]", Style.COMMAND);
+			printActionOptions("[learn <spell> / talk / leave]");
 			String input = readLine();
 			if (input == null)
 			{
@@ -3534,7 +3638,7 @@ public class Game
 					+ Money.describeCopper(perHp * Math.max(0, missing)) + ").", Style.HEALING);
 			Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
-			Typewriter.Type("[heal / heal <hp> / talk / leave]", Style.COMMAND);
+			printActionOptions("[heal / heal <hp> / talk / leave]");
 			String input = readLine();
 			if (input == null)
 			{
@@ -3616,8 +3720,7 @@ public class Game
 		while (true)
 		{
 			Exploration.printInventory(this.character);
-			Typewriter.Type("[equip <item> / equip <item> off hand / unequip <item> / back]",
-					Style.COMMAND);
+			printActionOptions("[equip <item> / equip <item> off hand / unequip <item> / back]");
 			String input = readLine();
 			if (input == null)
 			{
@@ -3847,7 +3950,7 @@ public class Game
 			Typewriter.Type("\nCharacter Information:");
 			Typewriter.Type(this.character.toString());
 			Typewriter.Type("\nStart game with this character?");
-			Typewriter.Type("[yes/no]");
+			printActionOptions("[yes/no]");
 			String accept = readLine();
 			if (accept == null)
 			{

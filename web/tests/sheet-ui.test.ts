@@ -48,7 +48,7 @@ describe("collapseActions", () => {
 		assert.deepEqual(buttons, [
 			{ label: "north", command: "north" },
 			{ label: "talk", command: "talk" },
-			{ label: "inventory / equip", command: "equip" },
+			{ label: "inventory", command: "equip" },
 			{ label: "save and quit", command: "save and quit" },
 		]);
 	});
@@ -59,7 +59,7 @@ describe("collapseActions", () => {
 		]);
 		assert.deepEqual(
 			buttons.map((b) => b.label),
-			["back", "look around", "inventory / equip", "rest", "save and quit"],
+			["back", "look around", "inventory", "rest", "save and quit"],
 		);
 		assert.equal(buttons[2].command, "equip");
 	});
@@ -70,7 +70,7 @@ describe("collapseActions", () => {
 		]);
 		assert.deepEqual(
 			buttons.map((b) => b.label),
-			["north", "look around", "inventory / equip", "help", "save", "quit"],
+			["north", "look around", "inventory", "help", "save", "quit"],
 		);
 		assert.equal(buttons[2].command, "equip");
 	});

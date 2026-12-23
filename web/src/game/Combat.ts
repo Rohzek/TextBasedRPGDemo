@@ -5,7 +5,8 @@ import { ItemPotion } from "./items/ItemPotion.js";
 import { Items } from "./items/Items.js";
 import type { Weapon } from "./items/Weapon.js";
 import { Spells } from "./magic/Spells.js";
-import type { GameIO } from "../util/GameIO.js";
+import type { ContextChoice, GameIO } from "../util/GameIO.js";
+import { printsActionOptions } from "../util/GameIO.js";
 import { Style } from "../util/Style.js";
 import { Rng } from "../util/Rng.js";
 import { Typewriter } from "../util/Typewriter.js";
@@ -265,7 +266,20 @@ export class Combat
 			}
 			options += ", Run]";
 			actions.push("run");
-			await Typewriter.Type(options);
+			if (printsActionOptions(this.io)) {
+				await Typewriter.Type(options);
+			} else if (this.character.isPaladin()
+				&& (this.character.layOnHandsRemaining() > 0
+					|| this.character.smiteRemaining() > 0
+					|| this.character.greaterSmiteRemaining() > 0)) {
+				// Buttons carry the options; keep the pool counts the
+				// bracketed list used to show (combat status).
+				await Typewriter.Type("Lay on Hands pool "
+					+ this.character.layOnHandsRemaining() + ", Smite "
+					+ this.character.smiteRemaining() + " uses, "
+					+ this.character.greaterSmiteRemaining() + " greater.");
+			}
+			this.emitHealContext();
 			this.io.setActions?.(actions);
 			this.io.setClickableItems?.("", null);
 			const rawInput = await this.io.readLine();
@@ -280,9 +294,12 @@ export class Combat
 				await this.Attack();
 				return true;
 			}
-			if (playerInput === "heal" || playerInput === "h")
+			if (playerInput === "heal" || playerInput === "h"
+				|| playerInput.startsWith("heal ")
+				|| playerInput.startsWith("drink "))
 			{
-				if (await this.Heal())
+				const named = playerInput.replace(/^(heal|drink)\s+/, "").trim();
+				if (await this.Heal(named === "heal" || named === "h" ? "" : named))
 				{
 					return true;
 				}
@@ -645,8 +662,96 @@ export class Combat
 		}
 	}
 
-	/** Returns false when there's no healing potion to drink. */
-	private async Heal(): Promise<boolean>
+	/**
+	 * Healing choices for the web heal popup, emitted every player
+	 * turn: each health potion owned (grouped, with its heal dice),
+	 * Lay on Hands with the pool remaining, and known healing spells
+	 * with their dice and slots left (greyed when out of slots).
+	 * Commands are the exact typed equivalents: "heal <potion>",
+	 * "lay on hands", "cast <spell>". With nothing available, one
+	 * disabled placeholder carries the reason so the heal button can
+	 * grey out with it instead of wasting a turn.
+	 */
+	private emitHealContext(): void
+	{
+		const choices: ContextChoice[] = [];
+		if (this.combatTestMode)
+		{
+			choices.push({ kind: "item",
+				label: Items.LESSER_POTION_OF_HEALING.name,
+				command: "heal " + Items.LESSER_POTION_OF_HEALING.name.toLowerCase(),
+				detail: "heals " + Items.LESSER_POTION_OF_HEALING.level.getValue()
+					+ " HP \u00b7 combat-test supply" });
+		}
+		else
+		{
+			const owned = new Map<string, { potion: ItemPotion; count: number }>();
+			for (const item of this.character.inventory.items)
+			{
+				if (item instanceof ItemPotion
+					&& item.type === ItemPotion.PotionType.HEALTH_POTION)
+				{
+					const entry = owned.get(item.name) ?? { potion: item, count: 0 };
+					entry.count++;
+					owned.set(item.name, entry);
+				}
+			}
+			for (const { potion, count } of owned.values())
+			{
+				choices.push({ kind: "item",
+					label: count > 1 ? potion.name + " \u00d7" + count : potion.name,
+					command: "heal " + potion.name.toLowerCase(),
+					detail: "heals " + potion.level.getValue() + " HP \u00b7 "
+						+ count + " owned" });
+			}
+		}
+		if (this.character.isPaladin() && this.character.layOnHandsRemaining() > 0)
+		{
+			choices.push({ kind: "spell", label: "Lay on Hands",
+				command: "lay on hands",
+				detail: "pool " + this.character.layOnHandsRemaining()
+					+ " HP remaining" });
+		}
+		for (const known of this.character.knownSpells)
+		{
+			const spell = Spells.byName(known);
+			if (spell === null || spell === undefined
+				|| spell.kind() !== Spells.Kind.HEAL)
+			{
+				continue;
+			}
+			const level = spell.level();
+			const slots = level === 0 ? Number.POSITIVE_INFINITY
+				: this.character.slotsRemaining(level);
+			const mod = this.character.castingMod();
+			choices.push({ kind: "spell", label: spell.name(),
+				command: "cast " + spell.name().toLowerCase(),
+				detail: "heals " + spell.dice()
+					+ (mod !== 0 ? (mod > 0 ? "+" : "") + mod : "")
+					+ " HP \u00b7 level " + level + " \u00b7 "
+					+ (level === 0 ? "cantrip"
+						: slots + (slots === 1 ? " slot" : " slots") + " left"),
+				disabled: slots <= 0,
+				disabledReason: slots <= 0
+					? "No level " + level + " slots left" : undefined });
+		}
+		if (!choices.some(choice => choice.disabled !== true))
+		{
+			choices.push({ kind: "item", label: "No healing available",
+				command: "heal",
+				detail: "No potions or healing magic available",
+				disabled: true,
+				disabledReason: "No potions or healing magic available" });
+		}
+		this.io.setContextChoices?.(choices);
+	}
+
+	/**
+	 * Drink a healing potion: bare "heal" takes the weakest, "heal
+	 * <potion name>" (the heal popup's exact command) the named one.
+	 * Returns false when there's no such potion to drink.
+	 */
+	private async Heal(named: string = ""): Promise<boolean>
 	{
 		if (this.combatTestMode)
 		{
@@ -655,10 +760,13 @@ export class Combat
 			await Typewriter.Type("\nYou have " + this.character.health.current + " HP left.");
 			return true;
 		}
-		const potion = this.weakestHealingPotion();
+		const potion = named === "" ? this.weakestHealingPotion()
+			: this.namedHealingPotion(named);
 		if (potion === null)
 		{
-			await Typewriter.Type("\nYou have no healing potion to drink!", Style.WARNING);
+			await Typewriter.Type(named === ""
+				? "\nYou have no healing potion to drink!"
+				: "\nYou have no " + named + " to drink!", Style.WARNING);
 			return false;
 		}
 		const index = this.character.inventory.items.indexOf(potion);
@@ -723,6 +831,31 @@ export class Combat
 			+ this.character.layOnHandsRemaining() + ")", Style.HEALING);
 		await Typewriter.Type("You have " + this.character.health.current + " HP left.");
 		return true;
+	}
+
+	/** Weakest owned health potion whose name matches (exact, then partial). */
+	private namedHealingPotion(named: string): ItemPotion | null
+	{
+		let partial: ItemPotion | null = null;
+		for (const item of this.character.inventory.items)
+		{
+			if (item instanceof ItemPotion
+				&& item.type === ItemPotion.PotionType.HEALTH_POTION)
+			{
+				if (item.name.toLowerCase() === named)
+				{
+					return item;
+				}
+				if (item.name.toLowerCase().includes(named)
+					&& (partial === null
+						|| potionLevelOrdinal(item.level)
+							< potionLevelOrdinal(partial.level)))
+				{
+					partial = item;
+				}
+			}
+		}
+		return partial;
 	}
 
 	/** Weakest healing potion in the backpack, so big ones are saved for later. */

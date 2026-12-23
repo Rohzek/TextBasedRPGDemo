@@ -1,6 +1,9 @@
 import { RPGGame } from "../../RPGGame.js";
 import { DynamicText } from "../../util/DynamicText.js";
-import { GameIO } from "../../util/GameIO.js";
+import { GameIO, printsActionOptions } from "../../util/GameIO.js";
+import type { ContextChoice } from "../../util/GameIO.js";
+import { Descriptions } from "../Descriptions.js";
+import type { DungeonDescriptionState } from "../Descriptions.js";
 import { JavaRandom } from "../../util/JavaRandom.js";
 import { Rng } from "../../util/Rng.js";
 import { Style } from "../../util/Style.js";
@@ -378,6 +381,55 @@ export class Exploration {
    * at base speed, re-descriptions/revisits faster, looked-around
    * or examined rooms fastest. Per run, in the .run save.
    */
+  /** Description state for a room: who/what is here right now. */
+  private dungeonDescriptionState(room: Room): DungeonDescriptionState {
+    return {
+      keyText: room.description + "|" + room.lookDescription,
+      floor: this.dungeonField.floor,
+      roomId: room.id,
+      kind: room.kind,
+      feature: room.feature,
+      featureResolved: room.featureResolved,
+      enemyAlive: room.hasLiveEnemy(),
+      boss: room.boss,
+      bossDefeated: this.bossDefeatedField,
+      mimic: room.mimic,
+      npcKind: room.npcKind,
+      npcPresent: room.npcPresent(),
+      lootPresent: room.lootItems.length > 0 || !room.lootCoins.isEmpty(),
+      searched: room.searched,
+    };
+  }
+
+  /**
+   * Context choices for UI popups: examinables, the room NPC,
+   * visible loot, and known spells.
+   */
+  private emitRoomContext(room: Room): void {
+    const choices: ContextChoice[] = [];
+    for (const target of this.roomExaminables(room)) {
+      choices.push({ kind: "examinable", label: target.name(),
+        command: "examine " + target.name().toLowerCase() });
+    }
+    if (room.npcPresent()) {
+      choices.push({ kind: "npc", label: room.npcName as string,
+        command: "talk", detail: room.npcKind ?? undefined });
+    }
+    for (const item of room.lootItems) {
+      choices.push({ kind: "item", label: item,
+        command: "take " + item.toLowerCase(), detail: "lying in the open" });
+    }
+    if (!room.lootCoins.isEmpty()) {
+      choices.push({ kind: "item", label: "coins", command: "take coins",
+        detail: room.lootCoins.describe() });
+    }
+    for (const spell of this.character.knownSpells) {
+      choices.push({ kind: "spell", label: spell,
+        command: "cast " + spell.toLowerCase() });
+    }
+    this.io.setContextChoices?.(choices);
+  }
+
   private async describeRoom(room: Room, full: boolean): Promise<void> {
     const tier = DynamicText.roomTier(room.descriptionsShown, room.lookedAround, room.examined);
     room.descriptionsShown++;
@@ -403,9 +455,13 @@ export class Exploration {
         this.character.health.max,
     );
     await Typewriter.Type("\n-- Floor " + this.dungeonField.floor + " --", Style.TITLE);
-    await Typewriter.Type(room.description);
+    const descriptionState = this.dungeonDescriptionState(room);
+    const entry = Descriptions.dungeonEntryOverride(descriptionState);
+    await Typewriter.Type((entry ?? room.description) + " "
+      + Descriptions.dungeonConcise(descriptionState));
     if (room.lookedAround && room.lookDescription != null && room.lookDescription.trim() !== "") {
-      await Typewriter.Type(room.lookDescription);
+      await Typewriter.Type(room.lookDescription + " "
+        + Descriptions.dungeonLook(descriptionState));
     }
     if (this.enteredFromField != null && room.exits.has(this.enteredFromField)) {
       await Typewriter.Type(
@@ -462,10 +518,17 @@ export class Exploration {
         exits.push(direction.label + (direction === this.enteredFromField ? " (back)" : ""));
       }
     }
-    await Typewriter.Type("Exits: " + exits.join(", ") + ".", Style.EXIT);
+    // Exits in chat only when the map is hidden; the map panel
+    // carries them otherwise.
+    if (!Settings.showMap) {
+      await Typewriter.Type("Exits: " + exits.join(", ") + ".", Style.EXIT);
+    }
     if (full) {
-      await Typewriter.Type("Actions: " + this.actionList(room), Style.COMMAND);
+      if (printsActionOptions(this.io)) {
+        await Typewriter.Type("Actions: " + this.actionList(room), Style.COMMAND);
+      }
       this.setActionButtons(room);
+      this.emitRoomContext(room);
     }
   }
 
@@ -496,11 +559,15 @@ export class Exploration {
         Style.XP,
       );
     }
+    const descriptionState = this.dungeonDescriptionState(room);
     if (room.lookDescription != null && room.lookDescription.trim() !== "") {
-      await Typewriter.Type(room.lookDescription);
+      await Typewriter.Type(room.lookDescription + " "
+        + Descriptions.dungeonLook(descriptionState));
     } else {
       // Run saves from before look descriptions existed.
-      await Typewriter.Type(room.description);
+      const entry = Descriptions.dungeonEntryOverride(descriptionState);
+      await Typewriter.Type((entry ?? room.description) + " "
+        + Descriptions.dungeonLook(descriptionState));
     }
     if (room.hasLiveEnemy() && !room.mimic) {
       const weapon =
@@ -549,9 +616,8 @@ export class Exploration {
     }
   }
 
-  /** "examine X": feature, enemy, NPC, loot, exits, scenery. */
-  private async examine(room: Room, query: string): Promise<void> {
-    const q = Examine.normalize(query.startsWith("at ") ? query.substring(3) : query);
+  /** Everything examinable in a room, dynamic bits current. */
+  private roomExaminables(room: Room): Examine.Target[] {
     const targets: Examine.Target[] = [];
     if (room.feature != null) {
       targets.push(
@@ -644,10 +710,21 @@ export class Exploration {
           : "Old stone, older damp. 'search' might turn something up.",
       ),
     );
+    return targets;
+  }
+
+  /** "examine X": feature, enemy, NPC, loot, exits, scenery. */
+  private async examine(room: Room, query: string): Promise<void> {
+    const q = Examine.normalize(query.startsWith("at ") ? query.substring(3) : query);
+    const targets = this.roomExaminables(room);
     const result = Examine.match(targets, q);
     switch (result.kind()) {
       case Examine.Kind.FOUND: {
-        await Typewriter.Type("\n" + (result.target() as Examine.Target).text());
+        await Typewriter.Type("\n" + (result.target() as Examine.Target).text()
+          + Descriptions.examineDetail(
+            this.dungeonField.floor + "|" + room.id + "|" + room.description,
+            (result.target() as Examine.Target).name(),
+            (result.target() as Examine.Target).text()));
         // Examining something makes the room familiar:
         // its description types fastest from now on.
         room.examined = true;
@@ -1001,7 +1078,9 @@ export class Exploration {
       await Typewriter.Type(
         "\nThe boss is dead. The way deeper yawns open, and the way out is yours.",
       );
-      await Typewriter.Type("[descend / leave / stay and explore]", Style.COMMAND);
+      if (printsActionOptions(this.io)) {
+        await Typewriter.Type("[descend / leave / stay and explore]", Style.COMMAND);
+      }
       this.io.setActions?.(["descend", "leave", "stay and explore"]);
       this.io.setClickableItems?.("", null);
       this.emitMap();
@@ -2150,10 +2229,9 @@ export class Exploration {
       while (true) {
         this.io.setCharacterSnapshot?.(characterSnapshot(this.character));
         await Exploration.printInventory(this.character);
-        await Typewriter.Type(
-          "[equip <item> / equip <item> off hand / unequip <item> / back]",
-          Style.COMMAND,
-        );
+        if (printsActionOptions(this.io)) {
+          await Typewriter.Type("[equip <item> / equip <item> off hand / unequip <item> / back]", Style.COMMAND);
+        }
         this.io.setActions?.(["back"]);
         const gearItems: { label: string; detail: string; command: string }[] = [];
         for (const item of this.character.inventory.items) {

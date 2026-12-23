@@ -65,6 +65,7 @@ function toneFor(state: SyncState): SyncStatusTone {
 	switch (state) {
 		case "syncing": case "pending": return "syncing";
 		case "synced": return "ok";
+		case "guest": return "guest";
 		case "conflict": return "conflict";
 		case "offline": case "unavailable": case "error": return "error";
 		default: return "idle";

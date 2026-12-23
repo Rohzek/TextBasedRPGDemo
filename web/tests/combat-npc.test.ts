@@ -202,7 +202,8 @@ test("seeded combat: scripted attacks win, transcript is deterministic", async (
 	assert.equal(first.outcome, Combat.Outcome.VICTORY);
 	const text = first.io.transcript();
 	assert.match(text, /Rolling for Testa's initiative\./);
-	assert.match(text, /\[Attack, Heal, Run\]/);
+	// Web chat drops the bracketed action list; buttons carry it.
+	assert.doesNotMatch(text, /\[Attack, Heal, Run\]/);
 	assert.match(text, /Enemy has died\./);
 	assert.match(text, /Gained 10 XP\./);
 	assert.match(text, /Found 3 gold!/);

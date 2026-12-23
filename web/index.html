@@ -9,18 +9,28 @@
 	<link rel="stylesheet" href="rpg.css">
 	<script src="rpg.js" defer></script>
 </head>
-<body>
+<body data-screen="title">
 	<header id="toolbar">
 		<span class="game-name">RPG</span>
+		<!-- Fixed top-bar trio (ui/TerminalIO.ts): always present in
+		     this order/position, disabled when not valid here. -->
+		<span id="game-controls">
+			<button type="button" class="toolbar-button sheet-button" id="sheet-button" disabled>Sheet</button>
+			<button type="button" class="toolbar-button inventory-button" id="inventory-button" disabled>inventory</button>
+			<button type="button" class="toolbar-button save-quit-button" id="save-quit-button" disabled>save &amp; quit</button>
+		</span>
+		<!-- Tiny in-game sync failure dot (ui/SyncUI.ts): hidden
+		     unless sync is failing; full text shows at the title. -->
+		<span id="sync-error-dot" role="status" hidden></span>
 		<span id="seed-display" hidden>seed: <span class="seed-value" id="seed-value"></span></span>
 		<button type="button" class="toolbar-button" id="copy-seed-link" hidden>Copy seed link</button>
 		<!-- Account-sync hooks (ui/SyncUI.ts): status text + a slot for
-		     the sync worker's own button(s). Export/import stay put. -->
+		     the sync worker's own button(s). Sync text and
+		     export/import show only at the main menu/title. -->
 		<span id="sync-area">
 			<span id="sync-status" role="status" aria-live="polite" hidden></span>
 			<span id="sync-actions"></span>
 		</span>
-		<button type="button" class="toolbar-button sheet-button" id="sheet-button" hidden>Sheet</button>
 		<button type="button" class="toolbar-button" id="export-saves">Export saves</button>
 		<button type="button" class="toolbar-button" id="import-saves">Import saves</button>
 		<input type="file" id="import-file" accept="application/json,.json" class="visually-hidden" aria-label="Choose a save bundle file to import">
@@ -34,7 +44,12 @@
 
 	<section id="clickable-panel" aria-label="Choose an item" hidden></section>
 
-	<nav id="actions" aria-label="Suggested actions" hidden></nav>
+	<nav id="actions" aria-label="Suggested actions"></nav>
+
+	<!-- Direction pad (ui/TerminalIO.ts + ui/ActionLayout.ts): always
+	     present in the right rail (bottom-right on phones), greyed
+	     when movement is not valid; it never moves. -->
+	<nav id="direction-pad" aria-label="Directions"></nav>
 
 	<form id="input-form" autocomplete="off">
 		<label class="visually-hidden" for="command-input">Type a command</label>
@@ -46,6 +61,7 @@
 	</form>
 
 	<div id="sheet-modal-root"></div>
+	<div id="popup-root"></div>
 
 	<noscript>
 		<p>This game is a text RPG that runs entirely in your browser; it needs JavaScript enabled to play.</p>

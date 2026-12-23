@@ -27,10 +27,13 @@ import { TownNpc } from "./town/TownNpc.js";
 import { characterSnapshot } from "./CharacterSnapshot.js";
 import type { CharacterSnapshot } from "./CharacterSnapshot.js";
 import { Combat } from "./Combat.js";
+import { Descriptions } from "./Descriptions.js";
+import type { TownDescriptionState } from "./Descriptions.js";
 import { Examine } from "./Examine.js";
 import { SettingsMenu } from "./SettingsMenu.js";
 import { DynamicText } from "../util/DynamicText.js";
-import type { ClickableItem, GameIO } from "../util/GameIO.js";
+import type { ClickableItem, ContextChoice, GameIO } from "../util/GameIO.js";
+import { printsActionOptions, printsCharacterHeader } from "../util/GameIO.js";
 import { Settings } from "../util/Settings.js";
 import { MapView } from "./MapView.js";
 import { Rng } from "../util/Rng.js";
@@ -96,6 +99,87 @@ export class Game {
 		this.io.setActions?.(actions);
 	}
 
+	/**
+	 * Print an action-options list in chat only if the front end
+	 * asks for it (web default: buttons carry the list instead;
+	 * setActions still receives it). Typed "help" always lists.
+	 */
+	private async printActionOptions(options: string): Promise<void> {
+		if (printsActionOptions(this.io)) {
+			await Typewriter.Type(options, Style.COMMAND);
+		}
+	}
+
+	/** Description state for a tile: who/what is here right now. */
+	private townDescriptionState(tile: TownMap.Tile): TownDescriptionState {
+		const pool = this.town().lootPools.get(tile.id) ?? null;
+		return {
+			townName: this.town().name,
+			tileId: tile.id,
+			npcName: tile.npc == null ? null : tile.npc.name,
+			npcAlive: tile.npc != null && this.town().alive(tile.npc),
+			lampHere: this.town().lampHere(tile.id),
+			lampMood: this.town().lampMood,
+			lootState: pool == null ? "none" : pool.isEmpty() ? "empty" : "present",
+			feature: tile.feature,
+		};
+	}
+
+	/**
+	 * Context choices for UI popups: examinables, the tile NPC
+	 * (and Lamp), unclaimed loot, and known spells.
+	 */
+	private emitTownContext(tile: TownMap.Tile): void {
+		const choices: ContextChoice[] = [];
+		for (const target of this.townExaminables(tile)) {
+			choices.push({ kind: "examinable", label: target.name(),
+				command: "examine " + target.name().toLowerCase() });
+		}
+		if (tile.npc != null && this.town().alive(tile.npc)) {
+			choices.push({ kind: "npc", label: tile.npc.fullName(), command: "talk",
+				detail: Town.opinionLabel(this.town().opinion(tile.npc)) });
+		}
+		if (this.town().lampHere(tile.id)) {
+			choices.push({ kind: "npc", label: TownNpc.LAMP.fullName(), command: "talk",
+				detail: Town.opinionLabel(this.town().opinion(TownNpc.LAMP)) });
+		}
+		const pool = this.town().lootPools.get(tile.id) ?? null;
+		if (pool != null) {
+			for (const item of pool.items) {
+				choices.push({ kind: "item", label: item,
+					command: "take " + item.toLowerCase(), detail: "unclaimed here" });
+			}
+			if (!pool.coins.isEmpty()) {
+				choices.push({ kind: "item", label: "coins", command: "take coins",
+					detail: pool.coins.describe() });
+			}
+		}
+		for (const spell of this.character.knownSpells) {
+			choices.push({ kind: "spell", label: spell,
+				command: "cast " + spell.toLowerCase() });
+		}
+		this.io.setContextChoices?.(choices);
+	}
+
+	/**
+	 * Service-screen context choices: the keeper NPC plus the
+	 * screen's clickable items/spells (same typed commands).
+	 */
+	private emitServiceContext(npc: TownNpc | null, items: ClickableItem[]): void {
+		const choices: ContextChoice[] = [];
+		if (npc != null && this.town().alive(npc)) {
+			choices.push({ kind: "npc", label: npc.fullName(), command: "talk",
+				detail: Town.opinionLabel(this.town().opinion(npc)) });
+		}
+		for (const item of items) {
+			choices.push({
+				kind: item.command.startsWith("learn ") ? "spell" : "item",
+				label: item.label, command: item.command, detail: item.detail,
+			});
+		}
+		this.io.setContextChoices?.(choices);
+	}
+
 	/** Clickable item list for the current context (null clears). */
 	private setClickable(title: string, items: ClickableItem[] | null): void {
 		this.io.setClickableItems?.(title, items);
@@ -125,6 +209,7 @@ export class Game {
 		this.io.setMap?.(null);
 		this.io.setClickableItems?.("", null);
 		this.io.setCharacterSnapshot?.(null);
+		this.io.setContextChoices?.(null);
 	}
 
 	private async readLine(): Promise<string | null> {
@@ -212,7 +297,7 @@ export class Game {
 		{
 			await Typewriter.Type("Saved characters: " + this.saveNames());
 		}
-		await Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
+		await this.printActionOptions("[new / load / manage saves / settings / quit]");
 		this.setActions(["new", "load", "manage saves", "settings", "quit"]);
 		while (true)
 		{
@@ -244,7 +329,7 @@ export class Game {
 				{
 					await Typewriter.Type("Saved characters: " + this.saveNames());
 				}
-				await Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
+				await this.printActionOptions("[new / load / manage saves / settings / quit]");
 		this.setActions(["new", "load", "manage saves", "settings", "quit"]);
 				continue;
 			}
@@ -261,7 +346,7 @@ export class Game {
 				{
 					await Typewriter.Type("Saved characters: " + this.saveNames());
 				}
-				await Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
+				await this.printActionOptions("[new / load / manage saves / settings / quit]");
 		this.setActions(["new", "load", "manage saves", "settings", "quit"]);
 				continue;
 			}
@@ -319,8 +404,7 @@ export class Game {
 					+ (runs.length === 0 ? "none" : runs.join(", ")));
 			await Typewriter.Type("Persistent town: " + (storage.townExists() ? "saved" : "not saved yet"));
 			await Typewriter.Type("NPC registry (npcs/ sheets): " + storage.npcRegistryCount() + " NPC(s)");
-			await Typewriter.Type("[delete character / clear dungeon / reset town / clear npc registry / back]",
-					Style.COMMAND);
+			await this.printActionOptions("[delete character / clear dungeon / reset town / clear npc registry / back]");
 			this.setActions(["delete character", "clear dungeon", "reset town", "clear npc registry", "back"]);
 			let input: string | null = await this.readLine();
 			if (input === null)
@@ -654,7 +738,7 @@ export class Game {
 				await Typewriter.Type("Then resume, when you're ready. [resume / abandon]");
 				continue;
 			}
-			await Typewriter.Type("[resume / abandon]");
+			await this.printActionOptions("[resume / abandon]");
 			this.setActions(["resume", "abandon"]);
 		}
 	}
@@ -782,10 +866,13 @@ export class Game {
 				+ this.character.name + " HP: " + this.character.health.current + "/"
 				+ this.character.health.max);
 		await Typewriter.Type("\n=== " + tile.name + " -- " + this.town().name + " ===", Style.TITLE);
-		await Typewriter.Type(tile.describe(this.town()) ?? "");
+		const descriptionState = this.townDescriptionState(tile);
+		await Typewriter.Type((tile.describe(this.town()) ?? "") + " "
+			+ Descriptions.townConcise(descriptionState));
 		if (full || this.character.lookedTiles.includes(tile.id))
 		{
-			await Typewriter.Type(tile.describeLook(this.town()) ?? "");
+			await Typewriter.Type((tile.describeLook(this.town()) ?? "") + " "
+				+ Descriptions.townLook(descriptionState));
 			if (tile.id === "graveyard" && this.town().newestMemorial() !== null)
 			{
 				await Typewriter.Type("The newest stone is fresh: "
@@ -835,10 +922,16 @@ export class Game {
 			exits.push(exit[0].label + " to " + exit[1].name
 					+ (enteredFrom === exit[0] ? " (back)" : ""));
 		}
-		await Typewriter.Type("Exits: " + exits.join(", ") + ".", Style.EXIT);
-		await Typewriter.Type(this.character.name + " -- HP " + this.character.health.current + "/"
-				+ this.character.health.max + ", AC " + this.character.recalculateAC()
-				+ ", purse " + Money.describe(this.character.inventory));
+		// Exits in chat only when the map is hidden; the map panel
+		// carries them otherwise.
+		if (!Settings.showMap) {
+			await Typewriter.Type("Exits: " + exits.join(", ") + ".", Style.EXIT);
+		}
+		if (printsCharacterHeader(this.io)) {
+			await Typewriter.Type(this.character.name + " -- HP " + this.character.health.current + "/"
+					+ this.character.health.max + ", AC " + this.character.recalculateAC()
+					+ ", purse " + Money.describe(this.character.inventory));
+		}
 		let actions: string[] = [];
 		actions.push("walk <direction>");
 		if (enteredFrom !== null)
@@ -917,7 +1010,7 @@ export class Game {
 		actions.push("inventory");
 		actions.push("character");
 		actions.push("save and quit");
-		await Typewriter.Type("[" + actions.join(" / ") + "]", Style.COMMAND);
+		await this.printActionOptions("[" + actions.join(" / ") + "]");
 		// Buttons submit exact commands: placeholders become real
 		// direction buttons; examine/take-item need a typed target.
 		let buttons: string[] = [];
@@ -937,6 +1030,7 @@ export class Game {
 		}
 		this.setActions(buttons);
 		this.emitTownMap();
+		this.emitTownContext(tile);
 	}
 
 	/**
@@ -950,10 +1044,13 @@ export class Game {
 				+ " -- " + this.character.name + " HP: " + this.character.health.current
 				+ "/" + this.character.health.max);
 		await Typewriter.Type("\n=== " + tile.name + " -- " + this.town().name + " ===", Style.TITLE);
-		await Typewriter.Type(tile.describe(this.town()) ?? "");
+		const descriptionState = this.townDescriptionState(tile);
+		await Typewriter.Type((tile.describe(this.town()) ?? "") + " "
+			+ Descriptions.townConcise(descriptionState));
 		if (full || this.character.lookedTiles.includes(tile.id))
 		{
-			await Typewriter.Type(tile.describeLook(this.town()) ?? "");
+			await Typewriter.Type((tile.describeLook(this.town()) ?? "") + " "
+				+ Descriptions.townLook(descriptionState));
 		}
 		await Typewriter.TypeInstant("Stored in the chest: "
 				+ (this.town().innStorage.length === 0 ? "nothing yet"
@@ -966,15 +1063,18 @@ export class Game {
 		await Typewriter.TypeInstant("In your pack: "
 				+ (pack.length === 0 ? "nothing" : pack.join(", ")) + ".",
 				Style.ITEM);
-		await Typewriter.Type("Exits: south to Erika's Inn (downstairs, the way back).",
-				Style.EXIT);
-		await Typewriter.Type(this.character.name + " -- HP " + this.character.health.current
-				+ "/" + this.character.health.max + ", AC "
-				+ this.character.recalculateAC() + ", purse "
-				+ Money.describe(this.character.inventory));
-		await Typewriter.Type("[store <item> / retrieve <item> / inventory / equip / rest / "
-				+ "look around / examine <thing> / back / save and quit]",
-				Style.COMMAND);
+		if (!Settings.showMap) {
+			await Typewriter.Type("Exits: south to Erika's Inn (downstairs, the way back).",
+					Style.EXIT);
+		}
+		if (printsCharacterHeader(this.io)) {
+			await Typewriter.Type(this.character.name + " -- HP " + this.character.health.current
+					+ "/" + this.character.health.max + ", AC "
+					+ this.character.recalculateAC() + ", purse "
+					+ Money.describe(this.character.inventory));
+		}
+		await this.printActionOptions("[store <item> / retrieve <item> / inventory / equip / rest / "
+				+ "look around / examine <thing> / back / save and quit]");
 		this.setActions(["back", "look around", "inventory", "equip", "rest",
 			"save and quit"]);
 		let items: ClickableItem[] = [];
@@ -990,6 +1090,15 @@ export class Game {
 		}
 		this.setClickable("Your room -- chest and pack", items);
 		this.emitTownMap();
+		const choices: ContextChoice[] = this.townExaminables(tile).map(target => ({
+			kind: "examinable", label: target.name(),
+			command: "examine " + target.name().toLowerCase(),
+		}));
+		for (const item of items) {
+			choices.push({ kind: "item", label: item.label,
+				command: item.command, detail: item.detail });
+		}
+		this.io.setContextChoices?.(choices);
 	}
 
 
@@ -1020,7 +1129,9 @@ export class Game {
 		switch (result.kind())
 		{
 		case Examine.Kind.FOUND: {
-			await Typewriter.Type("\n" + result.target()!.text());
+			await Typewriter.Type("\n" + result.target()!.text()
+				+ Descriptions.examineDetail(this.town().name + "|" + tile.id,
+					result.target()!.name(), result.target()!.text()));
 			// Examining something makes the tile familiar:
 			// its description types fastest from now on.
 			if (!this.character.examinedTiles.includes(tile.id))
@@ -2629,7 +2740,7 @@ export class Game {
 				await Typewriter.TypeInstant("In your pack (Rose buys): " + sellable.join(", "),
 						Style.ITEM);
 			}
-			await Typewriter.Type("[buy <name or number> / sell <name> / talk / leave]", Style.COMMAND);
+			await this.printActionOptions("[buy <name or number> / sell <name> / talk / leave]");
 			this.setActions(["talk", "leave"]);
 			let shopItems: ClickableItem[] = [];
 			let purseCopper: number = this.character.inventory.coins().totalCopper();
@@ -2658,6 +2769,7 @@ export class Game {
 				});
 			}
 			this.setClickable("Rose's shop -- buy / sell from pack", shopItems);
+			this.emitServiceContext(TownNpc.ROSE, shopItems);
 			this.emitTownMap();
 			let input: string | null = await this.readLine();
 			if (input === null)
@@ -2811,17 +2923,18 @@ export class Game {
 								Town.BANK_ACCOUNT_FEE_COPPER))
 						+ ", once, ever -- it outlives characters.", Style.PRICE);
 			}
-			await Typewriter.Type(this.town().bankAccountOpen
+			await this.printActionOptions(this.town().bankAccountOpen
 					? "[deposit <coins|all> / withdraw <coins|all> / convert all / "
 						+ "convert <coins> to <unit> / talk / leave]"
 					: "[open account / convert all / convert <coins> to <unit> / "
-						+ "talk / leave]", Style.COMMAND);
+						+ "talk / leave]");
 			// Re-set every loop: buttons must survive every bank
 			// action (open/deposit/withdraw/convert/talk/invalid).
 			this.setActions(this.town().bankAccountOpen
 				? ["deposit all", "withdraw all", "convert all", "talk", "leave"]
 				: ["open account", "convert all", "talk", "leave"]);
 			this.setClickable("", null);
+			this.emitServiceContext(TownNpc.ELIOR, []);
 			this.emitTownMap();
 			let input: string | null = await this.readLine();
 			if (input === null)
@@ -3099,14 +3212,14 @@ export class Game {
 			}
 			await Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
-			await Typewriter.Type(this.character.innRoomAccess
+			await this.printActionOptions(this.character.innRoomAccess
 					? "[enter room / rest / talk / leave]"
-					: "[enter room / rent room / rest / talk / leave]",
-					Style.COMMAND);
+					: "[enter room / rent room / rest / talk / leave]");
 			this.setActions(this.character.innRoomAccess
 				? ["enter room", "rest", "talk", "leave"]
 				: ["enter room", "rent room", "rest", "talk", "leave"]);
 			this.setClickable("", null);
+			this.emitServiceContext(TownNpc.ERIKA, []);
 			this.emitTownMap();
 			let input: string | null = await this.readLine();
 			if (input === null)
@@ -3552,7 +3665,7 @@ export class Game {
 					: this.character.knownSpells.join(", ")), Style.COMMAND);
 			await Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
-			await Typewriter.Type("[learn <spell> / talk / leave]", Style.COMMAND);
+			await this.printActionOptions("[learn <spell> / talk / leave]");
 			this.setActions(["talk", "leave"]);
 			let spellItems: ClickableItem[] = [];
 			let purseCopper: number = this.character.inventory.coins().totalCopper();
@@ -3586,6 +3699,7 @@ export class Game {
 				});
 			}
 			this.setClickable("Ali's scrolls -- learn", spellItems);
+			this.emitServiceContext(TownNpc.ALI, spellItems);
 			this.emitTownMap();
 			let input: string | null = await this.readLine();
 			if (input === null)
@@ -3702,7 +3816,7 @@ export class Game {
 					+ Money.describeCopper(perHp * Math.max(0, missing)) + ").", Style.HEALING);
 			await Typewriter.TypeInstant("Your purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
-			await Typewriter.Type("[heal / heal <hp> / talk / leave]", Style.COMMAND);
+			await this.printActionOptions("[heal / heal <hp> / talk / leave]");
 			this.setActions(["heal", "talk", "leave"]);
 			let healItems: ClickableItem[] = [];
 			let purseCopper: number = this.character.inventory.coins().totalCopper();
@@ -3736,6 +3850,7 @@ export class Game {
 				});
 			}
 			this.setClickable("Mousey's healing", healItems);
+			this.emitServiceContext(TownNpc.MOUSEY, healItems);
 			this.emitTownMap();
 			let input: string | null = await this.readLine();
 			if (input === null)
@@ -3823,8 +3938,7 @@ export class Game {
 		{
 			this.io.setCharacterSnapshot?.(this.characterSnapshot());
 			await Exploration.printInventory(this.character);
-			await Typewriter.Type("[equip <item> / equip <item> off hand / unequip <item> / back]",
-					Style.COMMAND);
+			await this.printActionOptions("[equip <item> / equip <item> off hand / unequip <item> / back]");
 			this.setActions(["back"]);
 			let gearItems: ClickableItem[] = [];
 			for (const item of this.character.inventory.items)
@@ -3840,6 +3954,7 @@ export class Game {
 					command: "unequip " + item.name.toLowerCase() });
 			}
 			this.setClickable("Your gear -- equip / unequip", gearItems);
+			this.emitServiceContext(null, gearItems);
 			let input: string | null = await this.readLine();
 			if (input === null)
 			{
@@ -4082,7 +4197,7 @@ export class Game {
 			await Typewriter.Type("\nCharacter Information:");
 			await Typewriter.Type(this.character.toString());
 			await Typewriter.Type("\nStart game with this character?");
-			await Typewriter.Type("[yes/no]");
+			await this.printActionOptions("[yes/no]");
 			this.setActions(["yes", "no"]);
 			let accept: string | null = await this.readLine();
 			if (accept === null)
