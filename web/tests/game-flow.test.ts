@@ -2,6 +2,8 @@ import assert from "node:assert";
 import test from "node:test";
 
 import { RPGGame } from "../src/RPGGame.js";
+import { Character } from "../src/game/character/Character.js";
+import { Races } from "../src/game/character/race/Races.js";
 import { MemorySaveStorage, Storage } from "../src/util/savegame/SaveStorage.js";
 
 /** Scripted fake IO: queued inputs, captured output/actions. Non-interactive (no pauses). */
@@ -159,4 +161,152 @@ test("empty seed is a friendly error, not a crash", async () =>
 	assert.equal(await RPGGame.main({ seed: "   " }), false,
 		"empty seed: game never started, web stays put");
 	assert.match(io.transcript(), /seed is empty/);
+});
+
+// Half-Elf creation: +2 Charisma fixed, two chosen +1s to other
+// scores. Fighter + standard array + auto places
+// STR 15 DEX 13 CON 14 INT 10 WIS 12 CHA 8 before racial bonuses.
+async function runHalfElfCreation(
+	name: string,
+	bonusInputs: string[],
+): Promise<{ io: FakeIO; core: Record<string, number> }>
+{
+	Storage.current = new MemorySaveStorage();
+	const io = new FakeIO([
+		"new",
+		"female",
+		name,
+		"half-elf",
+		"",			// age: random
+		"dwarvish",	// language choice
+		...bonusInputs,
+		"fighter",
+		"2",		// standard array
+		"auto",
+		"",			// god: random
+		"",			// alignment: random
+		"yes",
+		"save and quit",
+		"quit",
+	]);
+	RPGGame.setIO(io);
+	assert.equal(await RPGGame.main({ seed: "half-elf-creation" }), true);
+	const saved = JSON.parse(
+		Storage.current.readCharacter(name) ?? "{}") as {
+			stats: { core: Record<string, number> };
+		};
+	return { io, core: saved.stats.core };
+}
+
+test("half-elf buttons toggle two +1s with count, then confirm", async () =>
+{
+	const { io, core } = await runHalfElfCreation("Buttons", [
+		"confirm (0/2)",	// too early: reprompt, stays in choice
+		"dexterity",		// select 1/2 (must NOT move to class)
+		"✓ dexterity",		// tap again: unselect
+		"dexterity",		// select again
+		"charisma",			// not allowed: already +2
+		"wisdom",			// select 2/2
+		"strength",			// third: reprompt
+		"confirm (2/2)",
+	]);
+	const text = io.transcript();
+	assert.match(text, /\+2 Charisma and a \+1 to two other/);
+	assert.match(text, /Selected \(1\/2\): Dexterity/);
+	assert.match(text, /Selected \(2\/2\): Dexterity, Wisdom/);
+	assert.match(text, /Charisma already gets \+2/);
+	assert.match(text, /Already two selected/);
+	// Buttons: five choices (no Charisma), count, random; the
+	// selected score is marked and confirm shows the count.
+	assert.ok(io.actionsSeen.some((actions) =>
+		actions.join("/") ===
+			"strength/dexterity/constitution/intelligence/wisdom/confirm (0/2)/random"));
+	assert.ok(io.actionsSeen.some((actions) =>
+		actions.includes("✓ dexterity")
+		&& actions.includes("confirm (1/2)")));
+	assert.ok(io.actionsSeen.some((actions) =>
+		actions.includes("✓ wisdom")
+		&& actions.includes("confirm (2/2)")));
+	assert.ok(!io.actionsSeen.some((actions) =>
+		actions.includes("charisma")
+		&& actions.includes("confirm (0/2)")),
+		"charisma is never a +1 button");
+	// DEX 13+1, WIS 12+1, CHA 8+2; the rest untouched.
+	assert.equal(core.dexterity, 14);
+	assert.equal(core.wisdom, 13);
+	assert.equal(core.charisma, 10);
+	assert.equal(core.strength, 15);
+	assert.equal(core.constitution, 14);
+	assert.equal(core.intelligence, 10);
+});
+
+test("half-elf typed pair works; charisma/duplicate reprompt", async () =>
+{
+	const { io, core } = await runHalfElfCreation("Typed", [
+		"charisma dexterity",	// charisma not allowed
+		"dexterity dexterity",	// must be distinct
+		"dex wis",				// typed pair, short forms
+	]);
+	const text = io.transcript();
+	assert.match(text, /Charisma already gets \+2/);
+	assert.match(text, /two different ability scores/);
+	assert.equal(core.dexterity, 14);
+	assert.equal(core.wisdom, 13);
+	assert.equal(core.charisma, 10);
+});
+
+test("half-elf blank/random picks two distinct non-charisma +1s", async () =>
+{
+	const { core } = await runHalfElfCreation("Randi", ["random"]);
+	const base: Record<string, number> = {
+		strength: 15, dexterity: 13, constitution: 14,
+		intelligence: 10, wisdom: 12,
+	};
+	const raised = Object.keys(base)
+		.filter((stat) => core[stat] === base[stat] + 1);
+	assert.equal(raised.length, 2,
+		`exactly two +1s, got ${raised.join(", ")}`);
+	for (const stat of Object.keys(base))
+	{
+		assert.ok(core[stat] === base[stat] || core[stat] === base[stat] + 1,
+			`${stat} raised by at most 1`);
+	}
+	assert.equal(core.charisma, 10, "charisma gets the fixed +2");
+});
+
+test("racial ability bonuses audit (5e base races, no subraces)", () =>
+{
+	// STR DEX CON INT WIS CHA deltas from a flat 10 base.
+	// Half-Elf's two chosen +1s are creation-only, on top of
+	// the fixed +2 Charisma checked here.
+	const expected: Record<string, number[]> = {
+		"Dragonborn": [2, 0, 0, 0, 0, 1],
+		"Dwarf": [0, 0, 2, 0, 0, 0],
+		"Elf": [0, 2, 0, 0, 0, 0],
+		"Gnome": [0, 0, 0, 2, 0, 0],
+		"Half-Elf": [0, 0, 0, 0, 0, 2],
+		"Halfling": [0, 2, 0, 0, 0, 0],
+		"Half-Orc": [2, 0, 1, 0, 0, 0],
+		"Human": [1, 1, 1, 1, 1, 1],
+		"Tiefling": [0, 0, 0, 1, 0, 2],
+	};
+	for (const race of Races.RACES)
+	{
+		const character = new Character();
+		const core = character.stats.core;
+		core.strength = core.dexterity = core.constitution = 10;
+		core.intelligence = core.wisdom = core.charisma = 10;
+		character.AddRacialStats(race);
+		assert.deepEqual(
+			[core.strength, core.dexterity, core.constitution,
+				core.intelligence, core.wisdom, core.charisma]
+				.map((value) => value - 10),
+			expected[race.name],
+			race.name);
+	}
+	// A repeated choice never stacks into +2.
+	const character = new Character();
+	character.stats.core.dexterity = 10;
+	character.AddBonusStats("dexterity dexterity");
+	assert.equal(character.stats.core.dexterity, 11);
 });

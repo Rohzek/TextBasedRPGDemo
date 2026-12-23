@@ -118,3 +118,57 @@ Wording guidance:
    change, or `sync.flush()` — no polling.
 6. Bundle cap 512 KiB server-side (413); the status line
    then points at export/import, which still works.
+
+## Save-loss safeguards (meaningful vs fresh)
+
+A save is **meaningful** when it has `rpg:town` or any
+`rpg:char:*` entry (`isMeaningfulSave`). Settings
+(`rpg:settings`), NPC sheets, UI preferences, runs/backups
+alone are a fresh browser, not a save. Town alone or a
+character alone is still meaningful.
+
+- `start()`: local non-meaningful + account meaningful
+  downloads silently (phone standalone fresh storage logging
+  in can never offer/erase the account save). Local meaningful
+  + account non-meaningful/none uploads (first claim or
+  recovery of a wiped account bundle), except account-switch,
+  which stays an explicit conflict. Settings-only local + no
+  account save creates no junk upload; settings ride along
+  with the first meaningful bundle. Both meaningful still
+  conflict explicitly when both changed / no common base
+  (e.g. a fresh guest character vs a full account save).
+  Dismissing the conflict dialog chooses nothing; the title
+  screen shows "Resolve save conflict" to re-open it, and
+  saves that differ hugely in progress/size get a warning
+  line plus focus on the substantial side.
+- Wipe guard: autosync/`flush()`/`flushOnUnload()` never PUT
+  a non-meaningful bundle over a known meaningful account
+  save (tracked as `lastSyncedMeaningful` in sync meta)
+  without an explicit flag. The only explicit paths are
+  conflict choice "local" and a confirmed import
+  (`replaceEntries(entries, { explicitOverwrite: true })` +
+  `flush({ explicitOverwrite: true })`, with a stronger
+  confirm when the file has no town/character). Blocked
+  uploads set a warning status and keep local/memory intact.
+- Manage saves total wipe: deleting every character **and**
+  resetting the town therefore does not silently sync - sync
+  pauses with a warning and the next visit downloads the
+  account save back. Deleting all characters while the town
+  remains, or resetting the town while characters remain, is
+  still meaningful and syncs as before. There is deliberately
+  no silent "erase my account save" path; an explicit
+  settings-only import is the way to replace it.
+- Backup snapshot: the last meaningful synced/downloaded
+  bundle (or the meaningful bundle flushed on unload) is kept
+  under `rohzek-rpg-sync:last-meaningful-backup` (non-`rpg:`,
+  so export/import/account-mode clearing never touch it).
+  `sync.getBackupSnapshot()` returns entries/summary for
+  recovery; the title screen shows "Export backup" only when
+  a snapshot exists. A non-meaningful explicit overwrite never
+  replaces the snapshot.
+- Unload: `main.ts` calls `sync.flushOnUnload()` on
+  `pagehide`, `beforeunload`, and visibility-hidden, and
+  awaits it before quit-to-home navigation. The PUT uses
+  fetch `keepalive` (with a plain-fetch fallback for bodies
+  over the browser keepalive limit) and bypasses the debounce,
+  so save-&-quit dungeon changes are not lost in the timer.

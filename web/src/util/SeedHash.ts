@@ -13,6 +13,15 @@
  * input is a friendly error, not a crash: {@link parseSeed}
  * returns null for it and the caller shows the message.
  *
+ * URL artifacts are normalized before hashing/naming
+ * ({@link normalizeSeedInput}): `?seed=Velior/`,
+ * `?seed=Velior%2F`, and double-encoded `?seed=Velior%252F`
+ * are all the seed "Velior" - a trailing slash copied from
+ * the address bar must not seed a different run or lose the
+ * town name. The raw FNV hash ({@link seedFromString}) is
+ * unchanged; normalization happens in parseSeed /
+ * townNameFromSeed / the launch-param and share-link helpers.
+ *
  * A word seed can also name a brand-new town:
  * {@link townNameFromSeed} turns `?seed=Meadowhelm` into the town
  * name "Meadowhelm" when (and only when) a fresh town is created.
@@ -25,6 +34,40 @@ const PRIME = 0x100000001b3n;
 const MASK64 = (1n << 64n) - 1n;
 const LONG_MIN = -(1n << 63n);
 const LONG_MAX = (1n << 63n) - 1n;
+
+/**
+ * Normalize a seed as it arrives from a URL (or any player
+ * input): trim, peel percent-encoding layers left over from
+ * copy/paste (`Velior%2F`, double-encoded `Velior%252F`,
+ * `%56elior`), and drop trailing slashes (`Velior/`). Inner
+ * characters are untouched; malformed percent sequences are
+ * left as typed. Empty result means no seed.
+ */
+export function normalizeSeedInput(text: string): string
+{
+	let normalized = text.trim();
+	for (let layer = 0; layer < 3; layer++)
+	{
+		if (!/%[0-9a-fA-F]{2}/.test(normalized))
+		{
+			break;
+		}
+		try
+		{
+			const decoded = decodeURIComponent(normalized);
+			if (decoded === normalized)
+			{
+				break;
+			}
+			normalized = decoded.trim();
+		}
+		catch
+		{
+			break;
+		}
+	}
+	return normalized.replace(/\/+$/, "").trim();
+}
 
 /** FNV-1a 64-bit hash of the trimmed string, as a signed 64-bit bigint. */
 export function seedFromString(s: string): bigint
@@ -46,7 +89,7 @@ export function seedFromString(s: string): bigint
  */
 export function parseSeed(s: string): bigint | null
 {
-	const trimmed = s.trim();
+	const trimmed = normalizeSeedInput(s);
 	if (trimmed === "")
 	{
 		return null;
@@ -85,7 +128,8 @@ export function townNameFromSeed(text: string | null | undefined): string | null
 	{
 		return null;
 	}
-	const collapsed = text.trim().replace(/\s+/g, " ").replace(/\u2019/g, "'");
+	const collapsed = normalizeSeedInput(text)
+		.replace(/\s+/g, " ").replace(/\u2019/g, "'");
 	if (collapsed.length < 2 || collapsed.length > 24)
 	{
 		return null;
@@ -185,5 +229,10 @@ export class SeedHash
 	static townNameFromSeed(s: string | null | undefined): string | null
 	{
 		return townNameFromSeed(s);
+	}
+
+	static normalizeSeedInput(s: string): string
+	{
+		return normalizeSeedInput(s);
 	}
 }

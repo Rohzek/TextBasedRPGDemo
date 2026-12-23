@@ -17,6 +17,24 @@ import type { KeyValueBacking } from "../util/savegame/SaveStorage.js";
 
 export type SaveEntries = Record<string, string>;
 
+/**
+ * A save worth protecting: it has the persistent town or at
+ * least one character. Settings / NPC sheets / UI preferences /
+ * run-or-backup leftovers alone are what a fresh browser (e.g.
+ * the phone's standalone app before first login) accumulates
+ * without ever starting a game - "fresh", never a save that may
+ * replace a real one. Town alone or a character alone still
+ * counts: deleting every character (town remains) or resetting
+ * the town (characters remain) is a real, syncable state.
+ */
+export function isMeaningfulSave(entries: SaveEntries): boolean
+{
+	return "rpg:town" in entries
+		|| Object.keys(entries).some(
+			(key) => key.startsWith("rpg:char:")
+				&& key.length > "rpg:char:".length);
+}
+
 /** Every `rpg:` entry currently in the backing (the export set). */
 export function collectEntries(backing: KeyValueBacking): SaveEntries
 {
@@ -142,6 +160,8 @@ export interface SaveSummary
 	characters: CharacterSummary[];
 	runCount: number;
 	entryCount: number;
+	/** Has a town or a character (see isMeaningfulSave). */
+	meaningful: boolean;
 	/** ISO time this side was last updated, when known. */
 	updatedAt: string | null;
 }
@@ -217,6 +237,47 @@ export function summarizeEntries(
 		characters,
 		runCount,
 		entryCount: Object.keys(entries).length,
+		meaningful: isMeaningfulSave(entries),
 		updatedAt,
 	};
+}
+
+/**
+ * Extra conflict-dialog warning when the two sides differ so
+ * much that one is probably not the save the player thinks it
+ * is (a brand-new character against a long-running account
+ * save, say). Null when they look comparable. Purely wording:
+ * the choice stays the player's, and timestamps never decide.
+ */
+export function conflictScaleWarning(
+	local: SaveSummary,
+	account: SaveSummary | null,
+): string | null
+{
+	if (account === null)
+	{
+		return null;
+	}
+	if (local.meaningful !== account.meaningful)
+	{
+		const empty = local.meaningful ? "account" : "browser";
+		return `Warning: the ${empty} side has no town or character `
+			+ "at all, while the other side does. Keeping the empty "
+			+ "side would erase the real save.";
+	}
+	const levelGap = Math.abs(
+		(local.characterLevel ?? 0) - (account.characterLevel ?? 0));
+	const characterGap = Math.abs(
+		local.characters.length - account.characters.length);
+	const entryGap = Math.abs(local.entryCount - account.entryCount);
+	const entryRatio = Math.max(local.entryCount, account.entryCount)
+		/ Math.max(1, Math.min(local.entryCount, account.entryCount));
+	if (levelGap >= 5 || characterGap >= 3
+		|| (entryGap >= 8 && entryRatio >= 3))
+	{
+		return "Warning: these saves differ a lot in progress/size. "
+			+ "Double-check the town, characters, and dates below - "
+			+ "keeping one side replaces the other completely.";
+	}
+	return null;
 }

@@ -5774,6 +5774,125 @@ export class Game {
 		return input.trim().toLowerCase() === "random" ? "" : input;
 	}
 
+	/**
+	 * Half-Elf ability choice (5e): +2 Charisma is fixed (in
+	 * AddRacialStats); pick two OTHER scores for +1 each,
+	 * distinct. Buttons toggle one score at a time and show
+	 * the running count - a single tap must never submit the
+	 * whole choice and move on to class. Typed parity: one
+	 * score toggles it, two scores ("dexterity wisdom", short
+	 * forms fine) choose both at once, "confirm" finishes a
+	 * button selection, blank/"random" picks two at random.
+	 * Charisma, duplicates, a third score, and unknown words
+	 * reprompt without losing the current selection.
+	 * Returns the two score names, or null on EOF.
+	 */
+	private async chooseHalfElfBonus(): Promise<string | null> {
+		const options: string[] = StatAssignment.STATS.slice(0, 5);
+		const selected: string[] = [];
+		await Typewriter.Type("\nAs a " + this.character.race!.name
+				+ " you get +2 Charisma and a +1 to two other ability scores. "
+				+ "Tap two to select them (tap again to unselect), then confirm. "
+				+ "Or type two, e.g. 'dexterity wisdom'. "
+				+ "(Leave blank for random selection)");
+		await Typewriter.Type("[Strength, Dexterity, Constitution, Intelligence, Wisdom]"
+				+ " (Charisma already gets +2)");
+		while (true)
+		{
+			await Typewriter.Type("Selected (" + selected.length + "/2): "
+					+ (selected.length === 0 ? "none yet"
+						: selected.map((stat) => stat[0].toUpperCase()
+							+ stat.slice(1)).join(", ")));
+			this.setActions([
+				...options.map((stat) => selected.includes(stat)
+					? "\u2713 " + stat : stat),
+				"confirm (" + selected.length + "/2)",
+				"random",
+			]);
+			let input: string | null = await this.readLine();
+			if (input === null)
+			{
+				return null;
+			}
+			let text: string = input.trim().toLowerCase()
+				.replace(/^\u2713\s*/, "");
+			if (text.length === 0 || text === "random")
+			{
+				const pool: string[] = [...options];
+				const picked: string[] = [];
+				while (picked.length < 2)
+				{
+					picked.push(pool.splice(Rng.nextInt(pool.length), 1)[0]);
+				}
+				await Typewriter.Type("Random selection: "
+						+ picked.join(" and ") + " (+1 each).");
+				return picked.join(" ");
+			}
+			if (text.startsWith("confirm") || text === "done" || text === "yes")
+			{
+				if (selected.length === 2)
+				{
+					return selected.join(" ");
+				}
+				await Typewriter.Type("Choose two ability scores first ("
+						+ selected.length + "/2 selected).", Style.WARNING);
+				continue;
+			}
+			let tokens: string[] = text.split(/[\s,]+/)
+				.filter((token) => token.length > 0);
+			let indexes: number[] = tokens.map(
+				(token) => StatAssignment.statIndex(token));
+			if (indexes.some((index) => index < 0))
+			{
+				await Typewriter.Type("Please choose from: "
+						+ options.join(", ") + ".", Style.WARNING);
+				continue;
+			}
+			if (indexes.some((index) => index === 5))
+			{
+				await Typewriter.Type("Charisma already gets +2 as a "
+						+ "Half-Elf; pick two other ability scores.",
+					Style.WARNING);
+				continue;
+			}
+			let stats: string[] = indexes.map(
+				(index) => StatAssignment.STATS[index]);
+			if (new Set(stats).size !== stats.length)
+			{
+				await Typewriter.Type("The two +1s must go to two "
+						+ "different ability scores.", Style.WARNING);
+				continue;
+			}
+			if (stats.length > 2)
+			{
+				await Typewriter.Type("Choose exactly two ability "
+						+ "scores for the +1s.", Style.WARNING);
+				continue;
+			}
+			if (stats.length === 2)
+			{
+				// Typed pair is a complete answer, as before.
+				return stats.join(" ");
+			}
+			let stat: string = stats[0];
+			let at: number = selected.indexOf(stat);
+			if (at >= 0)
+			{
+				selected.splice(at, 1);
+			}
+			else if (selected.length >= 2)
+			{
+				await Typewriter.Type("Already two selected ("
+						+ selected.join(", ") + "). Tap one to "
+						+ "unselect it first, or confirm.", Style.WARNING);
+			}
+			else
+			{
+				selected.push(stat);
+			}
+		}
+	}
+
 	// Character creation (original prompts preserved)
 	public async GenerateCharacter(): Promise<boolean> {
 		this.clearPanels();
@@ -5832,17 +5951,11 @@ export class Game {
 
 			if (raceName === "half-elf" || raceName === "half elf")
 			{
-				await Typewriter.Type("\nAs a " + this.character.race!.name
-						+ " you get a +1 to two ability scores. Which two would you like? (Leave blank for random selection)");
-				await Typewriter.Type("[" + this.character.stats.core.STATS.join(", ") + "]");
-				await Typewriter.Type("(Please separate your choices with a space)");
-				this.setActions([...this.character.stats.core.STATS.map(s => s.toLowerCase()), "random"]);
-				let bonusStats: string | null = await this.readLine();
-				if (bonusStats === null)
+				halfElfBonus = await this.chooseHalfElfBonus();
+				if (halfElfBonus === null)
 				{
 					return false;
 				}
-				halfElfBonus = Game.randomAsBlank(bonusStats);
 			}
 
 			await Typewriter.Type("\nWhat is your character's class? (Leave blank for random class)");
