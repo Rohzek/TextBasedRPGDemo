@@ -99,6 +99,24 @@ describe("manifest.webmanifest", () => {
 		assert.equal(manifest.theme_color, "#05070f");
 	});
 
+	test("standalone fills screen: 100vh, no lvh/dvh, top safe bar", () => {
+		// iOS Home Screen standalone reports 100dvh short by the
+		// status-bar height (black band at the bottom, layout
+		// shifted up). The standalone block must pin the body to
+		// the viewport edges at 100lvh, and the root element
+		// must paint the page colour so no sliver is raw black.
+		const css = readFileSync(new URL("src/ui/rpg.css", webRoot), "utf8");
+		assert.match(css, /@media \(display-mode: standalone\), \(display-mode: fullscreen\)/);
+		assert.match(css, /position: fixed;\s+inset: 0;/);
+		assert.doesNotMatch(css, /height: 100lvh/);
+		assert.match(css, /height: 100vh;/);
+		assert.match(css, /height: env\(safe-area-inset-top\);/);
+		assert.match(css, /html \{\s+(\/\*[\s\S]*?\*\/\s+)?background: var\(--bg\);/);
+		const index = readFileSync(new URL("index.html", webRoot), "utf8");
+		assert.match(index, /viewport-fit=cover/);
+		assert.match(index, /apple-mobile-web-app-status-bar-style" content="black-translucent"/);
+	});
+
 	test("192/512/maskable icons exist on disk", () => {
 		const bySize = new Map(manifest.icons.map((i) => [`${i.sizes}:${i.purpose}`, i.src]));
 		assert.ok(bySize.has("192x192:any"));
