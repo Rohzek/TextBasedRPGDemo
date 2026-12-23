@@ -194,8 +194,9 @@ test("npc scaling: town regulars scale gear/HP/abilities, sheet shows it", () =>
 	// Ali's plain quarterstaff gains +1 at effective 8.
 	assert.equal(TownNpc.ALI.toSheet().scaledForPlayer(5).weaponName,
 		"Quarterstaff+1");
-	// Skye's scimitar has no +1 catalog variant: stays plain, no crash.
-	assert.equal(TownNpc.SKYE.toSheet().scaledForPlayer(6).weaponName, "Scimitar");
+	// Skye's scimitar gained +N catalog variants in 0.5.1 (Ben's
+	// refinement forms), so scaling now enchants it like the rest.
+	assert.equal(TownNpc.SKYE.toSheet().scaledForPlayer(6).weaponName, "Scimitar+2");
 	// Lamp stays Lamp.
 	assert.equal(TownNpc.LAMP.toSheet().scaledForPlayer(10).level, 2);
 	// Scaled sheets stay class-legal.

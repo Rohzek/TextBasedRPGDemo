@@ -28,6 +28,12 @@
  * town name) rerolls it from a fresh seed. Pre-0.5.0 saves keep
  * the LEGACY layout below until the player accepts the one-time
  * "update town features" soft regeneration (see Town).
+ *
+ * Town save v9 adds Ben's forge ("blacksmith"): dealt onto a
+ * free street-adjacent cell in fresh layouts, parked unreachable
+ * in the legacy layout, and synthesized into existing post-0.5.0
+ * layouts on load (addForgePosition) so every other position in
+ * a v8 town stays exactly where it was.
  */
 
 export interface TilePos {
@@ -48,11 +54,13 @@ export interface TownLayoutData {
   flavor: Record<string, number>;
 }
 
-/** Tiles added by 0.5.0; unreachable in the legacy layout. */
+/** Tiles added after the legacy town; unreachable in it. */
 export const FEATURE_TILES = [
   "mayor-hall", "flower-garden", "woods-edge", "house-plot",
   "home-garden", "home-orchard", "home-interior",
   "shop-back-alley", "spell-shop-back-alley",
+  // v9: Ben's forge, parked in legacy towns until the update.
+  "blacksmith",
 ];
 
 /** Every tile id a layout positions (roofs follow buildings). */
@@ -62,7 +70,7 @@ export const LAYOUT_TILE_IDS = [
   "church", "graveyard", "inn-room", "mayor-hall",
   "flower-garden", "woods-edge", "house-plot", "home-garden",
   "home-orchard", "home-interior", "shop-back-alley",
-  "spell-shop-back-alley",
+  "spell-shop-back-alley", "blacksmith",
 ];
 
 /** FNV-1a 32-bit hash of a string key; deterministic everywhere. */
@@ -241,7 +249,98 @@ export const DESCRIPTION_VARIANTS: Record<string, string[]> = {
     "Faint chalk runes ring the back step; one just says NO.",
     "The air back here smells of ozone and old paper.",
   ],
+  "blacksmith": [
+    "Sparks drift from the chimney and die politely in the street.",
+    "A rack of horseshoes by the door, each one argued into shape.",
+    "The quench barrel steams; somewhere inside, a cat supervises.",
+  ],
 };
+
+/** Street/flavor tiles a building may front onto. */
+const STREET_TILES = ["gate", "south-street", "north-street",
+  "square", "alley", "market", "well", "flower-garden",
+  "woods-edge"];
+
+/** NPC buildings the forge should not share a wall with. */
+const NPC_BUILDINGS = ["shop", "bank", "inn", "spell-shop",
+  "church", "mayor-hall"];
+
+/**
+ * Deterministic forge placement: the free cell nearest the
+ * market (then the square) that fronts a street tile, preferring
+ * cells that share no wall with another NPC building. Used by
+ * generateLayout (after buildings/house/mayor are dealt, before
+ * back alleys/graveyard/inn room, which then route around it)
+ * and by sanitizeLayout to synthesize the forge into a v8
+ * layout that predates it -- every other position untouched.
+ * Falls back to any free street-adjacent cell, then to the free
+ * cell nearest the market, so it always returns a position.
+ */
+export function addForgePosition(
+    positions: Record<string, TilePos>): TilePos {
+  const occupied = new Set(Object.values(positions)
+    .map((pos) => pos.x + "," + pos.y));
+  const free = (pos: TilePos): boolean =>
+    !occupied.has(pos.x + "," + pos.y);
+  const adjacentTo = (pos: TilePos, ids: string[]): boolean =>
+    ids.some((id) => {
+      const other = positions[id];
+      return other != null
+        && Math.abs(other.x - pos.x) + Math.abs(other.y - pos.y) === 1;
+    });
+  const market = positions["market"] ?? { x: 3, y: 3 };
+  const square = positions["square"] ?? { x: 2, y: 3 };
+  const rank = (pos: TilePos): [number, number, number, number] => [
+    Math.abs(pos.x - market.x) + Math.abs(pos.y - market.y),
+    Math.abs(pos.x - square.x) + Math.abs(pos.y - square.y),
+    pos.y, pos.x,
+  ];
+  const byRank = (a: TilePos, b: TilePos): number => {
+    const ra = rank(a);
+    const rb = rank(b);
+    for (let i = 0; i < ra.length; i++) {
+      if (ra[i] !== rb[i]) return ra[i] - rb[i];
+    }
+    return 0;
+  };
+  // Every cell fronting a street tile, best first.
+  const candidates: TilePos[] = [];
+  const seen = new Set<string>();
+  for (const id of STREET_TILES) {
+    const street = positions[id];
+    if (street == null) continue;
+    for (const [dx, dy] of [[0, -1], [0, 1], [1, 0], [-1, 0]]) {
+      const pos = { x: street.x + dx, y: street.y + dy };
+      const key = pos.x + "," + pos.y;
+      if (!seen.has(key)) {
+        seen.add(key);
+        candidates.push(pos);
+      }
+    }
+  }
+  candidates.sort(byRank);
+  const streetFront = candidates.filter(free);
+  const noSharedWall = streetFront.filter(
+    (pos) => !adjacentTo(pos, NPC_BUILDINGS));
+  if (noSharedWall.length > 0) return noSharedWall[0];
+  if (streetFront.length > 0) return streetFront[0];
+  // Hand-edited layout with every street frontage taken: nearest
+  // free cell to the market, spiraling out deterministically.
+  for (let radius = 1; radius <= 12; radius++) {
+    const ring: TilePos[] = [];
+    for (let x = market.x - radius; x <= market.x + radius; x++) {
+      for (let y = market.y - radius; y <= market.y + radius; y++) {
+        if (Math.abs(x - market.x) + Math.abs(y - market.y) === radius) {
+          ring.push({ x, y });
+        }
+      }
+    }
+    ring.sort(byRank);
+    const spot = ring.find(free);
+    if (spot != null) return spot;
+  }
+  return { x: market.x + 13, y: market.y };
+}
 
 /** The founding seed for a town name (deterministic from name). */
 export function foundingSeed(townName: string): number {
@@ -291,6 +390,12 @@ export function generateLayout(seed: number, moveCount = 0): TownLayoutData {
   // Mayor's hall on a remaining civic spot.
   const mayorSpots = shuffled(MAYOR_SPOTS.filter(free), rng);
   place("mayor-hall", mayorSpots[0] ?? MAYOR_SPOTS[0]);
+
+  // Ben's forge (v9): free street-fronting cell nearest the
+  // market, no shared wall with another NPC building. Dealt
+  // before back alleys/graveyard/inn room so they route around
+  // it; consumes no RNG, so the rest of the deal is unchanged.
+  place("blacksmith", addForgePosition(positions));
 
   // Back alleys behind the two shops, wherever they landed;
   // if the home worldspace took the cell, use another free
@@ -353,6 +458,8 @@ export function legacyLayout(): TownLayoutData {
     "home-interior": { x: 0, y: 4 },
     "shop-back-alley": { x: -1, y: 2 },
     "spell-shop-back-alley": { x: -2, y: 1 },
+    // v9 forge: parked, unreachable until the feature update.
+    "blacksmith": { x: 3, y: -2 },
   };
   return { seed: 0, moveCount: 0, legacy: true, positions, flavor: {} };
 }
@@ -383,16 +490,31 @@ export function sanitizeLayout(raw: unknown): TownLayoutData | null {
     return null;
   }
   const positions: Record<string, TilePos> = {};
+  let forgeMissing = false;
   for (const id of LAYOUT_TILE_IDS) {
     const entry = (rawPositions as Record<string, unknown>)[id];
     if (entry == null || typeof entry !== "object" || Array.isArray(entry)) {
+      // A v8 layout predates Ben's forge: synthesize only the
+      // forge position below, every other tile exactly as saved.
+      // Any other missing tile still means an unusable layout.
+      if (id === "blacksmith") {
+        forgeMissing = true;
+        continue;
+      }
       return null;
     }
     const pos = entry as Record<string, unknown>;
     if (typeof pos["x"] !== "number" || typeof pos["y"] !== "number") {
+      if (id === "blacksmith") {
+        forgeMissing = true;
+        continue;
+      }
       return null;
     }
     positions[id] = { x: Math.trunc(pos["x"]), y: Math.trunc(pos["y"]) };
+  }
+  if (forgeMissing) {
+    positions["blacksmith"] = addForgePosition(positions);
   }
   const flavor: Record<string, number> = {};
   const rawFlavor = json["flavor"];

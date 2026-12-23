@@ -25,6 +25,7 @@ import { Spells } from "./magic/Spells.js";
 import { Dialogue, Topic, Tone } from "./npc/Dialogue.js";
 import { NpcRegistry } from "./npc/NpcRegistry.js";
 import { Town } from "./town/Town.js";
+import { Blacksmith } from "./town/Blacksmith.js";
 import { TownConversation } from "./town/TownConversation.js";
 import { TownDialogue } from "./town/TownDialogue.js";
 import { TownMap } from "./town/TownMap.js";
@@ -224,6 +225,7 @@ export class Game {
 		}
 		if (tile.id === "woods-edge") choices.push({kind:"woods",label:"Enter the woods",command:"enter woods",detail:"enchanted, leave anytime"});
 		if (tile.id === "mayor-hall" && this.town().mayorServicesAvailable()) choices.push({kind:"mayor",label:"Mayor: house, upgrades, move town",command:"mayor",detail:"Liefling's desk"});
+		if (tile.id === "blacksmith" && this.town().benServicesAvailable()) choices.push({kind:"forge",label:"Ben's forge: buy, sell, refine gear",command:"forge",detail:"refine to +3"});
 		if (tile.id === "inn" || tile.id === "home-interior") choices.push({kind:"cook",label:"Cook / recipes",command:"recipes",detail:"known recipes at this hearth"});
 		if (TownMap.isRoof(tile)) {
 			choices.push({ kind: "climb", label: "Climb down",
@@ -340,7 +342,15 @@ export class Game {
 	}
 
 	/** Town map panel while in town and show_map is on, else null. */
+	/** Sky icon: town/home/woods show the phase; elsewhere hidden. */
+	private emitTimeOfDay(show = true): void {
+		this.io.setTimeOfDay?.(show
+			? { phase: this.town().clock.phase(), label: this.town().clock.label() }
+			: null);
+	}
+
 	private emitTownMap(): void {
+		this.emitTimeOfDay(true);
 		this.io.setMap?.(Settings.showMap
 			? MapView.town(this.town().name, this.character.visitedTiles,
 				this.character.townTile)
@@ -350,6 +360,7 @@ export class Game {
 
 	/** No map/clickables/sheet outside town/dungeon contexts. */
 	private clearPanels(): void {
+		this.emitTimeOfDay(false);
 		this.io.setMap?.(null);
 		this.io.setClickableItems?.("", null);
 		this.io.setCharacterSnapshot?.(null);
@@ -1203,6 +1214,7 @@ export class Game {
 		}
 		if (tile.id === "woods-edge") actions.push("enter woods");
 		if (tile.id === "mayor-hall" && this.town().mayorServicesAvailable()) { actions.push("mayor"); actions.push("talk"); }
+		if (tile.id === "blacksmith" && this.town().benServicesAvailable()) { actions.push("forge"); actions.push("talk"); }
 		if (tile.id === "inn" || tile.id === "home-interior") actions.push("recipes");
 		if (tile.id === "home-interior") { actions.push("rest"); actions.push("cook"); }
 		if (tile.id === "home-garden" || tile.id === "home-orchard") { actions.push("plant"); actions.push("harvest"); }
@@ -1869,6 +1881,16 @@ export class Game {
 				this.town().adjustOpinion(TownNpc.ERIKA, -5);
 			}
 			await this.printBankInterestNotice();
+			if (this.town().pendingForgeNotice)
+			{
+				this.town().pendingForgeNotice = false;
+				await Typewriter.Type("Word in town: Ben the Blacksmith has opened his forge. "
+					+ "Iron gear on the rack, fair prices for your metal, and he can "
+					+ "refine weapons, armor, and shields -- for a price. Check the map.",
+					Style.ITEM);
+				await this.town().save();
+				await this.pauseAndClear();
+			}
 			if (this.town().pendingRestockNotice)
 			{
 				this.town().pendingRestockNotice = false;
@@ -2307,6 +2329,14 @@ export class Game {
 				continue;
 			}
 
+			if (choice.startsWith("discard ") || choice.startsWith("drop "))
+			{
+				await this.discardItem(choice.replace(/^(discard|drop) /, ""));
+				await this.saveCharacter();
+				if (!await this.pauseAndClear()) { return; }
+				continue;
+			}
+
 			if (choice.startsWith("equip ") || choice.startsWith("unequip "))
 			{
 				await this.equipDirect(choice);
@@ -2574,6 +2604,19 @@ export class Game {
 				{
 					await Typewriter.Type("Rose's shop is in town -- check the map. "
 							+ "Walk there first.", Style.WARNING);
+				}
+				break;
+			case "forge":
+			case "blacksmith":
+			case "ben":
+			case "refine":
+				if (tile.npc === TownNpc.BEN)
+				{
+					await this.forgeScreen();
+				} else
+				{
+					await Typewriter.Type("Ben's forge is in town -- check the map. "
+						+ "Walk there first.", Style.WARNING);
 				}
 				break;
 			case "bank":
@@ -2986,8 +3029,12 @@ export class Game {
 		await Typewriter.Type("You step past the last fence and the trees close politely behind you. The woods are enchanted: different every visit, and 'leave woods' works from anywhere.", Style.EXIT);
 		while (true) {
 			this.io.clearScreen();
-			await Typewriter.Type(Woods.describeTile(woods), Style.EXIT);
-			this.setActions(Woods.actions(woods));
+			await Typewriter.Type(Woods.describeTile(woods, undefined, this.character), Style.EXIT);
+			this.setActions(Woods.actions(woods, this.character));
+			this.emitTimeOfDay(true);
+			this.io.setContextChoices?.(Woods.examinables(woods, this.character).map(t => ({
+				kind: "examinable", label: t.name(),
+				command: "examine " + t.name().toLowerCase() })));
 			this.io.setMap?.(Settings.showMap ? Woods.mapState(woods, this.town().name + " Woods") as never : null);
 			this.io.setCharacterSnapshot?.(this.characterSnapshot());
 			const input = await this.readLine();
@@ -3031,8 +3078,25 @@ export class Game {
 						return true;
 					}
 				}
-			} else if (choice === "examine stones" || choice === "examine puzzle" || choice === "examine chest") {
-				await Typewriter.Type(Woods.examinePuzzle(woods), Style.NPC);
+			} else if (choice === "look" || choice === "look around" || choice === "l") {
+				await Typewriter.Type(Woods.look(woods, this.character), Style.EXIT);
+			} else if (choice === "fish" || choice.startsWith("fish ")
+					|| choice === "use fishing tackle" || choice === "use improvised fishing rod"
+					|| choice.startsWith("use fishing tackle on ")
+					|| choice.startsWith("use improvised fishing rod on ")) {
+				await Typewriter.Type(Woods.fish(woods, this.character).message, Style.ITEM);
+				const cs2 = this.cookingState(); const fade2 = Cooking.tickBuff(cs2); this.storeCooking(cs2);
+				if (fade2) await Typewriter.Type(fade2, Style.ITEM);
+			} else if (choice.startsWith("discard ") || choice.startsWith("drop ")) {
+				await this.discardItem(choice.replace(/^(discard|drop) /, ""));
+			} else if (this.examineArgument(choice) !== null) {
+				const query = this.examineArgument(choice)!;
+				if (["stones","puzzle","chest","standing stones"].includes(query)) {
+					await Typewriter.Type(Woods.examinePuzzle(woods), Style.NPC);
+				} else {
+					const text = Woods.examine(woods, query, this.character);
+					await Typewriter.Type(text ?? ("You don't see \"" + query + "\" here. Try 'look around'."), Style.EXIT);
+				}
 			} else if (choice.startsWith("eat ") || choice.startsWith("use ")) {
 				await this.useTownItem(choice.replace(/^(eat|use) /, ""));
 			} else if (choice === "map") {
@@ -3041,9 +3105,11 @@ export class Game {
 				await Exploration.printInventory(this.character);
 			} else if (choice === "character" || choice === "stats") {
 				await Exploration.printCharacter(this.character);
-			} else {
+			} else if (Woods.currentTile(woods).puzzle) {
 				const puzzle = Woods.attemptPuzzle(woods, this.character, choice);
 				await Typewriter.Type(puzzle.message, Style.NPC);
+			} else {
+				await Typewriter.Type("Try: a direction, look around, examine <thing>, forage, search, fish, hunt, leave woods.", Style.WARNING);
 			}
 			await this.saveCharacter(); await this.town().save();
 			if (!await this.pauseAndClear()) { await this.saveCharacter(); return false; }
@@ -3549,6 +3615,25 @@ export class Game {
 				+ this.character.layOnHandsRemaining() + ")", Style.HEALING);
 	}
 
+	/** Discard a worthless scavenged item (e.g. improvised rod). */
+	private async discardItem(wantedRaw: string): Promise<void> {
+		const wanted = wantedRaw.replace(/^the /, "").trim();
+		const match = Items.matchIn(this.character.inventory.items, wanted);
+		if (match.item === null) {
+			await Typewriter.Type(match.ambiguous.length === 0
+				? "Nothing by that name in your pack."
+				: "Which one? " + Game.namesOf(match.ambiguous) + " -- be more specific.", Style.WARNING);
+			return;
+		}
+		if (match.item.value > 0) {
+			await Typewriter.Type(match.item.name + " is worth something -- sell it to Rose or Ben, or store it, rather than discarding it.", Style.WARNING);
+			return;
+		}
+		const idx = this.character.inventory.items.indexOf(match.item);
+		this.character.inventory.items.splice(idx, 1);
+		await Typewriter.Type("You discard the " + match.item.name.toLowerCase() + ". The woods will find a use for it, or not.", Style.ITEM);
+	}
+
 	private async equipDirect(choice: string): Promise<void> {
 		let unequip: boolean = choice.startsWith("unequip ");
 		let wanted: string = choice.substring(unequip ? 8 : 6).replace(/^the /, "").trim();
@@ -3793,6 +3878,7 @@ export class Game {
 		case "give coin": await this.giveLampCoin(tile); break;
 		case "buyback": await this.skyeScreen(); break;
 		case "mayor": await this.mayorCommand("mayor", tile); break;
+		case "forge": await this.forgeScreen(); break;
 		default: break;
 		}
 	}
@@ -4063,8 +4149,9 @@ export class Game {
 		case "coin": case "give lamp coin": case "give lamp a coin":
 			wanted = "give coin"; break;
 		case "skye": case "blanket": case "recovery": wanted = "buyback"; break;
+		case "blacksmith": case "refine": wanted = "forge"; break;
 		case "shop": case "bank": case "inn": case "spells": case "church":
-		case "give coin": case "buyback": wanted = text; break;
+		case "give coin": case "buyback": case "forge": wanted = text; break;
 		default: wanted = null; break;
 		}
 		if (wanted === null) {
@@ -4634,6 +4721,155 @@ export class Game {
 	// ------------------------------------------------------------------
 	// Rose's shop
 	// ------------------------------------------------------------------
+
+
+	/** Ben's forge: buy basic metal gear, sell metal gear, refine. */
+	private async forgeScreen(): Promise<void> {
+		if (!this.town().alive(TownNpc.BEN))
+		{
+			await Typewriter.Type("\n" + TownDialogue.line(TownNpc.BEN,
+					TownDialogue.Situation.DEAD_PLACE, this.town(), this.character.name), Style.NPC);
+			return;
+		}
+		await Typewriter.Type("\n" + TownDialogue.line(TownNpc.BEN,
+				TownDialogue.greeting(TownNpc.BEN, this.town(), this.knownFace), this.town(),
+				this.character.name), Style.NPC);
+		while (true)
+		{
+			if (!this.town().alive(TownNpc.BEN) || this.character.health.current < 1)
+			{
+				return;
+			}
+			await Typewriter.TypeInstant("\nYour purse: " + Money.describePurse(this.character.inventory),
+					Style.CURRENCY);
+			const stock = Blacksmith.stockItems();
+			for (let i = 0; i < stock.length; i++)
+			{
+				await Typewriter.TypeInstant("  " + (i + 1) + ". " + stock[i].name + " -- "
+						+ Money.describeCopper(this.town().benSellPriceCopper(stock[i])) + " each",
+						Style.PRICE);
+			}
+			const packGear = this.character.inventory.items.filter(
+				(item) => Blacksmith.isForgeGear(item));
+			const equippedGear = this.character.inventory.equipped().filter(
+				(item) => Blacksmith.isForgeGear(item));
+			if (packGear.length !== 0)
+			{
+				await Typewriter.TypeInstant("In your pack (Ben buys metal): "
+					+ groupItems(packGear).map((g) => g.label + " ("
+						+ Money.describeCopper(this.town().benBuyPriceCopper(g.item) ?? 0)
+						+ " each)").join(", "), Style.ITEM);
+			}
+			const refinable = [...packGear, ...equippedGear].filter(
+				(item) => Blacksmith.canRefine(item));
+			if (refinable.length !== 0)
+			{
+				await Typewriter.TypeInstant("Refinable: " + refinable.map((item) =>
+					item.name + " -> " + Blacksmith.refinedName(item) + " ("
+					+ Money.describeCopper(Blacksmith.refineCost(item) ?? 0) + ")").join(", "),
+					Style.ITEM);
+			}
+			await this.printActionOptions("[buy <name or number> / sell <name> / refine <name> / talk / leave]");
+			this.setActions(["talk", "leave"]);
+			const purseCopper = this.character.inventory.coins().totalCopper();
+			const rows: ClickableItem[] = [];
+			for (const item of stock)
+			{
+				const price = this.town().benSellPriceCopper(item);
+				rows.push({ label: "Buy " + item.name,
+					detail: Money.describeCopper(price),
+					command: "buy " + item.name.toLowerCase(),
+					disabled: purseCopper < price,
+					disabledReason: purseCopper < price ? "can't afford it" : undefined });
+			}
+			for (const group of groupItems(packGear))
+			{
+				rows.push({ label: "Sell " + group.label,
+					detail: "Ben pays " + Money.describeCopper(
+						this.town().benBuyPriceCopper(group.item) ?? 0) + " each",
+					command: "sell " + group.item.name.toLowerCase() });
+			}
+			for (const item of refinable)
+			{
+				const cost = Blacksmith.refineCost(item) ?? 0;
+				rows.push({ label: "Refine " + item.name + " -> " + Blacksmith.refinedName(item),
+					detail: Money.describeCopper(cost),
+					command: "refine " + item.name.toLowerCase(),
+					disabled: purseCopper < cost,
+					disabledReason: purseCopper < cost ? "can't afford it" : undefined });
+			}
+			this.setClickable("Ben's forge -- buy / sell / refine", rows);
+			this.emitServiceContext(TownNpc.BEN, rows);
+			this.emitTownMap();
+			const input = await this.readLine();
+			if (input === null)
+			{
+				await this.saveCharacter(); await this.town().save(); return;
+			}
+			const text = input.trim().toLowerCase();
+			if (text === "leave" || text === "back" || text === "done" || text === "exit")
+			{
+				await this.saveCharacter(); await this.town().save(); return;
+			}
+			if (await this.handleQuestCommand(text, TownMap.tileForNpc(TownNpc.BEN)!))
+			{
+			} else if (await this.handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.BEN)!))
+			{
+			} else if (Game.isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) !== null)
+			{
+				await this.talkInService(TownNpc.BEN, text);
+			} else if (text === "examine" || text === "sheet")
+			{
+				await this.printNpcSheet(TownNpc.BEN);
+			} else if (text.startsWith("buy "))
+			{
+				const wanted = text.substring(4).replace(/^the /, "").trim();
+				let item: Item | null = null;
+				const index = parseInt(wanted, 10) - 1;
+				if (!Number.isNaN(index) && index >= 0 && index < stock.length
+						&& String(index + 1) === wanted)
+				{
+					item = stock[index];
+				} else
+				{
+					item = Items.matchIn(stock, wanted).item;
+				}
+				await Typewriter.Type(item !== null
+					? this.town().buyFromBen(this.character, item)
+					: "\"Not on my rack, " + this.character.name + ".\"", Style.ITEM);
+			} else if (text.startsWith("sell "))
+			{
+				const wanted = text.substring(5).replace(/^the /, "").trim();
+				const match = Items.matchIn(this.character.inventory.items, wanted);
+				await Typewriter.Type(match.item !== null
+					? this.town().sellToBen(this.character, match.item)
+					: "\"Nothing by that name in your pack, " + this.character.name
+						+ ". Unequip it first if you're wearing it.\"", Style.CURRENCY);
+			} else if (text.startsWith("refine "))
+			{
+				const wanted = text.substring(7).replace(/^the /, "").trim();
+				const candidates = [...this.character.inventory.items,
+					...this.character.inventory.equipped()];
+				const match = Items.matchIn(candidates, wanted);
+				if (match.item !== null)
+				{
+					await Typewriter.Type(this.town().refineWithBen(this.character, match.item), Style.ITEM);
+					this.character.recalculateAC();
+				} else
+				{
+					await Typewriter.Type(match.ambiguous.length === 0
+						? "\"You don't have that, " + this.character.name + ".\""
+						: "\"Which one? " + Game.namesOf(match.ambiguous) + "\"", Style.WARNING);
+				}
+			} else
+			{
+				await Typewriter.Type("Try: buy longsword, sell dagger, refine longsword, talk, or leave.", Style.WARNING);
+			}
+			await this.saveCharacter(); await this.town().save();
+			if (!await this.pauseAndClear()) { return; }
+		}
+	}
 
 	private async merchantScreen(): Promise<void> {
 		this.io.clearScreen();
@@ -6074,6 +6310,15 @@ export class Game {
 					gearItems.push({ label: "Equip " + group.label,
 						detail: "in your pack",
 						command: "equip " + item.name.toLowerCase() });
+				}
+			}
+			for (const group of groupItems(this.character.inventory.items))
+			{
+				if (group.item.value <= 0)
+				{
+					gearItems.push({ label: "Discard " + group.label,
+						detail: "worthless; may snap / take up space",
+						command: "discard " + group.item.name.toLowerCase() });
 				}
 			}
 			for (const item of this.character.inventory.equipped())

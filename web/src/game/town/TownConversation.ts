@@ -1889,6 +1889,129 @@ export class TownConversation {
 		"About {other}: a resident in good standing, mostly, and entirely themselves. The town would be less without them.",
 	];
 
+	// Ben the Blacksmith (v9): compact tables, same shapes as
+	// the mayor's (greet 8, react 9, topic 4x6, deeper 6, tone 3,
+	// goodbye 3, events 8, cond 5), plus per-NPC others lines
+	// indexed by the chosen NPC's ordinal. He/him; his cat is
+	// Lugnut, the grey workshop cat he begged someone to take
+	// and then kept.
+	private static readonly BEN_GREET: string[][] = [
+		["{name}, is it? Ben. Forge is hot, rack is full, cat is Lugnut and he supervises. Iron gear, metal bought back, refining if your purse can stand it.",
+		 "{name}. New face, same stairs. I'm Ben, I work iron. Everything on the rack is in stock because I make more. That is the whole pitch."],
+		["{name}. Hmm. {lastDeath} had gear I worked on once. It is down there now, with the rest. Yours, I can refine. For coin, {name}, always for coin.",
+		 "Well, {name}. {lastDeath} stood there too, asking about prices. The forge remembers. So does Lugnut, and he liked {lastDeath}."],
+		["{name}. Back again, and breathing. Gear holding up? Bring me metal or bring me coin; both keep the forge lit.",
+		 "There you are, {name}. Rack's full, hearth's hot. What are we fixing, buying, or selling today?"],
+		["{name}, again. At this point Lugnut has a spot picked out for you. The warm one. Do not tell him I told you.",
+		 "You know where the anvil is, {name}. Regulars get the honest prices. Everyone gets the honest prices. You get them with conversation."],
+		["{name}! My favorite customer. The good steel is out today, and Lugnut chirped when you came in. That is practically a parade.",
+		 "There you are, {name}. Come in, mind the quench barrel. Anything you need worked, it gets worked first."],
+		["{name}. Prices went up. Funny how that happens after certain incidents at my forge.",
+		 "Oh, it is you, {name}. Iron still for sale. Warmth is out of stock. Lugnut is judging you; so am I."],
+		["{name}. Buy, sell, refine, or leave. Hands where I can see them; the hammer stays where you can see it.",
+		 "Still trading, {name}, because iron is iron. Do not mistake that for forgiveness."],
+		["{name}. One wrong move and we finish what you started, anvil and all. Speak, then go.",
+		 "I have not forgotten, {name}. Neither has Lugnut, and he forgets nothing with grease on it. State your business."],
+	];
+	private static readonly BEN_REACT: string[][] = [
+		["A fallen paladin, {name}. Erika will have opinions. Me, I will still refine your gear. Steel does not judge; it just needs paying for."],
+		["You are hurt, {name}. Mousey first, forge after. Bleeding on the iron helps nobody."],
+		["That gear, {name}. I have seen better armor on a scarecrow with ambitions. The rack is right there; Rose's shelves too, if coin is short."],
+		["Fine equipment, {name}. Someone worked that properly. Bring it to me when you want it finer; refining is my whole sermon."],
+		["A seasoned delver, {name}. Deep floors need deep gear. +2, +3 -- you know where the forge is."],
+		["New to delving, {name}? Then hear a smith: buy iron you can afford, sell me what you find, and come back up. Dead customers refine nothing."],
+		["Same trade in the blood, {name}. You know what good steel feels like. I respect that; Lugnut respects it more."],
+		["Kin, of a sort, {name}. Humans built this forge. Well. This human did. Close enough."],
+		["The town watches you carefully, {name}. I watch your hands. Give us both reasons to relax."],
+	];
+	private static readonly BEN_TOPIC: string[][] = [
+		["Ben, blacksmith of {town}, he/him. I keep the forge, the rack, and a cat named Lugnut who showed up at the shop, stayed for weeks, and got kept after I begged someone to take him. We do not discuss it.",
+		 "I was a fighter once, {name}. Still am, when the town needs one. Mostly now I make sure other people's steel comes back up the stairs with them attached.",
+		 "The hammer, the anvil, the quench barrel, the cat. That is the whole biography, {name}. The rest is work, and the work is honest.",
+		 "Lugnut supervises every repair. Grey cat, workshop dust on his paws, mechanical-minded. He chirps when a piece is right. He has never once been wrong.",
+		 "I remember every piece I have refined and most of the faces that carried them, {name}. New faces included. Especially new faces with old walks.",
+		 "Steal from me, fight me, talk me down -- it is all covered, {name}. The forge has seen worse than you. It has also seen better. Aim for better."],
+		["Services, {name}: iron weapons, armor, and shields always in stock -- I make more, so the rack never empties -- at a markup over Rose. She is finite and cheaper; I am neither.",
+		 "I buy weapons, armor, and shields back at sixty percent of value, {name}, better coin than Rose pays. Potions, food, and fishing rods are her department. Metal is mine.",
+		 "Refining: one step at a time, up to +3. A hundred gold minimum, ten times the piece's worth if that is more, and it triples every step. Serious coin, serious edge.",
+		 "Bring me a longsword and a hundred fifty gold and it comes back +1, {name}. Bring me a dagger and it is a hundred flat -- the floor is the floor, even for small steel.",
+		 "Opinion moves my prices like everyone's, {name}. Fond gets a break, furious gets a surcharge. The iron does not care. I do, a little.",
+		 "Equipped or in your pack, either way I can refine it, {name}. Hand it over, pay the coin, mind the edge when it comes back. Lugnut supervises the quench."],
+		["Gossip, {name}? Rose counts stock, Elior counts coin, I count hammer blows, and Lugnut counts all of us. Major owns the alley. That is the town, complete.",
+		 "Rose and I have an arrangement: she sells finite and cheap, I sell always and dear, and we both buy what the dungeon gives up. She wins on price. I win on Tuesdays.",
+		 "The mayor moved the whole town once and my forge landed somewhere new, chimney and all. Liefling swears it is normal. Lugnut slept through it. Cats.",
+		 "Lamp sings outside the forge sometimes. The iron rings along if the night is right. I pretend not to listen. The bellows keep time anyway.",
+		 "Mousey patches people, Erika shelters them, Ali teaches them, Skye brings back their things, and I make the things worth bringing back. We are a system, {name}.",
+		 "Visitors ask if the forge ever closes. It does not, {name}. Dawn, noon, dusk, night -- the hearth is hot and so am I. The cat naps in shifts."],
+		["The dungeon under the gate eats gear, {name}. Kobolds eye my tools, goblins eye Rose's shelves, and everything down there eyes you. Go down in iron, come up in one piece.",
+		 "Bosses beaten bring better stock to Rose and Ali. Me, I just refine what you already trust. A +1 you know beats a mystery blade every time.",
+		 "Gleaming ore from below makes the best steel, {name}. Bring me a chunk and the civic board pays you for the errand. Rose wants it too. We compete. Politely.",
+		 "Skye goes down after the fighting and brings back what the dead carried. Half of it crosses my anvil eventually. I spell no names; that is her ledger. I just fix edges.",
+		 "Rest before you delve, {name}, and check your straps. More delvers die of loose buckles than of dragons. There are no dragons. There are buckles.",
+		 "The stairs have taken residents and returned legends, {name}. I would prefer you in the second column, carrying something I refined."],
+	];
+	private static readonly BEN_DEEPER: string[][] = [
+		["Deeper, {name}? Lugnut showed up at the shop one day and stayed for weeks. I begged someone to take him. Then I kept him. He chirps at good steel. That is the whole story and it is enough."],
+		["The refining prices are steep because the work is, {name}. Each step is harder than the last and the steel remembers every blow. +3 is the ceiling of my hammer. Beyond that is magic, and Ali."],
+		["More gossip: Rose sends me customers whose purses are too heavy and I send her customers whose needs are too specific. Neither of us admits it. The town runs on it anyway."],
+		["Deeper on the dungeon: bring me ore, bring me kobold trouble ended, bring me gear that survived. The forge grows when delvers do, {name}, same as the town."],
+		["About the others: ask me by name and I will tell you straight. I work beside them all, and Lugnut has opinions about each. His are final."],
+		["Recent events are in the hammer marks, {name}. Deaths, bosses, restocks -- the town writes it down so nobody carries it alone. I just keep the iron ready."],
+	];
+	private static readonly BEN_TONE: string[][] = [
+		["Kindly said, {name}. The forge notes it. Lugnut chirped, which settles it."],
+		["Rude, {name}. The anvil has heard worse. My opinion files it under slag."],
+		["Noted, {name}. Brief and to the point, like a good nail."],
+	];
+	private static readonly BEN_GOODBYE: string[][] = [
+		["Goodbye, {name}. Forge stays hot, rack stays full. Mind the cat on your way out; he minds you."],
+		["Until next time, {name}. Favorite customer. Lugnut has your spot warm. No take-backs."],
+		["Go on, then, {name}. The iron will be here. Try to be here too, next time."],
+	];
+	private static readonly BEN_EVENTS: string[][] = [
+		["We keep the memorials, {name}. {memorial} is in the graveyard and in my memory both. I worked their gear once, maybe. The forge remembers."],
+		["{deaths} deaths, {name}. I read no register; I count the pieces that never came back across the anvil. It keeps me honest."],
+		["Bosses beaten: the town's best is {townBosses}, {name}. Rose and Ali stock better for it. I refine better for it. Civic pride, with sparks."],
+		["Shipments delivered, shelves turned over -- the town provides, {name}. My rack never empties either way. That is the point of a forge."],
+		["Lamp has been given {lampGifts} coins over the years, {name}. The town keeps him; he keeps our songs. Sometimes he sings to the iron."],
+		["My opinion of you stands at {opinionLabel}, {name}. It moves my prices, same as everyone's. Earned either way."],
+		["{deadNpc} is gone, {name}. The town is smaller for it. Services end; memory does not. Lugnut still looks for them."],
+		["Quiet times, {name}. The hearth is hot, the cat is asleep in the warm spot, and the dungeon waits. A smith could ask for no better report."],
+	];
+	private static readonly BEN_COND: string[][] = [
+		["No bosses yet, {name}. The deep floors wait, and so does +2. Start with iron you trust."],
+		["You are hurt, {name}. Mousey, then rest, then forge. In that order, and I will check your straps myself."],
+		["No healing potions, {name}? Rose stocks them. Iron is my department; not dying is yours."],
+		["That gear, {name}. My rack first, dungeon after. Smith's advice, free with the conversation."],
+		["Seasoned, {name}. The deep floors know your name. Make sure your edge does too -- refining is right here."],
+	];
+	/** Ben on each other NPC, indexed by their ordinal. */
+	private static readonly BEN_OTHERS: string[][] = [
+		["Rose? Finite shelves, exact prices, memory like a ledger. She sells cheaper than me and buys worse, {name}, and we both know it. Best merchant I ever argued with."],
+		["Elior counts coin the way I count hammer blows, {name}: exactly, and twice. The vault, the ledger, the mace -- all accounted for. Trust him with money. I do."],
+		["Erika keeps the inn, the room, and an oath, {name}. Paladin first, innkeeper second. If your gear comes back from the dungeon without you, she kept your things safe."],
+		["Ali sells spells the way I sell iron, {name}: finite, exact, opinions included. Magic past +3 is her department. We stay out of each other's smoke."],
+		["Mousey patches people up and feeds Major, {name}. Gentle prices, gentle everything. Lugnut approves of her, which in this town is a character reference."],
+		["Lamp was a bard once and still is on good nights, {name}. He sings outside the forge and the iron rings along. Spare him a coin; he knows true things."],
+		["Skye recovers what the dead carried and sells it back, {name}, names spelled right. Half of it crosses my anvil. They do the stairs so the rest of us do not have to."],
+		["Mayor Liefling sells the house plot, arranges upgrades, and can move the whole town free under the same name, {name}. My forge landed somewhere new once. He remembers everyone."],
+		["Me? Ben. Forge, rack, cat. Ask about the refining if you want the sermon, {name}."],
+	];
+	/** What each other NPC says about Ben, by speaker ordinal. */
+	private static readonly ABOUT_BEN: string[] = [
+		"Ben? Always in stock and priced like it, {name}. He buys metal better than I do and refines to +3. We compete politely. His cat Lugnut runs the forge, whatever Ben says.",
+		"Ben the Blacksmith. Exact prices, honest iron, a till I have never had to correct, {name}. He buys metal at sixty percent. I have done the arithmetic. So has he.",
+		"Ben keeps the forge and Lugnut keeps Ben, {name}. He begged someone to take that cat once, then kept him. Good steel, good heart, gruff packaging.",
+		"Ben refines steel to +3, {name}, which is where my department begins. A precise man, for a hammer. His cat supervises. Cats understand supervision.",
+		"Ben is kind under the soot, {name}. He keeps the forge hot for everyone and Lugnut warm beside it. If your gear breaks, he is who you want.",
+		"Ben! I sing outside his forge and the iron rings along, {name}. He pretends not to listen. Lugnut chirps in key. True things, both.",
+		"Ben buys metal back fair and refines what survives, {name}. Half my blanket crosses his anvil eventually. He spells no names. I do that part.",
+	];
+	/** The mayor on Ben (his ordinal has no ABOUT_BEN row). */
+	private static readonly MAYOR_ABOUT_BEN =
+		"Ben the Blacksmith? A resident in excellent standing, {name}. Iron always in stock, metal bought back fair, refining to +3 -- and Lugnut, who supervises the forge and, by extension, the town.";
+
+
 	private constructor() {
 	}
 
@@ -1907,6 +2030,7 @@ export class TownConversation {
 			case TownNpc.LAMP: return "Ask about rumors and coins";
 			case TownNpc.SKYE: return "Ask about recovery and buyback";
 			case TownNpc.LIEFLING: return "Ask about the house, upgrades, and moving town";
+			case TownNpc.BEN: return "Ask about the forge and refining";
 			default: return "Ask about trade";
 			}
 		case Topic.GOSSIP:
@@ -1952,6 +2076,7 @@ export class TownConversation {
 		case TownNpc.LAMP: return "give coin";
 		case TownNpc.SKYE: return "buyback";
 		case TownNpc.LIEFLING: return "mayor";
+		case TownNpc.BEN: return "forge";
 		default: return "talk";
 		}
 	}
@@ -1967,6 +2092,7 @@ export class TownConversation {
 		case TownNpc.LAMP: return "Give Lamp a coin";
 		case TownNpc.SKYE: return "Browse Skye's blanket (buyback)";
 		case TownNpc.LIEFLING: return "Mayor Liefling: house, upgrades, move town";
+		case TownNpc.BEN: return "Ben's forge: buy, sell, refine gear";
 		default: return "Trade";
 		}
 	}
@@ -1991,14 +2117,19 @@ export class TownConversation {
 			category = 2;
 		}
 		const mayor = npc === TownNpc.LIEFLING;
-		let line = Dialogue.pick(mayor
-			? TownConversation.MAYOR_GREET[category]
-			: TownConversation.GREET[npc.ordinal()][category]);
+		const ben = npc === TownNpc.BEN;
+		let line = Dialogue.pick(ben
+			? TownConversation.BEN_GREET[category]
+			: mayor
+				? TownConversation.MAYOR_GREET[category]
+				: TownConversation.GREET[npc.ordinal()][category]);
 		const reaction = TownConversation.reactionCategory(npc, character);
 		if (reaction >= 0) {
-			line += " " + Dialogue.pick(mayor
-				? TownConversation.MAYOR_REACT[reaction]
-				: TownConversation.REACT[npc.ordinal()][reaction]);
+			line += " " + Dialogue.pick(ben
+				? TownConversation.BEN_REACT[reaction]
+				: mayor
+					? TownConversation.MAYOR_REACT[reaction]
+					: TownConversation.REACT[npc.ordinal()][reaction]);
 		}
 		return TownConversation.fill(line, npc, town, character, null);
 	}
@@ -2045,6 +2176,10 @@ export class TownConversation {
 	}
 
 	private static classKin(npc: TownNpc, className: string): boolean {
+		if (npc === TownNpc.BEN) {
+			return className === "Fighter" || className === "Barbarian"
+				|| className === "Paladin";
+		}
 		if (npc === TownNpc.LIEFLING) {
 			return className === npc.characterClass;
 		}
@@ -2069,6 +2204,9 @@ export class TownConversation {
 	}
 
 	private static raceKin(npc: TownNpc, race: string): boolean {
+		if (npc === TownNpc.BEN) {
+			return race === "Human" || race === "Dwarf";
+		}
 		if (npc === TownNpc.LIEFLING) {
 			return race === npc.race;
 		}
@@ -2096,6 +2234,9 @@ export class TownConversation {
 		if (npc === TownNpc.LIEFLING) {
 			return TownConversation.mayorTopicLine(topic, town, character, other);
 		}
+		if (npc === TownNpc.BEN) {
+			return TownConversation.benTopicLine(topic, town, character, other);
+		}
 		const index = npc.ordinal();
 		let line: string;
 		switch (topic) {
@@ -2117,7 +2258,9 @@ export class TownConversation {
 			}
 			line = chosen === TownNpc.LIEFLING
 				? "Mayor Liefling? He sells the house plot, arranges upgrades, and can move the whole town for free under the same name. He remembers everyone, {name}. Everyone."
-				: Dialogue.pick(TownConversation.OTHERS[index][chosen.ordinal()]);
+				: chosen === TownNpc.BEN
+					? TownConversation.ABOUT_BEN[index]
+					: Dialogue.pick(TownConversation.OTHERS[index][chosen.ordinal()]);
 			return TownConversation.fill(line, npc, town, character, chosen);
 		}
 		case Topic.EVENTS: {
@@ -2189,7 +2332,9 @@ export class TownConversation {
 				const candidates = TownNpc.values().filter((c) => c !== npc);
 				chosen = candidates[Rng.nextInt(candidates.length)];
 			}
-			line = Dialogue.pick(TownConversation.MAYOR_OTHERS);
+			line = chosen === TownNpc.BEN
+				? TownConversation.MAYOR_ABOUT_BEN
+				: Dialogue.pick(TownConversation.MAYOR_OTHERS);
 			return TownConversation.fill(line, npc, town, character, chosen);
 		}
 		case Topic.EVENTS: {
@@ -2213,21 +2358,71 @@ export class TownConversation {
 		return TownConversation.fill(line, npc, town, character, other);
 	}
 
+	private static benTopicLine(topic: Topic, town: Town,
+			character: Character, other: TownNpc | null): string {
+		const npc = TownNpc.BEN;
+		let line: string;
+		switch (topic) {
+		case Topic.SELF:
+		case Topic.SERVICE:
+		case Topic.GOSSIP:
+			line = Dialogue.pick(TownConversation.BEN_TOPIC[topic.ordinal()]);
+			break;
+		case Topic.DUNGEON:
+			line = Dialogue.pick(TownConversation.BEN_TOPIC[3]);
+			line += " " + Dialogue.pick(TownConversation.BEN_COND[
+				TownConversation.condCategory(npc, town, character)]);
+			break;
+		case Topic.OTHERS: {
+			let chosen = other;
+			if (chosen === null || chosen === npc) {
+				const candidates = TownNpc.values().filter((c) => c !== npc);
+				chosen = candidates[Rng.nextInt(candidates.length)];
+			}
+			line = Dialogue.pick(
+				TownConversation.BEN_OTHERS[chosen.ordinal()]);
+			return TownConversation.fill(line, npc, town, character, chosen);
+		}
+		case Topic.EVENTS: {
+			const applicable: number[] = [];
+			if (town.newestMemorial() !== null) applicable.push(0);
+			if (town.deaths > 0) applicable.push(1);
+			if (town.townBossesBeaten > 0 || character.bossesBeaten > 0) applicable.push(2);
+			if (town.shipmentsDelivered > 1 || town.aliShipmentsDelivered > 1) applicable.push(3);
+			if (town.lampGifts > 0) applicable.push(4);
+			if (town.opinion(npc) !== 0) applicable.push(5);
+			if (TownConversation.deadNpcName(npc, town) !== null) applicable.push(6);
+			if (applicable.length === 0) applicable.push(7);
+			const category = applicable[Rng.nextInt(applicable.length)];
+			line = Dialogue.pick(TownConversation.BEN_EVENTS[category]);
+			break;
+		}
+		default:
+			line = Dialogue.pick(TownConversation.BEN_TOPIC[0]);
+			break;
+		}
+		return TownConversation.fill(line, npc, town, character, other);
+	}
+
 	static deeperLine(npc: TownNpc, topic: Topic, town: Town, character: Character): string {
 		const topicIndex = Math.max(0, Math.min(5, topic.ordinal()));
 		return TownConversation.fill(
-			Dialogue.pick(npc === TownNpc.LIEFLING
-				? TownConversation.MAYOR_DEEPER[topicIndex]
-				: TownConversation.DEEPER[npc.ordinal()][topicIndex]),
+			Dialogue.pick(npc === TownNpc.BEN
+				? TownConversation.BEN_DEEPER[topicIndex]
+				: npc === TownNpc.LIEFLING
+					? TownConversation.MAYOR_DEEPER[topicIndex]
+					: TownConversation.DEEPER[npc.ordinal()][topicIndex]),
 			npc, town, character, null);
 	}
 
 	static toneLine(npc: TownNpc, tone: Tone, town: Town, character: Character): string {
 		const toneIndex = tone === Tone.KIND ? 0 : tone === Tone.RUDE ? 1 : 2;
 		return TownConversation.fill(
-			Dialogue.pick(npc === TownNpc.LIEFLING
-				? TownConversation.MAYOR_TONE[toneIndex]
-				: TownConversation.TONE[npc.ordinal()][toneIndex]),
+			Dialogue.pick(npc === TownNpc.BEN
+				? TownConversation.BEN_TONE[toneIndex]
+				: npc === TownNpc.LIEFLING
+					? TownConversation.MAYOR_TONE[toneIndex]
+					: TownConversation.TONE[npc.ordinal()][toneIndex]),
 			npc, town, character, null);
 	}
 
@@ -2235,13 +2430,30 @@ export class TownConversation {
 		const opinion = town.opinion(npc);
 		const category = opinion >= 20 ? 1 : opinion < 0 ? 2 : 0;
 		return TownConversation.fill(
-			Dialogue.pick(npc === TownNpc.LIEFLING
-				? TownConversation.MAYOR_GOODBYE[category]
-				: TownConversation.GOODBYE[npc.ordinal()][category]),
+			Dialogue.pick(npc === TownNpc.BEN
+				? TownConversation.BEN_GOODBYE[category]
+				: npc === TownNpc.LIEFLING
+					? TownConversation.MAYOR_GOODBYE[category]
+					: TownConversation.GOODBYE[npc.ordinal()][category]),
 			npc, town, character, null);
 	}
 
 	static variantCount(npc: TownNpc, topic: Topic): number {
+		if (npc === TownNpc.BEN) {
+			switch (topic) {
+			case Topic.SELF:
+			case Topic.SERVICE:
+			case Topic.GOSSIP:
+			case Topic.DUNGEON:
+				return TownConversation.BEN_TOPIC[topic.ordinal()].length;
+			case Topic.OTHERS:
+				return TownConversation.BEN_OTHERS[0].length;
+			case Topic.EVENTS:
+				return TownConversation.BEN_EVENTS[7].length;
+			default:
+				return 0;
+			}
+		}
 		if (npc === TownNpc.LIEFLING) {
 			switch (topic) {
 			case Topic.SELF:

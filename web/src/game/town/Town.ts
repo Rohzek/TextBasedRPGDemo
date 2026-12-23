@@ -5,6 +5,7 @@ import { Character } from "../character/Character.js";
 import { Coins } from "../character/Coins.js";
 import { Money } from "../character/Money.js";
 import { Proficiencies } from "../character/classes/Proficiencies.js";
+import { Armor } from "../items/Armor.js";
 import { Item } from "../items/Item.js";
 import { Gear } from "../items/Gear.js";
 import { Items } from "../items/Items.js";
@@ -30,6 +31,7 @@ import {
   legacyLayout, moveSeed, sanitizeLayout,
 } from "./TownLayout.js";
 import type { TownLayoutData } from "./TownLayout.js";
+import { Blacksmith } from "./Blacksmith.js";
 import { TownClock } from "./TownTime.js";
 import type { TownPhase } from "./TownTime.js";
 
@@ -162,8 +164,20 @@ export class Town {
    * descriptions, and the new tiles -- NPC memory/opinion/
    * stock/bank/storage/graveyard/home are preserved. Fresh
    * towns are born updated and never see the option.
+   *
+   * v9: Ben the Blacksmith and his forge. A post-0.5.0 (v8)
+   * town loads with ONLY the forge added -- sanitizeLayout
+   * synthesizes its position, every other layout position is
+   * byte-identical -- and pendingForgeNotice set so the player
+   * is told Ben has set up shop. A pre-0.5.0 town still loads
+   * legacy with the forge parked and unreachable; accepting
+   * updateTownFeatures regenerates the layout including the
+   * forge (its return text announces him). Fresh towns are
+   * born with the forge and no notice. Ben's stock is always
+   * in stock (Blacksmith.STOCK, no counts); ben_till and
+   * pending_forge_notice persist, absent in older saves.
    */
-  static readonly VERSION = 8;
+  static readonly VERSION = 9;
   static readonly BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp access, per character
   static readonly INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
 
@@ -394,6 +408,18 @@ export class Town {
   readonly animalFeedOpinion: Map<string, number> = new Map();
   /** "character" -> serial when feeding last raised Mousey opinion. */
   readonly animalFeedOpinionSerial: Map<string, number> = new Map();
+
+  // ---- v9: Ben the Blacksmith ----------------------------------
+  /** Ben's till: forge sales/refining land here, buybacks pay out. */
+  benTill: Coins = new Coins(200, 100, 20, 50, 2);
+  /**
+   * The forge was newly added to an existing town (v8 -> v9
+   * load) and nobody has been told yet. Game shows the notice
+   * once and clears it. Fresh towns and pre-0.5.0 towns (forge
+   * arrives via updateTownFeatures, whose text announces him)
+   * never set it.
+   */
+  pendingForgeNotice = false;
 
   constructor() {
     for (const npc of TownNpc.values()) {
@@ -973,7 +999,8 @@ export class Town {
           || !this.featuresUpdated && guest.tileId !== "alley"
             && ["flower-garden", "woods-edge", "mayor-hall",
               "house-plot", "shop-back-alley",
-              "spell-shop-back-alley"].includes(guest.tileId)) {
+              "spell-shop-back-alley", "blacksmith",
+              "blacksmith-roof"].includes(guest.tileId)) {
         guest.tileId = this.guestHomeTile(def);
       }
     }
@@ -998,7 +1025,8 @@ export class Town {
           && (this.featuresUpdated
             || !["flower-garden", "woods-edge", "mayor-hall",
               "house-plot", "shop-back-alley",
-              "spell-shop-back-alley"].includes(tileId))) {
+              "spell-shop-back-alley", "blacksmith",
+              "blacksmith-roof"].includes(tileId))) {
         return tileId;
       }
     }
@@ -1221,7 +1249,8 @@ export class Town {
           && (this.featuresUpdated
             || !["flower-garden", "woods-edge", "mayor-hall",
               "house-plot", "shop-back-alley",
-              "spell-shop-back-alley"].includes(tileId)));
+              "spell-shop-back-alley", "blacksmith",
+              "blacksmith-roof"].includes(tileId)));
         if (spots.length > 0) {
           active.tileId = spots[this.seededPick(
             this.name + "|spot|" + def.id + "|" + this.animalSerial
@@ -1447,6 +1476,231 @@ export class Town {
     return "You sell the " + item.name + " for " + Money.describeCopper(price) + ". "
       + transaction.describe("Rose pays") + " Purse: "
       + Money.describePurse(character.inventory) + ".";
+  }
+
+  // ------------------------------------------------------------------
+  // Ben the Blacksmith (v9): always-in-stock iron, metal buyback,
+  // refining to +3. Pricing math in Blacksmith.ts.
+  // ------------------------------------------------------------------
+
+  /** Ben is at his forge tile (and the forge exists in this town). */
+  benHere(tileId: string): boolean {
+    return this.featuresUpdated && this.alive(TownNpc.BEN)
+      && tileId === "blacksmith";
+  }
+
+  /** Forge services need the feature update and a living Ben. */
+  benServicesAvailable(): boolean {
+    return this.featuresUpdated && this.alive(TownNpc.BEN);
+  }
+
+  private benRefusal(): string {
+    if (!this.featuresUpdated) {
+      return "There is no forge in town yet. (Main menu: "
+        + "\"update town features\" adds it, gently -- Ben and all.)";
+    }
+    return "The forge is cold. Ben is gone, and nobody left in "
+      + "town works iron or refines gear.";
+  }
+
+  /** Ben's rack: basic iron gear, always in stock, catalog order. */
+  benStockNames(): string[] {
+    return Blacksmith.stockItems().map((item) => item.name);
+  }
+
+  /** What Ben charges for an item, copper (125% of value, opinion). */
+  benSellPriceCopper(item: Item): number {
+    return Blacksmith.sellPrice(item, this.priceMultiplier(TownNpc.BEN));
+  }
+
+  /**
+   * What Ben pays for gear, copper, or null when he refuses it
+   * (not a weapon/armor/shield, or worth nothing). 60% of value
+   * at neutral opinion, scaled by his sell fraction -- always a
+   * step above Rose's 50% at the same opinion tier.
+   */
+  benBuyPriceCopper(item: Item): number | null {
+    return Blacksmith.buyPrice(item,
+      this.sellFraction(TownNpc.BEN) / 0.5);
+  }
+
+  /** Cost in copper to refine one step, or null (+3 / not gear). */
+  benRefineCostCopper(item: Item): number | null {
+    return Blacksmith.refineCost(item);
+  }
+
+  /**
+   * Buy basic iron gear off Ben's rack. Always in stock -- he
+   * makes more -- at 125% of catalog value before opinion.
+   * Accepts a catalog name (the forge screen's rows) or an Item.
+   */
+  buyFromBen(character: Character, itemName: string | Item): string {
+    if (!this.benServicesAvailable()) {
+      return this.benRefusal();
+    }
+    const name = typeof itemName === "string" ? itemName : itemName.name;
+    const stockItem = Items.byName(name);
+    if (stockItem == null || !Blacksmith.isStocked(name)) {
+      return "\"Not on my rack, " + character.name + ". Iron weapons, "
+        + "iron armor, iron shields -- that is the whole shop. "
+        + "Anything finer, Rose's shelves or the dungeon.\"";
+    }
+    const price = this.benSellPriceCopper(stockItem);
+    const purse = character.inventory.coins();
+    if (purse.totalCopper() < price) {
+      return "\"That's " + Money.describeCopper(price) + ", "
+        + character.name + ". Iron costs what iron costs. "
+        + "Sell me metal, or come back richer.\"";
+    }
+    const transaction = Coins.pay(purse, this.benTill, price);
+    if (transaction == null) {
+      return "\"I can't make change for that, " + character.name
+        + ". Smaller coins, or see Elior about breaking them.\"";
+    }
+    character.inventory.setCoins(purse);
+    character.inventory.items.push(stockItem.copy());
+    let message = "You buy the " + stockItem.name + " for "
+      + Money.describeCopper(price) + ". "
+      + transaction.describe("You hand over") + " Purse: "
+      + Money.describePurse(character.inventory) + ".";
+    if (!Proficiencies.canEquip(character.className(), stockItem)) {
+      message += " Ben grunts. \"A " + character.className()
+        + " can't use that, " + character.name
+        + ". Your coin. Lugnut saw nothing.\"";
+    }
+    return message;
+  }
+
+  /**
+   * Sell a backpack weapon/armor/shield to Ben: 60% of value at
+   * neutral opinion, better than Rose, paid from his till. The
+   * piece is melted down / reworked -- his rack is always the
+   * same basic iron, never your old gear at a markup. Anything
+   * that is not metal gear is refused with a pointer to Rose.
+   */
+  sellToBen(character: Character, item: Item): string {
+    if (!this.benServicesAvailable()) {
+      return this.benRefusal();
+    }
+    if (!character.inventory.items.includes(item)) {
+      return "\"You'd have to unequip that first, " + character.name
+        + ". I buy gear, not the person wearing it.\"";
+    }
+    if (Quests.isQuestItem(item.name)) {
+      return "\"That's board work, " + character.name
+        + ", not scrap. Turn it in to whoever posted it.\"";
+    }
+    const price = this.benBuyPriceCopper(item);
+    if (price == null) {
+      return "\"Not my trade, " + character.name + ". Weapons, armor, "
+        + "shields -- metal I can work. The rest is Rose's "
+        + "department; she buys anything with a price on it.\"";
+    }
+    const purse = character.inventory.coins();
+    const transaction = Coins.payout(this.benTill, purse, price);
+    if (transaction == null) {
+      return "\"My till can't cover that right now, " + character.name
+        + " -- not in coin I can actually hand you. Buy something, "
+        + "or try me after someone else does.\"";
+    }
+    character.inventory.setCoins(purse);
+    character.inventory.items.splice(
+      character.inventory.items.indexOf(item), 1);
+    if (Money.priceCopper(item) >= 1000) {
+      Quests.smallOpinion(this, TownNpc.BEN, character.name,
+        "sell-rare", 3);
+    }
+    return "You sell the " + item.name + " to Ben for "
+      + Money.describeCopper(price) + ". "
+      + transaction.describe("Ben pays") + " Purse: "
+      + Money.describePurse(character.inventory)
+      + ". He sets it by the forge; good metal never stays scrap.";
+  }
+
+  /**
+   * Refine a weapon/armor/shield one +N step (to +3 at most),
+   * in the pack or equipped -- the refined piece takes the old
+   * one's exact place, hand or armor slot included. Cost:
+   * max(100 gp, 10x base value) for +1, tripling per step
+   * (Blacksmith.refineCost). Refused: non-gear (Rose's
+   * department), +3 already, weapons with no refined variant
+   * in the catalog, and armor/shields whose variant has not
+   * reached the catalog yet.
+   */
+  refineWithBen(character: Character, item: Item): string {
+    if (!this.benServicesAvailable()) {
+      return this.benRefusal();
+    }
+    const inventory = character.inventory;
+    const packIndex = inventory.items.indexOf(item);
+    const inMainHand = inventory.main_hand === item;
+    const inOffHand = inventory.off_hand === item;
+    const armorIndex = item instanceof Armor
+      ? inventory.armor.indexOf(item) : -1;
+    if (packIndex < 0 && !inMainHand && !inOffHand && armorIndex < 0) {
+      return "\"You aren't carrying that, " + character.name
+        + ". Bring me the piece itself.\"";
+    }
+    if (Quests.isQuestItem(item.name)) {
+      return "\"That's board work, " + character.name
+        + ". I don't put an edge on other people's errands.\"";
+    }
+    if (!Blacksmith.isForgeGear(item)) {
+      return "\"Not my trade, " + character.name + ". Weapons, armor, "
+        + "shields -- metal I can work. The rest is Rose's "
+        + "department.\"";
+    }
+    if (Blacksmith.tierOf(item) >= 3) {
+      return "\"" + item.name + " is as fine as my hammer makes, "
+        + character.name + ". +3 is the ceiling. Anything beyond "
+        + "that is Ali's department, or the dungeon's.\"";
+    }
+    if (!Blacksmith.canRefine(item)) {
+      return "\"Can't improve that make, " + character.name
+        + ". Some pieces take refining and some just take "
+        + "sharpening. That one is the second kind.\"";
+    }
+    const refinedName = Blacksmith.refinedName(item);
+    const refined = refinedName == null ? null : Items.byName(refinedName);
+    if (refined == null) {
+      return "\"Not yet, " + character.name + ". I can see the "
+        + refinedName + " in my head, but the steel for it "
+        + "hasn't reached my rack. Ask again when it has.\"";
+    }
+    const cost = Blacksmith.refineCost(item);
+    if (cost == null) {
+      return "\"Can't refine that, " + character.name + ".\"";
+    }
+    const purse = inventory.coins();
+    if (purse.totalCopper() < cost) {
+      return "\"Refining the " + item.name + " to " + refined.name
+        + " is " + Money.describeCopper(cost) + ", "
+        + character.name + ". Serious coin for serious work. "
+        + "The forge will keep.\"";
+    }
+    const transaction = Coins.pay(purse, this.benTill, cost);
+    if (transaction == null) {
+      return "\"I can't make change for that, " + character.name
+        + ". Smaller coins, or see Elior about breaking them.\"";
+    }
+    inventory.setCoins(purse);
+    const replacement = refined.copy();
+    if (packIndex >= 0) {
+      inventory.items[packIndex] = replacement;
+    } else if (inMainHand) {
+      inventory.main_hand = replacement;
+    } else if (inOffHand) {
+      inventory.off_hand = replacement;
+    } else {
+      inventory.armor[armorIndex] = replacement as Armor;
+    }
+    Quests.smallOpinion(this, TownNpc.BEN, character.name, "refine", 3);
+    return "Ben works the " + item.name + " at the forge -- heat, "
+      + "hammer, quench, and Lugnut supervising -- and hands back "
+      + "the " + refined.name + " for " + Money.describeCopper(cost)
+      + ". " + transaction.describe("You hand over") + " Purse: "
+      + Money.describePurse(inventory) + ". \"Mind the edge. "
+      + "It's honest now.\"";
   }
 
   // ------------------------------------------------------------------
@@ -1709,8 +1963,10 @@ export class Town {
   static readonly FEATURE_UPDATE_TEXT =
     "Update town features? This one-time update regenerates the "
     + "town layout and descriptions and adds the new places: the "
-    + "mayor's hall, flower garden, woods edge, house plot, and "
-    + "back alleys. It does NOT touch NPC memory or opinion, "
+    + "mayor's hall, flower garden, woods edge, house plot, back "
+    + "alleys, and Ben's forge -- Ben the Blacksmith sells iron "
+    + "gear, buys metal back, and refines weapons and armor. "
+    + "It does NOT touch NPC memory or opinion, "
     + "shop stock, the bank, any storage, the graveyard, or your "
     + "home. The town keeps its name. You can ignore this and "
     + "keep playing exactly as before.";
@@ -1740,7 +1996,10 @@ export class Town {
     this.ensureAnimals();
     return "The town has been gently rearranged: new streets, a "
       + "mayor's hall, a flower garden, a woods edge, a house plot "
-      + "for sale, and back alleys behind the shops. Mayor "
+      + "for sale, back alleys behind the shops, and Ben's forge -- "
+      + "Ben the Blacksmith (he/him) sells iron gear, buys metal "
+      + "back for fair coin, and refines weapons and armor up to "
+      + "+3. His cat Lugnut supervises. Mayor "
       + "Liefling -- a " + this.mayorProfile.race + " "
       + this.mayorProfile.characterClass + ", he/him -- keeps "
       + "office at the hall. Everything else is exactly as you "
@@ -1939,7 +2198,8 @@ export class Town {
       return this.featuresUpdated && this.home.owned;
     }
     if (["mayor-hall", "flower-garden", "woods-edge", "house-plot",
-        "shop-back-alley", "spell-shop-back-alley"].includes(tileId)) {
+        "shop-back-alley", "spell-shop-back-alley",
+        "blacksmith"].includes(tileId)) {
       return this.featuresUpdated;
     }
     return true;
@@ -2246,6 +2506,7 @@ export class Town {
         case TownNpc.LAMP: record.coins = this.lampCoins.copy(); break;
         case TownNpc.SKYE: record.coins = this.skyeTill.copy(); break;
         case TownNpc.LIEFLING: record.coins = this.mayorTill.copy(); break;
+        case TownNpc.BEN: record.coins = this.benTill.copy(); break;
       }
       const existing = NpcRegistry.byId(record.id);
       if (existing != null) {
@@ -2438,6 +2699,9 @@ export class Town {
     };
     json["home"] = this.home.toJson();
     json["time"] = { ticks: this.clock.ticks };
+    // v9: Ben's till + forge-arrival notice.
+    json["ben_till"] = Town.coinsJson(this.benTill);
+    json["pending_forge_notice"] = this.pendingForgeNotice;
     return JSON.stringify(json, null, 2);
   }
 
@@ -2759,14 +3023,39 @@ export class Town {
     // the main menu offers the one-time update. Nothing else about
     // the town changes here -- stock, bank, storage, graveyard,
     // NPC memory/opinion, quests, and home load exactly as saved.
+    // v9: Ben's forge. A post-0.5.0 town whose save predates it
+    // (version < 9, or a layout with no blacksmith position) gets
+    // ONLY the forge synthesized into its layout -- every other
+    // position byte-identical -- plus pendingForgeNotice so the
+    // player hears Ben has set up shop. A pre-0.5.0 town keeps
+    // the forge parked in the legacy layout, no notice, until
+    // updateTownFeatures regenerates including the forge.
+    const savedVersion = typeof json["version"] === "number"
+      ? Math.trunc(json["version"]) : 0;
+    if ("ben_till" in json) {
+      town.benTill = Town.coinsFromJson(Town.optObject(json, "ben_till"));
+    }
+    town.pendingForgeNotice = json["pending_forge_notice"] === true;
+    const rawLayout = json["layout"];
+    const rawPositions = rawLayout != null
+        && typeof rawLayout === "object" && !Array.isArray(rawLayout)
+      ? (rawLayout as JsonObject)["positions"] : null;
+    const layoutHadForge = rawPositions != null
+      && typeof rawPositions === "object"
+      && !Array.isArray(rawPositions)
+      && "blacksmith" in (rawPositions as JsonObject);
     town.featuresUpdated = json["features_updated"] === true;
     const savedLayout = sanitizeLayout(json["layout"]);
     if (town.featuresUpdated) {
       town.layout = savedLayout != null && !savedLayout.legacy
         ? savedLayout
         : generateLayout(foundingSeed(town.name), 0);
+      if (savedVersion < 9 || !layoutHadForge) {
+        town.pendingForgeNotice = true;
+      }
     } else {
       town.layout = legacyLayout();
+      town.pendingForgeNotice = false;
     }
     const mayorJson = Town.optObject(json, "mayor");
     town.mayorProfile = mayorFromJson(mayorJson)

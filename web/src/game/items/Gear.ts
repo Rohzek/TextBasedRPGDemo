@@ -80,7 +80,12 @@ export class Gear {
     { name: "Navigator's Tools", kind: "navigator", tier: 3,
       detail: "use: direction and distance to the boss" },
     { name: "Fishing Tackle", kind: "fishing", tier: 2,
-      detail: "use at a fountain: catch a Fresh Fish" },
+      detail: "fish deep-enough woods water (DC 10) or a town fountain: catch Fresh Fish" },
+    // Whittled from a stick found searching the woods; never
+    // stocked by Rose or dropped as dungeon loot (excluded by
+    // name in vendorGear/lootGear below).
+    { name: "Improvised Fishing Rod", kind: "fishing", tier: 1,
+      detail: "fish deep-enough water (DC 13); may snap; worthless to sell" },
 
     // --- Combat consumables and cures.
     { name: "Antitoxin", kind: "antitoxin", tier: 3,
@@ -284,6 +289,7 @@ export class Gear {
    */
   static vendorGear(tier: number): Gear.Def[] {
     return Gear.DEFS.filter((def) => def.tier <= tier
+      && def.name !== "Improvised Fishing Rod"
       && def.kind !== "meat" && def.kind !== "pelt"
       && def.kind !== "dish");
   }
@@ -296,6 +302,7 @@ export class Gear {
     // Woods/cooking kinds never drop underground: the woods are
     // where they come from, and dungeon loot pools stay as tuned.
     return Gear.DEFS.filter((def) => def.tier <= cap
+      && def.name !== "Improvised Fishing Rod"
       && def.name !== "Fresh Fish" && def.name !== "Hearty Stew"
       && def.name !== "Wild Berries" && def.name !== "Crisp Apple"
       && def.name !== "Honeycomb"

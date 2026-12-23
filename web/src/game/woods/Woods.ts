@@ -2,6 +2,7 @@ import { Rng } from "../../util/Rng.js";
 import { Coins } from "../character/Coins.js";
 import type { Character } from "../character/Character.js";
 import { Direction } from "../dungeon/Direction.js";
+import { Examine } from "../Examine.js";
 import { Enemies } from "../enemies/Enemies.js";
 import type { Enemy } from "../enemies/Enemy.js";
 import { EnemyFactory } from "../enemies/EnemyFactory.js";
@@ -38,6 +39,17 @@ import { Hunt } from "./Hunt.js";
  * Generation uses a local LCG from the entry seed (like Quests)
  * so a seed reproduces a woods exactly for tests, and entering
  * the woods doesn't perturb the global dice sequence.
+ *
+ * Forest update: each visit is 4..11 tiles in each dimension
+ * (independently rolled), ~17% of tiles are impassable
+ * (bramble/boulders/fallen tree/deep water/mire) with the
+ * puzzle and at least ~70% of passable tiles guaranteed
+ * reachable from the south-edge entry, ponds/streams may be
+ * deep enough to fish (tackle DC 10, improvised rod DC 13,
+ * by hand DC 16; a good stick can be scavenged by searching
+ * groves/thickets/hollows), and every woods holds at least
+ * one house ruin and one old camp whose search loot is rolled
+ * once per tile. look()/examine() give the closer view.
  */
 export namespace Woods {
   export type TileKind =
@@ -67,6 +79,14 @@ export namespace Woods {
     animalId: string | null;
     /** This tile holds the puzzle chest. */
     puzzle: boolean;
+    /** Blocked terrain: cannot be entered (kind stays as rolled). */
+    impassable: boolean;
+    /** Flavor for the blocker, e.g. "dense bramble"; null if passable. */
+    blocker: string | null;
+    /** Water depth: 0 none/too shallow, 1 fishable, 2 deep. */
+    waterDepth: number;
+    /** Catches left here before it is fished out (0 = none). */
+    fishStock: number;
   }
 
   export type PuzzleKind = "riddle" | "lever" | "statue";
@@ -114,6 +134,8 @@ export namespace Woods {
     /** Optional gnoll/goblin prowler tile; -1 when none/gone. */
     prowlerTileId: number;
     prowlerName: string | null;
+    /** A good stick (Improvised Fishing Rod) was found this visit. */
+    stickFound: boolean;
     /** LCG state so serialize/deserialize resumes the same woods. */
     rngState: number;
   }
@@ -317,11 +339,76 @@ export namespace Woods {
       answer: "south" },
   ];
 
+  /** Blocker flavor by tile kind (impassable tiles keep their kind). */
+  function blockerFor(rng: Lcg, kind: TileKind): string {
+    switch (kind) {
+      case "stream":
+      case "pond":
+        return rng.pick(["deep water", "a sucking mire", "deep water"]);
+      case "thicket":
+      case "grove":
+      case "hollow":
+      case "mushroom-ring":
+        return rng.pick(["dense bramble", "a fallen giant tree",
+          "dense bramble"]);
+      case "ruin":
+      case "standing-stones":
+        return rng.pick(["boulders", "a fallen giant tree"]);
+      default:
+        return rng.pick(["dense bramble", "boulders", "a sucking mire",
+          "a fallen giant tree"]);
+    }
+  }
+
+  function neighborTiles(tiles: Tile[], width: number, height: number,
+    tile: Tile): Tile[] {
+    const out: Tile[] = [];
+    for (const dir of Direction.values()) {
+      const x = tile.x + dir.dx;
+      const y = tile.y + dir.dy;
+      if (x >= 0 && y >= 0 && x < width && y < height) {
+        out.push(tiles[y * width + x]);
+      }
+    }
+    return out;
+  }
+
+  /** Flood fill over passable tiles from a start tile. */
+  function floodReachable(tiles: Tile[], width: number, height: number,
+    startId: number): Set<number> {
+    const seen = new Set<number>([startId]);
+    const queue = [tiles[startId]];
+    while (queue.length > 0) {
+      const tile = queue.pop() as Tile;
+      for (const next of neighborTiles(tiles, width, height, tile)) {
+        if (!next.impassable && !seen.has(next.id)) {
+          seen.add(next.id);
+          queue.push(next);
+        }
+      }
+    }
+    return seen;
+  }
+
+  function setKind(rng: Lcg, tile: Tile, kind: TileKind): void {
+    tile.kind = kind;
+    tile.name = rng.pick(TILE_NAMES[kind]);
+    tile.description = rng.pick(TILE_DESCRIPTIONS[kind]);
+    tile.waterDepth = 0;
+    tile.fishStock = 0;
+  }
+
   export function generate(options: GenerateOptions = {}): WoodsState {
     const seed = (options.seed ?? Rng.nextInt(0x7fffffff)) | 0;
     const rng = new Lcg(seed);
-    const width = Math.max(4, Math.min(12, options.width ?? 7));
-    const height = Math.max(4, Math.min(12, options.height ?? 7));
+    // Each dimension independently 4..11 when unspecified;
+    // explicit sizes are clamped into the same range.
+    const dimension = (value: number | undefined): number =>
+      value == null ? 4 + rng.nextInt(8)
+        : Math.max(4, Math.min(11, Math.trunc(value)));
+    const width = dimension(options.width);
+    const height = dimension(options.height);
+    const area = width * height;
 
     const kinds: TileKind[] = ["clearing", "grove", "thicket", "stream",
       "pond", "meadow", "ruin", "hollow", "mushroom-ring", "old-camp"];
@@ -338,78 +425,160 @@ export namespace Woods {
           lootCoins: null, lootCoinsTaken: false,
           lootItem: null, lootItemTaken: false,
           animalId: null, puzzle: false,
+          impassable: false, blocker: null,
+          waterDepth: 0, fishStock: 0,
         });
       }
     }
 
-    // Entry at the south-center edge; puzzle stones far from it.
+    // Entry at the south edge, roughly centered; puzzle stones far.
     const entryX = Math.floor(width / 2);
     const entry = tiles[(height - 1) * width + entryX];
-    entry.kind = "edge";
-    entry.name = TILE_NAMES["edge"][0];
-    entry.description = TILE_DESCRIPTIONS["edge"][0];
+    setKind(rng, entry, "edge");
     entry.discovered = true;
 
-    const far = tiles.filter((t) => t.id !== entry.id
-      && Math.abs(t.x - entry.x) + Math.abs(t.y - entry.y) >= 4);
-    const puzzleTile = rng.pick(far.length > 0 ? far : tiles.slice(0, -1));
-    puzzleTile.kind = "standing-stones";
-    puzzleTile.name = TILE_NAMES["standing-stones"][0];
-    puzzleTile.description = TILE_DESCRIPTIONS["standing-stones"][0];
+    const distance = (t: Tile): number =>
+      Math.abs(t.x - entry.x) + Math.abs(t.y - entry.y);
+    let far = tiles.filter((t) => t.id !== entry.id && distance(t) >= 4);
+    if (far.length === 0) {
+      const maxDistance = Math.max(
+        ...tiles.filter((t) => t.id !== entry.id).map(distance));
+      far = tiles.filter((t) => t.id !== entry.id
+        && distance(t) === maxDistance);
+    }
+    const puzzleTile = rng.pick(far);
+    setKind(rng, puzzleTile, "standing-stones");
     puzzleTile.puzzle = true;
 
-    const shuffled = rng.shuffle(tiles.filter((t) => t.id !== entry.id));
+    // Guarantee at least one house ruin and one old camp (their
+    // search loot is a woods staple), on passable, reachable-
+    // eligible tiles that are neither entry nor puzzle.
+    const featurePool = rng.shuffle(tiles.filter(
+      (t) => t.id !== entry.id && t.id !== puzzleTile.id));
+    const ruinTile = featurePool[0];
+    const campTile = featurePool[1];
+    setKind(rng, ruinTile, "ruin");
+    setKind(rng, campTile, "old-camp");
+
+    // Impassable terrain, ~17% per eligible tile. Entry, its
+    // neighbors, the puzzle, and the guaranteed ruin/camp are
+    // always passable.
+    const protectedIds = new Set<number>([entry.id, puzzleTile.id,
+      ruinTile.id, campTile.id,
+      ...neighborTiles(tiles, width, height, entry).map((t) => t.id)]);
+    for (const tile of tiles) {
+      if (!protectedIds.has(tile.id) && rng.chance(17)) {
+        tile.impassable = true;
+        tile.blocker = blockerFor(rng, tile.kind);
+      }
+    }
+    // Connectivity guarantee: the puzzle is reachable and at
+    // least ~70% of passable tiles are reachable from entry.
+    // Carve frontier blockers (impassable tiles touching the
+    // reachable region) until satisfied; each carve grows the
+    // region, so this always terminates.
+    let reachable = floodReachable(tiles, width, height, entry.id);
+    const passableCount = (): number =>
+      tiles.filter((t) => !t.impassable).length;
+    while (!reachable.has(puzzleTile.id)
+      || reachable.size < Math.ceil(0.7 * passableCount())) {
+      const frontier = tiles.filter((t) => t.impassable
+        && neighborTiles(tiles, width, height, t)
+          .some((n) => reachable.has(n.id)));
+      if (frontier.length === 0) {
+        break;
+      }
+      const carved = rng.pick(frontier);
+      carved.impassable = false;
+      carved.blocker = null;
+      reachable = floodReachable(tiles, width, height, entry.id);
+    }
+
+    // Water depth: ponds usually fishable (80%, half of those
+    // deep), streams sometimes (40%, mostly just fishable).
+    for (const tile of tiles) {
+      if (tile.kind === "pond") {
+        tile.waterDepth = rng.chance(80) ? (rng.chance(50) ? 2 : 1) : 0;
+      } else if (tile.kind === "stream") {
+        tile.waterDepth = rng.chance(40) ? (rng.chance(20) ? 2 : 1) : 0;
+      }
+      tile.fishStock = tile.waterDepth > 0 ? 3 : 0;
+    }
+
+    // Contents scale with area, placed on distinct passable
+    // non-entry tiles with no wrap-around overwrite; quotas are
+    // capped by the tiles actually available. The dropped
+    // weapon goes first so there is always exactly one.
+    const pool = rng.shuffle(tiles.filter(
+      (t) => !t.impassable && t.id !== entry.id));
     let cursor = 0;
-    const nextTile = (): Tile => shuffled[cursor++ % shuffled.length];
+    const nextTile = (): Tile | null =>
+      cursor < pool.length ? pool[cursor++] : null;
+    const quota = (wanted: number, reserve: number): number =>
+      Math.max(0, Math.min(wanted, pool.length - cursor - reserve));
+
+    const weaponTile = nextTile() as Tile;
+    weaponTile.lootItem = rng.pick(DROPPED_WEAPONS);
+    weaponTile.lootItemTaken = false;
 
     // Forage: generous -- this is the cooking supply run.
-    const forageCount = 8 + rng.nextInt(5); // 8..12
+    const forageCount = quota(
+      Math.max(3, Math.round(area * 0.18))
+        + rng.nextInt(1 + Math.floor(area / 25)), 3);
     for (let i = 0; i < forageCount; i++) {
-      const tile = nextTile();
-      const pool = FORAGE_BY_KIND[tile.kind]
+      const tile = nextTile() as Tile;
+      const foragePool = FORAGE_BY_KIND[tile.kind]
         ?? ["Wild Berries", "Wild Herbs"];
-      tile.forageItem = rng.pick(pool);
+      tile.forageItem = rng.pick(foragePool);
       tile.forageTaken = false;
     }
 
     // Lost coins: small, hidden, weaker than any dungeon room.
-    const coinCount = 3 + rng.nextInt(3); // 3..5
+    const coinCount = quota(
+      Math.max(1, Math.round(area * 0.07)) + rng.nextInt(3), 2);
     for (let i = 0; i < coinCount; i++) {
-      const tile = nextTile();
+      const tile = nextTile() as Tile;
       tile.lootCoins = new Coins(5 + rng.nextInt(40),
         rng.chance(50) ? 1 + rng.nextInt(3) : 0, 0,
         rng.chance(15) ? 1 : 0, 0);
       tile.lootCoinsTaken = false;
     }
 
-    // Exactly one dropped weapon, visible.
-    const weaponTile = nextTile();
-    weaponTile.lootItem = rng.pick(DROPPED_WEAPONS);
-    weaponTile.lootItemTaken = false;
-
     // Huntable animals on their own tiles.
-    const animalCount = 6 + rng.nextInt(4); // 6..9
+    const animalCount = quota(
+      Math.max(2, Math.round(area * 0.14)) + rng.nextInt(4), 0);
     for (let i = 0; i < animalCount; i++) {
-      const tile = nextTile();
-      if (tile.animalId == null) {
-        tile.animalId = Hunt.pickAnimal(
-          rng.nextInt(Hunt.ANIMALS.reduce((s, a) => s + a.weight, 0))).id;
-      }
+      const tile = nextTile() as Tile;
+      tile.animalId = Hunt.pickAnimal(
+        rng.nextInt(Hunt.ANIMALS.reduce((s, a) => s + a.weight, 0))).id;
     }
 
-    // The escaped kobold starts away from the edge.
-    const koboldTile = rng.pick(far.length > 0 ? far : shuffled);
+    // The escaped kobold starts away from the edge, on a
+    // passable tile (exactly one, always).
+    const koboldPool = far.filter((t) => !t.impassable);
+    const koboldTile = rng.pick(koboldPool.length > 0 ? koboldPool
+      : tiles.filter((t) => !t.impassable && t.id !== entry.id));
 
     // Occasional prowler (gnoll/goblin) for kill-quest progress.
     let prowlerTileId = -1;
     let prowlerName: string | null = null;
     if (rng.chance(60)) {
       const tile = nextTile();
-      prowlerTileId = tile.id;
-      prowlerName = rng.chance(40) ? "Gnoll" : "Goblin";
+      if (tile != null) {
+        prowlerTileId = tile.id;
+        prowlerName = rng.chance(40) ? "Gnoll" : "Goblin";
+      }
     }
 
     const puzzle = makePuzzle(rng, puzzleTile.id);
+
+    // Blockers next to discovered ground are seen (entry's
+    // neighbors are passable, so this bites once you move).
+    for (const tile of neighborTiles(tiles, width, height, entry)) {
+      if (tile.impassable) {
+        tile.discovered = true;
+      }
+    }
 
     return {
       version: 1, seed, width, height, tiles,
@@ -418,6 +587,7 @@ export namespace Woods {
       kobold: { tileId: koboldTile.id, respawnInSteps: null,
         escapes: 0, lastTileId: koboldTile.id },
       prowlerTileId, prowlerName,
+      stickFound: false,
       rngState: rng.state,
     };
   }
@@ -480,10 +650,46 @@ export namespace Woods {
     return state.tiles[y * state.width + x];
   }
 
-  /** Every in-bounds neighbor is walkable; the woods have no walls. */
+  /** Open directions: in-bounds, passable neighbors only. */
   export function exits(state: WoodsState, tile = currentTile(state)): Direction[] {
-    return Direction.values().filter((dir) =>
-      tileAt(state, tile.x + dir.dx, tile.y + dir.dy) != null);
+    if (tile.impassable) {
+      return [];
+    }
+    return Direction.values().filter((dir) => {
+      const next = tileAt(state, tile.x + dir.dx, tile.y + dir.dy);
+      return next != null && !next.impassable;
+    });
+  }
+
+  export interface BlockedExit {
+    direction: Direction;
+    /** Flavor naming what blocks the way, e.g. "dense bramble". */
+    blocker: string;
+    tile: Tile;
+  }
+
+  /** Directions barred by impassable terrain (not the map edge). */
+  export function blockedExits(state: WoodsState,
+    tile = currentTile(state)): BlockedExit[] {
+    const blocked: BlockedExit[] = [];
+    for (const dir of Direction.values()) {
+      const next = tileAt(state, tile.x + dir.dx, tile.y + dir.dy);
+      if (next != null && next.impassable) {
+        blocked.push({ direction: dir,
+          blocker: next.blocker ?? "dense growth", tile: next });
+      }
+    }
+    return blocked;
+  }
+
+  /** Blockers beside discovered ground show on the map as X. */
+  function revealBlockersAround(state: WoodsState, tile: Tile): void {
+    for (const next of neighborTiles(state.tiles, state.width,
+      state.height, tile)) {
+      if (next.impassable) {
+        next.discovered = true;
+      }
+    }
   }
 
   export type Encounter = "kobold" | "prowler" | null;
@@ -511,8 +717,18 @@ export namespace Woods {
           + "a slope of wet leaves. The woods end there, or pretend to. "
           + "(You can leave the woods from anywhere: 'leave woods'.)"] };
     }
+    if (to.impassable) {
+      // No step, no tick: the blocker simply says no.
+      to.discovered = true;
+      return { moved: false, tile: from, encounter: null,
+        messages: ["No path " + direction.label + ": "
+          + (to.blocker ?? "dense growth")
+          + " bars the way, and it is not negotiating. "
+          + "You stay where you are."] };
+    }
     state.playerTileId = to.id;
     to.discovered = true;
+    revealBlockersAround(state, to);
     state.steps++;
     const messages = tick(state);
     return { moved: true, tile: to, messages,
@@ -574,9 +790,10 @@ export namespace Woods {
 
   function randomTileAwayFrom(state: WoodsState, rng: Lcg,
     avoid: number[]): number {
-    const pool = state.tiles.filter((t) => !avoid.includes(t.id)
-      && t.id !== state.entryTileId);
-    return rng.pick(pool.length > 0 ? pool : state.tiles).id;
+    const pool = state.tiles.filter((t) => !t.impassable
+      && !avoid.includes(t.id) && t.id !== state.entryTileId);
+    const fallback = state.tiles.filter((t) => !t.impassable);
+    return rng.pick(pool.length > 0 ? pool : fallback).id;
   }
 
   /** Leave any time, from anywhere: the paths fold back to town. */
@@ -593,8 +810,35 @@ export namespace Woods {
   // Description + actions (typed commands and buttons share these)
   // ----------------------------------------------------------------
 
+  /**
+   * Fishing hint for water tiles, or null on dry land. With a
+   * character it names the auto-best method and its DC.
+   */
+  function waterHint(tile: Tile, character?: Character): string | null {
+    if (tile.kind !== "stream" && tile.kind !== "pond") {
+      return null;
+    }
+    const water = tile.kind === "pond" ? "pond" : "stream";
+    if (tile.waterDepth <= 0) {
+      return "The " + water + " is too shallow to fish here -- "
+        + "minnows, wet ankles, and optimism, nothing more.";
+    }
+    const depth = tile.waterDepth >= 2
+      ? "The " + water + " is deep and dark here, and fish move in it."
+      : "The " + water + " is deep enough to fish here.";
+    if (tile.fishStock <= 0) {
+      return depth + " But it is fished out for now -- "
+        + "the survivors have told their friends.";
+    }
+    if (character != null) {
+      const method = fishingMethod(character);
+      return depth + " (fish: " + method.name + ", DC " + method.dc + ")";
+    }
+    return depth + " (fish)";
+  }
+
   export function describeTile(state: WoodsState,
-    tile = currentTile(state)): string {
+    tile = currentTile(state), character?: Character): string {
     const lines = [tile.name, tile.description];
     if (tile.forageItem != null && !tile.forageTaken) {
       lines.push("Foraging here: " + tile.forageItem.toLowerCase()
@@ -612,6 +856,16 @@ export namespace Woods {
         + animal.species + (animal.dangerous
           ? " -- dangerous; it will fight" : "") + ")");
     }
+    const water = waterHint(tile, character);
+    if (water != null) {
+      lines.push(water);
+    }
+    if ((tile.kind === "ruin" || tile.kind === "old-camp")
+      && tile.searched) {
+      lines.push(tile.kind === "ruin"
+        ? "The ruin has been picked over -- by you, thoroughly."
+        : "The camp has been picked over -- by you, thoroughly.");
+    }
     if (tile.puzzle) {
       lines.push(state.puzzle.solved
         ? "The stone chest stands open and empty, its puzzle spent."
@@ -625,18 +879,31 @@ export namespace Woods {
       lines.push("A " + state.prowlerName.toLowerCase()
         + " prowls here, and it has seen you!");
     }
-    lines.push("Paths lead " + exits(state, tile)
-      .map((d) => d.label).join(", ")
+    const open = exits(state, tile);
+    const blocked = blockedExits(state, tile);
+    lines.push((open.length > 0
+      ? "Paths lead " + open.map((d) => d.label).join(", ")
+      : "No open paths lead out of here")
+      + (blocked.length > 0
+        ? ". Blocked " + blocked.map((b) => b.direction.label
+          + " by " + b.blocker).join(", ")
+        : "")
       + ". ('leave woods' returns to town from anywhere.)");
     return lines.join("\n");
   }
 
   /** Button commands for the current tile (all also typeable). */
-  export function actions(state: WoodsState): string[] {
+  export function actions(state: WoodsState,
+    character?: Character): string[] {
+    void character; // fishing is always possible by hand; the
+    // method/DC line lives in describeTile/look instead.
     const tile = currentTile(state);
     const list: string[] = exits(state, tile).map((d) => d.label);
     if (tile.forageItem != null && !tile.forageTaken) {
       list.push("forage");
+    }
+    if (tile.waterDepth > 0 && tile.fishStock > 0) {
+      list.push("fish");
     }
     if (!tile.searched) {
       list.push("search");
@@ -652,6 +919,7 @@ export namespace Woods {
       list.push("examine stones");
       list.push(...state.puzzle.choices);
     }
+    list.push("look around");
     list.push("leave woods");
     return list;
   }
@@ -694,12 +962,96 @@ export namespace Woods {
         + " (Cook at a hearth, eat fruit as-is, or sell to Rose.)" };
   }
 
+  /** Ruin/camp search loot tables (household vs traveler lean). */
+  const LOOT_FOOD = ["Rations", "Cheese Wedge", "Dried Fruit",
+    "Crisp Apple"];
+  const LOOT_SUPPLIES = ["Candle", "Torch", "Hempen Rope", "Spice Kit"];
+  const LOOT_UNCOMMON_RUIN = ["Lesser Potion of Healing", "Leather Boots",
+    "Lesser Potion of Healing", "Bedroll", "Fishing Tackle"];
+  const LOOT_UNCOMMON_CAMP = ["Bedroll", "Fishing Tackle",
+    "Improvised Fishing Rod", "Lesser Potion of Healing", "Leather Boots"];
+  const LOOT_RARE_WEAPONS = ["Shortsword", "Handaxe", "Rapier", "Longsword"];
+
+  function lootCoins(rng: Lcg): Coins {
+    return new Coins(5 + rng.nextInt(40),
+      rng.chance(50) ? 1 + rng.nextInt(3) : 0, 0,
+      rng.chance(20) ? 1 : 0, 0);
+  }
+
+  function sumCoins(parts: Coins[]): Coins | null {
+    if (parts.length === 0) {
+      return null;
+    }
+    const total = [0, 0, 0, 0, 0];
+    for (const part of parts) {
+      for (let i = 0; i < 5; i++) {
+        total[i] += part.get(i);
+      }
+    }
+    return new Coins(total[0], total[1], total[2], total[3], total[4]);
+  }
+
   /**
-   * Search the tile: finds lost coins, reads animal sign, and
-   * hints at the kobold. One thorough search per tile per visit.
+   * One roll on the ruin/camp table: mostly food, supplies, or
+   * coins; sometimes something uncommon; very rarely (~2%) a
+   * plain weapon somebody left behind for good.
+   */
+  function rollFeatureLoot(rng: Lcg, tile: Tile):
+    { items: Item[]; coins: Coins | null; note: string } {
+    const ruin = tile.kind === "ruin";
+    const where = ruin
+      ? rng.pick(["In the cold hearth ash", "Under the fallen lintel",
+        "Behind a loose stone by the doorstep",
+        "In a niche by the chimney"])
+      : rng.pick(["Under the log bench", "In the tent-dent grass",
+        "By the fire ring", "Hanging with the tin cup"]);
+    const roll = rng.nextInt(100);
+    let itemName: string | null = null;
+    if (roll < 2) {
+      itemName = rng.pick(LOOT_RARE_WEAPONS);
+    } else if (roll < 17) {
+      itemName = rng.pick(ruin ? LOOT_UNCOMMON_RUIN : LOOT_UNCOMMON_CAMP);
+    } else if (roll < 55) {
+      itemName = rng.pick(LOOT_SUPPLIES);
+    } else if (roll < 85) {
+      itemName = rng.pick(LOOT_FOOD);
+    }
+    const items: Item[] = [];
+    let coins: Coins | null = null;
+    let note: string;
+    if (itemName != null) {
+      const item = (Items.byName(itemName) as Item).copy();
+      const full = Gear.fullCharges(itemName);
+      if (full !== undefined) {
+        // Partial charges: somebody used some of it first.
+        item.charges = 1 + rng.nextInt(full);
+      }
+      items.push(item);
+      note = where + ": a " + item.name + ", left behind"
+        + (item.charges != null
+          ? " (" + item.charges + " charges left)" : "") + ".";
+      if (rng.chance(45)) {
+        coins = lootCoins(rng);
+        note += " And coins with it: " + coins.describe() + ".";
+      }
+    } else {
+      coins = lootCoins(rng);
+      note = where + ": a small cache of coins -- " + coins.describe()
+        + ", saved for a return that never happened.";
+    }
+    return { items, coins, note };
+  }
+
+  /**
+   * Search the tile: finds lost coins, reads animal sign, hints
+   * at the kobold, rolls ruin/camp loot (once per tile), and in
+   * a grove/thicket/hollow may turn up one good straight stick
+   * per visit -- an Improvised Fishing Rod -- if you lack one.
+   * One thorough search per tile per visit. `stickRoll` (0..99,
+   * under 35 finds the stick) is injectable for tests.
    */
   export function search(state: WoodsState,
-    character: Character): GatherResult {
+    character: Character, stickRoll?: number): GatherResult {
     const tile = currentTile(state);
     if (tile.searched) {
       return { ok: false, items: [], coins: null,
@@ -707,15 +1059,38 @@ export namespace Woods {
           + "The leaves have settled back, unimpressed." };
     }
     tile.searched = true;
+    const rng = new Lcg(state.rngState);
     const notes: string[] = [];
-    let coins: Coins | null = null;
+    const items: Item[] = [];
+    const coinParts: Coins[] = [];
     if (tile.lootCoins != null && !tile.lootCoinsTaken) {
       tile.lootCoinsTaken = true;
-      coins = tile.lootCoins;
-      character.inventory.addCoins(coins);
+      coinParts.push(tile.lootCoins);
       notes.push("Under the leaf litter: lost coins -- "
-        + coins.describe() + ". Somebody's pocket had a hole, "
+        + tile.lootCoins.describe() + ". Somebody's pocket had a hole, "
         + "or a very bad day.");
+    }
+    if (tile.kind === "ruin" || tile.kind === "old-camp") {
+      const loot = rollFeatureLoot(rng, tile);
+      items.push(...loot.items);
+      if (loot.coins != null) {
+        coinParts.push(loot.coins);
+      }
+      notes.push(loot.note);
+    }
+    if ((tile.kind === "grove" || tile.kind === "thicket"
+        || tile.kind === "hollow")
+      && !state.stickFound
+      && !Gear.has(character.inventory.items, "Improvised Fishing Rod")) {
+      const roll = stickRoll ?? rng.nextInt(100);
+      if (roll < 35) {
+        state.stickFound = true;
+        const rod = (Items.byName("Improvised Fishing Rod") as Item).copy();
+        items.push(rod);
+        notes.push("And there: one straight, springy stick, just right. "
+          + "You whittle and string it into an Improvised Fishing Rod. "
+          + "It will not impress Rose, but the fish won't know.");
+      }
     }
     const animal = Hunt.animalById(tile.animalId);
     if (animal != null) {
@@ -730,7 +1105,13 @@ export namespace Woods {
       notes.push("You search the ferns, the roots, the interesting "
         + "hollow log. Acorns. A very confident beetle. Nothing else.");
     }
-    return { ok: true, items: [], coins, message: notes.join(" ") };
+    state.rngState = rng.state;
+    character.inventory.items.push(...items);
+    const coins = sumCoins(coinParts);
+    if (coins != null) {
+      character.inventory.addCoins(coins);
+    }
+    return { ok: true, items, coins, message: notes.join(" ") };
   }
 
   /** Take the visible dropped item (the weapon). */
@@ -751,6 +1132,286 @@ export namespace Woods {
   }
 
   // ----------------------------------------------------------------
+  // Fishing (ponds/streams deep enough; the clock ticks)
+  // ----------------------------------------------------------------
+
+  export interface FishingMethod {
+    /** Display name: "Fishing Tackle" / "Improvised Fishing Rod" / "by hand". */
+    name: string;
+    label: string;
+    dc: number;
+    /** Pack item used, or null when fishing by hand. */
+    itemName: string | null;
+  }
+
+  /** Auto-best fishing method from the pack: tackle, rod, hands. */
+  export function fishingMethod(character: Character): FishingMethod {
+    if (Gear.has(character.inventory.items, "Fishing Tackle")) {
+      return { name: "Fishing Tackle", label: "Fishing Tackle",
+        dc: 10, itemName: "Fishing Tackle" };
+    }
+    if (Gear.has(character.inventory.items, "Improvised Fishing Rod")) {
+      return { name: "Improvised Fishing Rod",
+        label: "Improvised Fishing Rod", dc: 13,
+        itemName: "Improvised Fishing Rod" };
+    }
+    return { name: "by hand", label: "by hand", dc: 16, itemName: null };
+  }
+
+  /**
+   * Fish the current tile: d20 + Dexterity modifier (only)
+   * against the method's DC. Natural 20 is a better catch (two
+   * Fresh Fish, or a fish and a snagged coin pouch); natural 1
+   * with an improvised rod snaps it. Each catch depletes the
+   * tile's fishStock. Attempts tick the woods clock; refusals
+   * (dry land, too shallow, fished out) do not. `roll` is
+   * injectable for tests.
+   */
+  export function fish(state: WoodsState, character: Character,
+    roll?: number): GatherResult {
+    const tile = currentTile(state);
+    if (tile.kind !== "stream" && tile.kind !== "pond") {
+      return { ok: false, items: [], coins: null,
+        message: "There's no water here to fish -- just leaves, "
+          + "roots, and your reflection's absence." };
+    }
+    if (tile.waterDepth <= 0) {
+      return { ok: false, items: [], coins: null,
+        message: "Too shallow to fish: minnows scatter from your "
+          + "shadow and nothing bigger could hide here. "
+          + "Find deeper water." };
+    }
+    if (tile.fishStock <= 0) {
+      return { ok: false, items: [], coins: null,
+        message: "Fished out for now. The remaining fish have "
+          + "formed a union and gone deep." };
+    }
+    const method = fishingMethod(character);
+    const dexMod = character.stats.core.GetDexterityMod();
+    const raw = roll ?? Rng.roll("d20");
+    const total = raw + dexMod;
+    const breakdown = " (rolled " + raw
+      + (dexMod >= 0 ? " +" : " ") + dexMod + " Dex = " + total
+      + " vs DC " + method.dc + " with "
+      + (method.itemName != null ? "your " + method.name : "bare hands")
+      + ")";
+    const items: Item[] = [];
+    let coins: Coins | null = null;
+    let message: string;
+    let ok = false;
+    if (raw === 20 || (raw !== 1 && total >= method.dc)) {
+      ok = true;
+      tile.fishStock--;
+      items.push((Items.byName("Fresh Fish") as Item).copy());
+      if (raw === 20) {
+        const rng = new Lcg(state.rngState);
+        if (rng.chance(50)) {
+          items.push((Items.byName("Fresh Fish") as Item).copy());
+          message = "Natural 20! A double catch -- two Fresh Fish, "
+            + "flapping and furious, straight into your pack.";
+        } else {
+          coins = lootCoins(rng);
+          message = "Natural 20! A fine Fresh Fish -- and snagged "
+            + "with it, a coin pouch somebody dropped off a boat "
+            + "that never was: " + coins.describe() + ".";
+        }
+        state.rngState = rng.state;
+      } else {
+        message = "A tug, a splash, a triumph: one Fresh Fish, "
+          + "added to your pack." + breakdown;
+      }
+      if (tile.fishStock <= 0) {
+        message += " That was the last of them here -- "
+          + "fished out for now.";
+      }
+    } else if (raw === 1
+      && method.itemName === "Improvised Fishing Rod") {
+      const index = character.inventory.items.findIndex(
+        (item) => item.name === "Improvised Fishing Rod");
+      if (index >= 0) {
+        character.inventory.items.splice(index, 1);
+      }
+      message = "Natural 1: the line sings, the stick bows -- "
+        + "and your Improvised Fishing Rod snaps clean in two. "
+        + "The fish sends its regards." + breakdown;
+    } else {
+      message = "Nothing bites. The water keeps its counsel "
+        + "and its fish." + breakdown;
+    }
+    character.inventory.items.push(...items);
+    if (coins != null) {
+      character.inventory.addCoins(coins);
+    }
+    // Fishing takes time: tick the woods clock.
+    state.steps++;
+    const tickMessages = tick(state);
+    if (tickMessages.length > 0) {
+      message += " " + tickMessages.join(" ");
+    }
+    return { ok, items, coins, message };
+  }
+
+  // ----------------------------------------------------------------
+  // Look / examine (the closer view of the current tile)
+  // ----------------------------------------------------------------
+
+  /**
+   * Everything here worth an "examine X", as Examine targets so
+   * typed queries match the same forgiving way as town/dungeon.
+   */
+  export function examinables(state: WoodsState,
+    character?: Character): Examine.Target[] {
+    const tile = currentTile(state);
+    const targets: Examine.Target[] = [];
+    if (tile.kind === "ruin") {
+      const picked = tile.searched
+        ? "It has been picked over -- by you; the ash is cold "
+          + "and the niches are empty."
+        : "It looks untouched: nobody has searched the hearth "
+          + "ash or the niches yet. (search)";
+      targets.push(new Examine.Target("ruin",
+        ["house ruin", "ruined house", "walls", "chimney", "hearth",
+          "doorstep", "lintel", "stones", "house"],
+        (tile.id % 2 === 0
+          ? "A house, once: a chimney still standing like it is "
+            + "waiting for smoke, a hearth blackened by a thousand "
+            + "suppers, and a doorstep worn hollow in the middle "
+            + "where feet landed coming home."
+          : "Two walls, a chimney, and a hearth gone cold ages "
+            + "ago. The doorstep survives, worn smooth; ivy has "
+            + "signed its name over the lintel and most of the rest.")
+        + " " + picked));
+    }
+    if (tile.kind === "old-camp") {
+      const picked = tile.searched
+        ? "It has been picked over -- by you; only the cup "
+          + "remains, and it is staying."
+        : "It looks untouched: whoever left, left things behind. "
+          + "(search)";
+      targets.push(new Examine.Target("old camp",
+        ["camp", "campfire", "fire ring", "fire pit", "tent", "cup",
+          "kettle", "bench"],
+        (tile.id % 2 === 0
+          ? "A fire ring of stones, ash long since rained flat; "
+            + "a tent dent in the grass, still holding the shape "
+            + "of somebody sleeping; and a tin cup hanging from "
+            + "a branch by its handle, waiting."
+          : "The campfire ring is cold, the log bench is mossy, "
+            + "and a kettle has rusted through where it sat. "
+            + "The flattened tent grass says they stayed a while; "
+            + "the cup on the branch says they meant to come back.")
+        + " " + picked));
+    }
+    if (tile.puzzle) {
+      targets.push(new Examine.Target("standing stones",
+        ["stones", "chest", "stone chest", "puzzle", "statue",
+          "levers", "lever"],
+        examinePuzzle(state)));
+    }
+    if (tile.kind === "mushroom-ring") {
+      targets.push(new Examine.Target("mushroom ring",
+        ["ring", "mushrooms", "toadstools", "fairy ring", "circle"],
+        "A perfect ring of pale mushrooms, grass darker inside "
+        + "the circle, air smelling of rain and something sweet. "
+        + "Fireflies -- or something very like them -- drift "
+        + "above it even now. Stepping in feels like accepting "
+        + "an invitation you didn't read, so you admire it "
+        + "from a respectful outside."));
+    }
+    if (tile.kind === "stream" || tile.kind === "pond") {
+      const hint = waterHint(tile, character) ?? "";
+      targets.push(new Examine.Target("water",
+        [tile.kind, "fish", "depth", "shallows", "bank"],
+        (tile.kind === "pond"
+          ? "The pond holds the sky and your reflection, both "
+            + "slightly wobbling. Reeds whisper; something plips."
+          : "The stream chuckles over flat stones, mint on the "
+            + "banks, dragonflies stitching the air.")
+        + " " + hint));
+    }
+    if (tile.kind === "hollow") {
+      targets.push(new Examine.Target("hollow tree",
+        ["hollow", "tree", "roots", "trunk"],
+        "The hollow is tall enough to step into: dry rot, owl "
+        + "pellets, and a floor lined with moss, carefully, "
+        + "like a bed somebody made. Acorns are cached in "
+        + "every crevice, counted by a squirrel with strong "
+        + "opinions. Searching here might turn up more than "
+        + "acorns -- a good straight stick, say. (search)"));
+    }
+    if (tile.forageItem != null && !tile.forageTaken) {
+      targets.push(new Examine.Target(tile.forageItem.toLowerCase(),
+        ["forage", "plant", tile.forageItem.toLowerCase()],
+        "Ripe, obvious, and unguarded: " + tile.forageItem
+        + ", ready for the taking. (forage)"));
+    }
+    const animal = Hunt.animalById(tile.animalId);
+    if (animal != null) {
+      targets.push(new Examine.Target(animal.species + " sign",
+        [animal.species, "sign", "tracks", animal.name.toLowerCase()],
+        "Sign here: " + animal.sign + ". And the animal itself: "
+        + animal.presence + ". (hunt " + animal.species + ")"));
+    }
+    if (tile.lootItem != null && !tile.lootItemTaken) {
+      targets.push(new Examine.Target(tile.lootItem.toLowerCase(),
+        ["dropped weapon", "weapon", "dropped item",
+          tile.lootItem.toLowerCase()],
+        "A " + tile.lootItem + ", half-buried in leaf litter, "
+        + "dropped by somebody in a hurry. Dropped, not cursed -- "
+        + "probably. (take " + tile.lootItem.toLowerCase() + ")"));
+    }
+    return targets;
+  }
+
+  /**
+   * Examine something on the current tile by typed query
+   * ("ruin", "examine the campfire", "water"...). Null when
+   * nothing here matches.
+   */
+  export function examine(state: WoodsState, query: string,
+    character?: Character): string | null {
+    const cleaned = query.trim()
+      .replace(/^(examine|inspect|look at|x)\s+/i, "");
+    const result = Examine.match(examinables(state, character), cleaned);
+    if (result.kind() === Examine.Kind.FOUND && result.target() != null) {
+      return (result.target() as Examine.Target).text();
+    }
+    if (result.kind() === Examine.Kind.AMBIGUOUS) {
+      return "Which do you mean: "
+        + result.candidates().map((t) => t.name()).join(", ") + "?";
+    }
+    return null;
+  }
+
+  /** "look around": the fuller view of the current tile. */
+  export function look(state: WoodsState,
+    character?: Character): string {
+    const tile = currentTile(state);
+    const lines = [describeTile(state, tile, character)];
+    if (tile.searched && tile.kind !== "ruin"
+      && tile.kind !== "old-camp") {
+      lines.push("You've searched here already; the leaves "
+        + "have settled back.");
+    }
+    if ((tile.kind === "grove" || tile.kind === "thicket"
+        || tile.kind === "hollow")
+      && !state.stickFound
+      && (character == null
+        || !Gear.has(character.inventory.items,
+          "Improvised Fishing Rod"))) {
+      lines.push("Straight, springy sticks grow here -- a search "
+        + "might turn up one good enough to fish with. (search)");
+    }
+    const targets = examinables(state, character);
+    if (targets.length > 0) {
+      lines.push("Worth a closer look: "
+        + targets.map((t) => t.name()).join(", ")
+        + ". (examine " + targets[0].name() + ")");
+    }
+    return lines.join("\n");
+  }
+
+  // ----------------------------------------------------------------
   // Hunting (delegates the check to Hunt; owns tile bookkeeping)
   // ----------------------------------------------------------------
 
@@ -767,7 +1428,8 @@ export namespace Woods {
       tile.animalId = null;
       const rng = new Lcg(state.rngState);
       if (animal != null && rng.chance(50)) {
-        const pool = state.tiles.filter((t) => t.animalId == null
+        const pool = state.tiles.filter((t) => !t.impassable
+          && t.animalId == null
           && t.id !== tile.id && t.id !== state.entryTileId);
         if (pool.length > 0) {
           rng.pick(pool).animalId = animal.id;
@@ -1034,8 +1696,11 @@ export namespace Woods {
       }
       cells.push({
         x: tile.x, y: tile.y,
-        label: tile.name,
-        icon: TILE_ICONS[tile.kind],
+        label: tile.impassable
+          ? tile.name + " (" + (tile.blocker ?? "blocked") + ")"
+          : tile.name,
+        // Revealed blockers are X; kind stays as rolled.
+        icon: tile.impassable ? "X" : TILE_ICONS[tile.kind],
         current,
         kind: tile.kind,
         exits: exits(state, tile).map((d) => d.label),
@@ -1052,7 +1717,8 @@ export namespace Woods {
       for (let x = 0; x < state.width; x++) {
         const tile = state.tiles[y * state.width + x];
         row += tile.id === state.playerTileId ? "@"
-          : tile.discovered ? TILE_ICONS[tile.kind] : "?";
+          : !tile.discovered ? "?"
+          : tile.impassable ? "X" : TILE_ICONS[tile.kind];
       }
       rows.push(row);
     }
@@ -1101,6 +1767,8 @@ export namespace Woods {
         loot_coins_taken: t.lootCoinsTaken,
         loot_item: t.lootItem, loot_item_taken: t.lootItemTaken,
         animal_id: t.animalId, puzzle: t.puzzle,
+        impassable: t.impassable, blocker: t.blocker,
+        water_depth: t.waterDepth, fish_stock: t.fishStock,
       })),
       puzzle: {
         kind: state.puzzle.kind, tile_id: state.puzzle.tileId,
@@ -1117,6 +1785,7 @@ export namespace Woods {
         last_tile_id: state.kobold.lastTileId },
       prowler_tile: state.prowlerTileId,
       prowler_name: state.prowlerName,
+      stick_found: state.stickFound,
     };
   }
 
@@ -1157,6 +1826,12 @@ export namespace Woods {
         lootItemTaken: bool(t["loot_item_taken"]),
         animalId: Hunt.animalById(strOrNull(t["animal_id"]))?.id ?? null,
         puzzle: bool(t["puzzle"]),
+        // Newer fields default for old blobs: passable, dry.
+        impassable: bool(t["impassable"]),
+        blocker: strOrNull(t["blocker"]),
+        waterDepth: Math.max(0, Math.min(2, int(t["water_depth"], 0))),
+        fishStock: Math.max(0, int(t["fish_stock"],
+          int(t["water_depth"], 0) > 0 ? 3 : 0)),
       };
     });
 
@@ -1186,12 +1861,19 @@ export namespace Woods {
 
     const rawKobold = (data["kobold"] ?? {}) as Record<string, unknown>;
     const playerTileId = int(data["player_tile"], 0);
+    // Entry and puzzle are passable by construction; keep a
+    // hand-edited blob from walling the player in at spawn.
+    const entryId = Math.max(0,
+      Math.min(tiles.length - 1, int(data["entry_tile"], 0)));
+    for (const id of [entryId, puzzleTileId]) {
+      tiles[id].impassable = false;
+      tiles[id].blocker = null;
+    }
     return {
       version: 1,
       seed: int(data["seed"], 0), width, height, tiles,
       playerTileId: Math.max(0, Math.min(tiles.length - 1, playerTileId)),
-      entryTileId: Math.max(0,
-        Math.min(tiles.length - 1, int(data["entry_tile"], 0))),
+      entryTileId: entryId,
       steps: Math.max(0, int(data["steps"], 0)),
       puzzle,
       kobold: {
@@ -1203,6 +1885,7 @@ export namespace Woods {
       },
       prowlerTileId: int(data["prowler_tile"], -1),
       prowlerName: strOrNull(data["prowler_name"]),
+      stickFound: bool(data["stick_found"]),
       rngState: int(data["rng_state"], 0x2545f491),
     };
   }

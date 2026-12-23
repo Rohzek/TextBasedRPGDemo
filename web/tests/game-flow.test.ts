@@ -122,9 +122,9 @@ test("manage saves: clear npc registry clears sheets, not dungeon runs", async (
 	const text = io.transcript();
 	// 8 seeded dungeon sheets + 8 town NPC sheets synced when the
 	// title screen loaded the town (incl. Mayor Liefling).
-	assert.match(text, /NPC registry \(npcs\/ sheets\): 16 NPC\(s\)/);
+	assert.match(text, /NPC registry \(npcs\/ sheets\): 17 NPC\(s\)/);
 	assert.doesNotMatch(text, /No dungeon runs in progress to clear/);
-	assert.match(text, /Cleared 16 NPC sheet\(s\)\./);
+	assert.match(text, /Cleared 17 NPC sheet\(s\)\./);
 	assert.match(text, /NPC registry \(npcs\/ sheets\): 0 NPC\(s\)/,
 		"count refreshes to 0 after clearing");
 	assert.equal(Storage.current.npcRegistryCount(), 0);
@@ -154,7 +154,7 @@ test("manage saves: other buttons still route to their own menus", async () =>
 	assert.match(text, /Cancelled\. Everyone remembers everything/);
 	// The seeded town-rose sheet plus the other 7 town NPC sheets
 	// synced on title-screen town load; cancelling kept them all.
-	assert.equal(Storage.current.npcRegistryCount(), 8,
+	assert.equal(Storage.current.npcRegistryCount(), 9,
 		"cancelled registry clear keeps sheets");
 	assert.ok(Storage.current.npcIds().includes("town-liefling"),
 		"mayor sheet synced too: " + Storage.current.npcIds().join(","));
@@ -197,7 +197,7 @@ test("title menu: update town features offered only for old saves", async () =>
 	assert.match(io.transcript(), /Mayor Liefling/);
 	stored = JSON.parse(Storage.current.readTown() ?? "{}") as
 		Record<string, unknown>;
-	assert.equal(stored["version"], 8);
+	assert.equal(stored["version"], 9);
 	assert.equal(stored["features_updated"], true);
 	assert.equal(stored["name"], "Oldwick", "town keeps its name");
 	const lastTitle = [...io.actionsSeen].reverse()

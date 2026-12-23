@@ -151,6 +151,10 @@ export namespace Quests {
   new Template("civic-liefling-market", TownNpc.LIEFLING, "SELL", "", 1000, 500, null, 6, "Keep Trade Moving", "Sell Rose 10 gp worth of finds. A town that trades is a town that lasts."),
   new Template("civic-liefling-berries", TownNpc.LIEFLING, "BRING", "Wild Berries", 1, 300, null, 5, "For the Flower Garden", "A handful of wild berries for the garden bench crowd. Civic morale, edible division."),
   new Template("civic-liefling-deposit", TownNpc.LIEFLING, "DEPOSIT", "", 1500, 500, null, 6, "A Solvent Citizenry", "Hold a respectable bank balance. The charter approves of solvency."),
+  // Civic board: Ben the Blacksmith (v9). Ore for the forge,
+  // and kobolds discouraged from stealing his tools and coal.
+  new Template("civic-ben-ore", TownNpc.BEN, "BRING", "Gleaming Ore", 1, 900, null, 7, "Ore for the Forge", "Bring me a chunk of gleaming ore from below. Good steel starts as good rock, and I pay better than Rose for both."),
+  new Template("civic-ben-kobolds", TownNpc.BEN, "SLAY", "Kobold", 3, 700, null, 6, "Kobolds at the Forge", "Kobolds keep slipping up to eye my tools and coal. Thin them out downstairs and the forge stays lit."),
       ];
     }
     return templatesCache;
@@ -551,6 +555,10 @@ export namespace Quests {
       case "Skye":
         return "\"Recovered and recorded, " + characterName + ". "
           + "The ledger thanks you. So do I.\"";
+      case "Ben":
+        return "\"Done, " + characterName + "? Done. Coin where coin "
+          + "is due -- and the forge remembers who delivers. Lugnut "
+          + "approves, which is rarer.\"";
       default:
         return "\"Done, " + characterName + ".\"";
     }
@@ -927,6 +935,8 @@ export namespace Quests {
       Mousey: "\"Please find them. They slipped out toward -- well. \"",
       Lamp: "\"I see everything from down here, friend. Everything. \"",
       Skye: "\"Cats come and go past my blanket like weather. Last I saw: \"",
+      Ben: "\"Lugnut supervises the forge and every cat in town reports to him. Word is: \"",
+      Liefling: "\"The register notes every resident, cats included. The last entry says: \"",
     };
     const prefix = voice[npcName] ?? "\"About that cat: \"";
     return prefix + quest.catLastClue + ".\""

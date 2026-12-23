@@ -27,8 +27,8 @@ import { TownNpc } from "./TownNpc.js";
  *                   Town Gate ----- Elior's Bank
  *
  * Rooftops: Rose's shop, Erika's inn, Elior's bank, Ali's spell
- * shop, and the market awnings can be climbed ('climb up' /
- * 'climb down', buttons included). A roof tile shares its
+ * shop, Ben's forge, and the market awnings can be climbed
+ * ('climb up' / 'climb down', buttons included). A roof tile shares its
  * building's grid square -- the map marks it with a ^ and an
  * "up" exit instead of a second cell. The church roof is too
  * steep (and too holy) to climb; trying earns a flavor refusal.
@@ -51,6 +51,12 @@ import { TownNpc } from "./TownNpc.js";
  * Pre-0.5.0 saves keep the legacy layout -- new tiles parked and
  * unreachable -- until the main-menu "update town features"
  * option is accepted.
+ *
+ * Town save v9 adds Ben's Forge ("blacksmith", roof
+ * "blacksmith-roof"): fronting a street tile wherever the layout
+ * dealt/synthesized it (TownLayout.addForgePosition), exits by
+ * that adjacency like the other buildings, parked unreachable in
+ * legacy towns until the feature update.
  */
 
 /** One town tile (Java nested class TownMap.Tile). */
@@ -425,17 +431,57 @@ export class TownMap {
     + "and a pigeon is reading over your shoulder.",
     null, null);
 
+  // ---- v9 tile: Ben's forge --------------------------------------
+  static readonly BLACKSMITH = new Tile("blacksmith", "Ben's Forge", 3, -2,
+    TownNpc.BEN, false, null,
+    "Ben's forge: a coal-bright hearth, an anvil scarred by ten "
+    + "thousand honest blows, and racks of iron gear that are "
+    + "always in stock because Ben makes more. Ben the Blacksmith "
+    + "looks up from the work, hammer paused, appraising your gear "
+    + "the way Rose appraises your purse. His cat Lugnut supervises "
+    + "from the warmest spot in the shop.",
+    "Weapons, armor, and shields on the racks, every one of them "
+    + "iron and every one replaceable -- that is the deal here, at "
+    + "a markup over Rose's shelves. Ben buys metal back for better "
+    + "coin than she does, and refines gear a step at a time, up "
+    + "to +3, for serious money. The quench barrel steams, the "
+    + "bellows breathe, and Lugnut the grey workshop cat inspects "
+    + "your boots for grease. Ben begged someone to take him once. "
+    + "Then he kept him. Neither of them mentions it.",
+    "The forge is cold, the anvil silent, the racks empty. Ben is "
+    + "gone, and nobody in town works iron anymore.",
+    "Cold coals and a quench barrel gone still. Without Ben there "
+    + "is no refining, no iron rack, and no fair price for metal -- "
+    + "Rose's shelves are the whole market again. Lugnut's warm "
+    + "spot by the hearth is empty.");
+  static readonly BLACKSMITH_ROOF = new Tile("blacksmith-roof",
+    "Ben's Forge Rooftop", 3, -2, null, false, null,
+    "The forge roof: warm tiles over the hearth's breath, a chimney "
+    + "that sparkles faintly at dusk, and a view of the whole town "
+    + "going about its business. 'climb down' returns to the forge "
+    + "door, 'search' checks the gutters -- carefully, everything "
+    + "up here is either hot or Lugnut's.",
+    "Heat shimmers off the tiles in a column you could steer by. "
+    + "Someone -- Ben, presumably, or the cat -- has left a row of "
+    + "bent nails along the ridge, sorted by how badly they bent. "
+    + "From here Rose's shop, the inn sign, and the dungeon stairs "
+    + "all look close enough to walk to. They are. That is the "
+    + "whole town, working as intended.",
+    null, null, "blacksmith");
+
   static readonly TILES: Tile[] = [TownMap.GRAVEYARD, TownMap.NORTH_STREET, TownMap.INN, TownMap.SPELL_SHOP,
     TownMap.ALLEY, TownMap.SQUARE, TownMap.MARKET, TownMap.CHURCH, TownMap.SHOP, TownMap.SOUTH_STREET, TownMap.WELL, TownMap.GATE, TownMap.BANK, TownMap.INN_ROOM,
     TownMap.MAYOR_HALL, TownMap.FLOWER_GARDEN, TownMap.WOODS_EDGE,
     TownMap.HOUSE_PLOT, TownMap.HOME_GARDEN, TownMap.HOME_ORCHARD,
     TownMap.HOME_INTERIOR, TownMap.SHOP_BACK_ALLEY,
-    TownMap.SPELL_SHOP_BACK_ALLEY,
-    TownMap.SHOP_ROOF, TownMap.INN_ROOF, TownMap.BANK_ROOF, TownMap.SPELL_SHOP_ROOF, TownMap.MARKET_ROOF];
+    TownMap.SPELL_SHOP_BACK_ALLEY, TownMap.BLACKSMITH,
+    TownMap.SHOP_ROOF, TownMap.INN_ROOF, TownMap.BANK_ROOF, TownMap.SPELL_SHOP_ROOF, TownMap.MARKET_ROOF,
+    TownMap.BLACKSMITH_ROOF];
 
   /** Every rooftop tile, in building order. */
   static readonly ROOFS: Tile[] = [TownMap.SHOP_ROOF, TownMap.INN_ROOF,
-    TownMap.BANK_ROOF, TownMap.SPELL_SHOP_ROOF, TownMap.MARKET_ROOF];
+    TownMap.BANK_ROOF, TownMap.SPELL_SHOP_ROOF, TownMap.MARKET_ROOF,
+    TownMap.BLACKSMITH_ROOF];
 
   private constructor() {
   }
@@ -571,7 +617,7 @@ export class TownMap {
     // Buildings, mayor's hall, and house plot connect to the
     // skeleton tiles they stand beside.
     for (const id of ["shop", "bank", "inn", "spell-shop", "church",
-        "mayor-hall", "house-plot"]) {
+        "mayor-hall", "house-plot", "blacksmith"]) {
       for (const street of skeleton) {
         if (adjacent(id, street)) {
           edges.push([id, street]);

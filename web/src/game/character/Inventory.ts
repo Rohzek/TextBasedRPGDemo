@@ -118,22 +118,36 @@ export class Inventory
 	{
 		let bonus = 0;
 		let otherPieces = 0;
+		let otherRefinement = 0;
 		for (const piece of this.armor)
 		{
 			if (piece.slot === Armor.ArmorSlot.CHEST)
 			{
+				// Chest AC already includes its +tier.
 				bonus += piece.armorClass;
 			} else
 			{
 				otherPieces++;
+				otherRefinement += Inventory.refinementTier(piece.name);
 			}
 		}
-		bonus += Math.min(3, otherPieces);
+		// Non-chest pieces: +1 each up to +3, plus refinement
+		// tiers up to another +3 -- a fully refined set is strong
+		// but never untouchable.
+		bonus += Math.min(3, otherPieces) + Math.min(3, otherRefinement);
 		if (this.off_hand instanceof Shield)
 		{
-			bonus += Math.trunc((this.off_hand.armorClass + 1) / 2);
+			const tier = Inventory.refinementTier(this.off_hand.name);
+			bonus += Math.trunc((this.off_hand.armorClass - tier + 1) / 2) + tier;
 		}
 		return bonus;
+	}
+
+	/** Ben's refinement tier from a "+N" name suffix (0 = plain). */
+	public static refinementTier(name: string): number
+	{
+		const match = /\+(\d+)$/.exec(name);
+		return match === null ? 0 : Math.min(3, parseInt(match[1], 10));
 	}
 
 	/** AC bonus of a hypothetical set, for the combat-test loadout. */
