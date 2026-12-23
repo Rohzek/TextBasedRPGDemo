@@ -20,6 +20,7 @@
 			<span id="sync-status" role="status" aria-live="polite" hidden></span>
 			<span id="sync-actions"></span>
 		</span>
+		<button type="button" class="toolbar-button sheet-button" id="sheet-button" hidden>Sheet</button>
 		<button type="button" class="toolbar-button" id="export-saves">Export saves</button>
 		<button type="button" class="toolbar-button" id="import-saves">Import saves</button>
 		<input type="file" id="import-file" accept="application/json,.json" class="visually-hidden" aria-label="Choose a save bundle file to import">
@@ -43,6 +44,8 @@
 			placeholder="Type a command...">
 		<button type="submit" id="send-button">Send</button>
 	</form>
+
+	<div id="sheet-modal-root"></div>
 
 	<noscript>
 		<p>This game is a text RPG that runs entirely in your browser; it needs JavaScript enabled to play.</p>

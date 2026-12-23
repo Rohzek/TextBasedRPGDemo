@@ -1,4 +1,5 @@
 import type { Character } from "./character/Character.js";
+import { characterSnapshot } from "./CharacterSnapshot.js";
 import type { Enemy } from "./enemies/Enemy.js";
 import { ItemPotion } from "./items/ItemPotion.js";
 import { Items } from "./items/Items.js";
@@ -973,6 +974,8 @@ export class Combat
 	{
 		this.io.setTitle(this.character.name + " HP: " + this.character.health.current + "  "
 			+ this.enemy.name + " HP: " + this.enemy.hp + "\n");
+		// Keep the web sheet modal's HP/MP current mid-fight.
+		this.io.setCharacterSnapshot?.(characterSnapshot(this.character));
 	}
 }
 

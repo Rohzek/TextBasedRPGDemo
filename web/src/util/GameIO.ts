@@ -1,3 +1,4 @@
+import type { CharacterSnapshot } from "../game/CharacterSnapshot.js";
 import type { Style } from "./Style.js";
 
 /**
@@ -79,6 +80,24 @@ export interface GameIO
 	 * discovered places only -- never undiscovered rooms/tiles.
 	 */
 	setMap?(state: MapState | null): void;
+
+	/**
+	 * Optional character-sheet snapshot (web only), pushed whenever
+	 * the engine emits the town/dungeon map panel and null where it
+	 * clears panels (title, creation). Front ends with a sheet /
+	 * inventory modal keep the latest value; see
+	 * game/CharacterSnapshot.ts for the shape. Plain data, fresh
+	 * object each push.
+	 */
+	setCharacterSnapshot?(snapshot: CharacterSnapshot | null): void;
+
+	/**
+	 * Optional inventory/equip paper panel (web only): true while
+	 * the equip screen is open, so the front end can swap its map
+	 * panel for the paper cut-out panel (current HP/AC/gear from
+	 * the latest snapshot) and restore the map afterwards.
+	 */
+	setInventoryPanel?(active: boolean): void;
 
 	/**
 	 * Optional: drop lines submitted before the engine asked for

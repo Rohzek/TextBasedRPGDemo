@@ -39,6 +39,8 @@ export class SettingsMenu {
    * False only on EOF.
    */
   static async open(io: GameIO, initialCommand: string | null): Promise<boolean> {
+    // A screen like the shops: start cleared, not on the scene.
+    io.clearScreen();
     if (initialCommand != null) {
       await SettingsMenu.apply(initialCommand.trim().toLowerCase());
     }
