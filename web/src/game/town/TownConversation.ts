@@ -1442,7 +1442,7 @@ export class TownConversation {
       "One more boss and the shelves improve, {name}. Incentive, gift-wrapped."
     ],
     [
-      "And heal before you descend. Mousey is east of the market and cheaper than a memorial.",
+      "And heal before you descend. Mousey at the church is cheaper than a memorial.",
       "You are hurt, {name}. Shop after Mousey, or buy a potion and use it like you mean it."
     ],
     [
@@ -1464,7 +1464,7 @@ export class TownConversation {
       "Kill the next boss and commerce improves. Even I find that elegant."
     ],
     [
-      "You are wounded. Mousey, east of the market. Silver per hit point, before opinion.",
+      "You are wounded. Mousey, at the church. Silver per hit point, before opinion.",
       "Heal first, {name}. A corpse makes no withdrawals."
     ],
     [
@@ -1508,7 +1508,7 @@ export class TownConversation {
       "Kill the next boss and my catalogue improves, {name}."
     ],
     [
-      "You are wounded. Mousey, east of the market. Healing is her discipline.",
+      "You are wounded. Mousey, at the church. Healing is her discipline.",
       "Heal first. A dead caster learns nothing further."
     ],
     [
@@ -1790,6 +1790,105 @@ export class TownConversation {
   ]
 ];
 
+
+	// Mayor Liefling (0.5.0): compact tables with the same shapes
+	// as the per-NPC arrays above (greet 8, react 9, topic 4,
+	// deeper 6, tone 3, goodbye 3, events 8, cond 5). He/him.
+	private static readonly MAYOR_GREET: string[][] = [
+		["{name}, is it? Mayor Liefling. Welcome to {town}. House deeds, upgrades, and moving the whole town -- that is my office, and the door is open.",
+		 "{name}. New resident, potentially. I am Liefling, mayor. I keep the register, the charter, and a house plot with your name penciled near it."],
+		["{name}. Hmm. I knew {lastDeath}; the register has the page. New face, same welcome. The town remembers, and so do I.",
+		 "Well, {name}. {lastDeath} stood where you are standing. The charter says welcome anyway. The charter and I agree."],
+		["{name}. Back again. The town is exactly where you left it -- unless you would like me to move it. Free, any time, same name.",
+		 "There you are, {name}. Resident, returner, or prospective homeowner? All three are my favorite."],
+		["{name}, again. At this point you are practically on the council. Do not tell the council.",
+		 "You know where the hall is, {name}. That makes you local. The register approves."],
+		["{name}! My favorite resident. The town runs better with you in it, and I have the minutes to prove it.",
+		 "There you are, {name}. Come in. Civic business or just visiting your mayor? Both are official."],
+		["{name}. Business is business, but after recent events it will cost you. The charter is fair; my memory is exact.",
+		 "Oh, it is you, {name}. Deeds and upgrades still available. Warmth, however, is under review."],
+		["{name}. State your business and keep your hands visible. The hall is open; my trust is not.",
+		 "Still trading, {name}, because the town needs a mayor more than it needs my pride. Briefly."],
+		["{name}. One wrong move and we finish what you started. The charter has a page for that too.",
+		 "I have not forgotten, {name}. Neither has the register. Speak, then go."],
+	];
+	private static readonly MAYOR_REACT: string[][] = [
+		["A fallen paladin, {name}. The charter does not judge oaths; Erika might. The house plot is still for sale either way."],
+		["You are hurt, {name}. Mousey first, paperwork after. Mayor's orders."],
+		["That gear has seen things, {name}. Rose can help; a house to store the better set in can too."],
+		["Fine equipment, {name}. The town notices. So does the tax ledger, hypothetically."],
+		["A seasoned delver, {name}. The town is safer with you in it, and the minutes will say so."],
+		["New to delving, {name}? Then hear a mayor: deposit coin, store gear, and come back up."],
+		["Same trade as mine, {name} -- whatever this town dealt me. We understand each other."],
+		["Kin, of a sort, {name}. The register has a column for that. It is a good column."],
+		["The town watches you carefully, {name}. Give it reasons to relax."],
+	];
+	private static readonly MAYOR_TOPIC: string[][] = [
+		["I am Liefling, mayor of {town}. Race and class are whatever the town dealt me this time; the office, the memory, and the pronouns -- he/him -- stay. I remember every resident, {name}, including new faces.",
+		 "Mayor, registrar, keeper of the charter. I was dealt this sheet when the town was founded, and I will be redealt if we move. The opinion I hold of you, {name}, carries over.",
+		 "Liefling, mayor, he/him. The town dealt me this race and class at founding, {name}; move us and it redeals. The register, the charter, and my opinion of you are the constants.",
+		 "I keep office at the hall, {name}, and rounds at dawn. A mayor should know his streets, his residents, and which cat owns which alley. Major. The alley. Settled law.",
+		 "Before the office I was whatever this sheet says, {name}. Now I am the person who sells deeds, arranges upgrades, and moves towns for free. It suits me.",
+		 "Mayor is not a title I hide behind, {name}. Steal from me, fight me, talk me down -- the charter covers all of it, and so do I."],
+		["Services, {name}: the house plot for about 500 gold, upgrades after -- bed, hearth, storage, garden, orchard, porch, furnishings -- and moving the whole town to a new layout, free, any time, same name. Stock, bank, storage, graveyard, and home all come with us.",
+		 "Buy the plot, furnish it through me, or move {town} itself. Moving rerolls the streets and my own race and class, {name}, but nobody's memory, stock, bank, storage, graveyard, or home is touched.",
+		 "Posted prices, {name}: house plot about 500 gold, upgrades after, moving town free. Opinion moves prices, as with everyone here. Mine is recorded like yours.",
+		 "A bed heals and refreshes spells, {name}; a hearth lets you cook; storage keeps what you cannot lose; garden beds and orchard trees grow food free. All through my office.",
+		 "Moving town, {name}: free, any time, same name. Streets and descriptions reroll, my race and class redeal, and memory, stock, bank, storage, graveyard, home, and quests all come with us.",
+		 "Old town, new features, {name}? The main menu holds the one-time update. Ignore it as long as you like; it only touches layout, descriptions, and new places."],
+		["Gossip, {name}? Major owns the alley and Mousey feeds him; Lamp knows everything and sings half; Rose counts stock, Elior counts coin, and I count residents. We are a complete set.",
+		 "The flower garden by the square is the town's pride, the woods edge is its mystery, and the back alleys are where deliveries and secrets change hands.",
+		 "Skye's blanket, Rose's shelves, Elior's ledger, Erika's guest book, Ali's catalogue, Mousey's register of stones, Lamp's songs -- and my register, {name}. Everyone here keeps a list. Mine is the town.",
+		 "The back alleys behind the shops are where deliveries and secrets trade, {name}. The flower garden is where the bees hold council. I attend neither. Officially.",
+		 "Major has four feeders and one alley, {name}. Feed him and Mousey approves -- in moderation, like everything she approves.",
+		 "Visitors ask if the town ever closes, {name}. It does not. Dawn, noon, dusk, night -- every door opens. The lamps just change the mood."],
+		["The dungeon under the gate, {name}: Skye recovers what it keeps, Mousey patches who it returns, and I keep the register of names. Come back up and I will keep yours in the living column.",
+		 "Bosses beaten bring better stock, {name}. The town grows when delvers do. I record both columns.",
+		 "Skye goes down after the fighting and brings back what the dead carried, {name}. Buy it back at her blanket; she spells every name right.",
+		 "Mousey patches, Erika shelters, Rose equips, Ali teaches, Elior keeps coin, Lamp sings, Skye recovers, {name}. I keep the town they come home to.",
+		 "Rest before you delve, {name}: inn room, or your own bed once the house is yours. Spells refresh, wounds close, dawn comes either way.",
+		 "The stairs under the gate have taken residents and returned legends, {name}. I would prefer you in the second column and the living one both."],
+	];
+	private static readonly MAYOR_DEEPER: string[][] = [
+		["Deeper, {name}? Every founding and every move redeals my race and class. The name Liefling, the office, and what I think of you persist. The town insists. So do I."],
+		["The plot is about 500 gold because a home should be earned and then be yours forever, {name}. Upgrades after, at posted prices. Your storage there outlives you, like the inn room."],
+		["More gossip: the graveyard moves with the church when the town moves, {name}. Stones, memorials, all of it. Nobody gets left behind in a move. That is the rule."],
+		["Deeper on the dungeon: bosses beaten bring better stock to Rose and Ali. The town grows when you do, {name}. It is in the charter, roughly."],
+		["About the others: ask me by name and I will tell you. I keep the register; I know them all, and they know me."],
+		["Recent events are in the minutes, {name}. Deaths, bosses, restocks -- the town writes it down so nobody has to carry it alone."],
+	];
+	private static readonly MAYOR_TONE: string[][] = [
+		["Kindly said, {name}. The register notes it. So do I."],
+		["Rude, {name}. The charter survives it. My opinion files it under weather."],
+		["Noted, {name}. Civic and brief. The minutes approve."],
+	];
+	private static readonly MAYOR_GOODBYE: string[][] = [
+		["Goodbye, {name}. The hall door stays open. So does the house plot, for now."],
+		["Until next time, {name}. Favorite resident. It is in the minutes now; no take-backs."],
+		["Go on, then, {name}. The town will be here. Unless you ask me to move it."],
+	];
+	private static readonly MAYOR_EVENTS: string[][] = [
+		["We keep the memorials, {name}. {memorial} is in the register and the graveyard both. Moving town never leaves a stone behind."],
+		["{deaths} deaths in the register, {name}. I read the names at council. It keeps us honest."],
+		["Bosses beaten: the town's best is {townBosses}, {name}. Rose and Ali stock better for it. Civic pride, with shelves."],
+		["Shipments delivered, shelves turned over -- the town provides, {name}. Rose restocks every couple of runs."],
+		["Lamp has been given {lampGifts} coins over the years, {name}. The town keeps him; he keeps our songs."],
+		["My opinion of you stands at {opinionLabel}, {name}. It is recorded, and it moves with the town."],
+		["{deadNpc} is gone, {name}. The register has a black border on that page. Services end; memory does not."],
+		["Quiet times, {name}. The garden blooms, Major reigns, and the dungeon waits. A mayor could ask for no better report."],
+	];
+	private static readonly MAYOR_COND: string[][] = [
+		["No bosses yet, {name}. The top shelf and the deep floors wait. The town believes in you, officially."],
+		["You are hurt, {name}. Mousey, then rest. A bed of your own heals better, when you are ready."],
+		["No healing potions, {name}? Rose stocks them; the garden at home grows food, once it is yours."],
+		["That gear, {name}. Rose first, dungeon after. Mayor's advice, free like the move."],
+		["Seasoned, {name}. The deep floors know your name now. So does the register -- living column."],
+	];
+	private static readonly MAYOR_OTHERS: string[] = [
+		"{other} keeps this town running in their own way, {name}. Ask them; the register only holds so much.",
+		"About {other}: a resident in good standing, mostly, and entirely themselves. The town would be less without them.",
+	];
+
 	private constructor() {
 	}
 
@@ -1807,6 +1906,7 @@ export class TownConversation {
 			case TownNpc.MOUSEY: return "Ask about healing";
 			case TownNpc.LAMP: return "Ask about rumors and coins";
 			case TownNpc.SKYE: return "Ask about recovery and buyback";
+			case TownNpc.LIEFLING: return "Ask about the house, upgrades, and moving town";
 			default: return "Ask about trade";
 			}
 		case Topic.GOSSIP:
@@ -1851,6 +1951,7 @@ export class TownConversation {
 		case TownNpc.MOUSEY: return "church";
 		case TownNpc.LAMP: return "give coin";
 		case TownNpc.SKYE: return "buyback";
+		case TownNpc.LIEFLING: return "mayor";
 		default: return "talk";
 		}
 	}
@@ -1865,6 +1966,7 @@ export class TownConversation {
 		case TownNpc.MOUSEY: return "Get healed by Mousey";
 		case TownNpc.LAMP: return "Give Lamp a coin";
 		case TownNpc.SKYE: return "Browse Skye's blanket (buyback)";
+		case TownNpc.LIEFLING: return "Mayor Liefling: house, upgrades, move town";
 		default: return "Trade";
 		}
 	}
@@ -1888,10 +1990,15 @@ export class TownConversation {
 		} else {
 			category = 2;
 		}
-		let line = Dialogue.pick(TownConversation.GREET[npc.ordinal()][category]);
+		const mayor = npc === TownNpc.LIEFLING;
+		let line = Dialogue.pick(mayor
+			? TownConversation.MAYOR_GREET[category]
+			: TownConversation.GREET[npc.ordinal()][category]);
 		const reaction = TownConversation.reactionCategory(npc, character);
 		if (reaction >= 0) {
-			line += " " + Dialogue.pick(TownConversation.REACT[npc.ordinal()][reaction]);
+			line += " " + Dialogue.pick(mayor
+				? TownConversation.MAYOR_REACT[reaction]
+				: TownConversation.REACT[npc.ordinal()][reaction]);
 		}
 		return TownConversation.fill(line, npc, town, character, null);
 	}
@@ -1938,6 +2045,9 @@ export class TownConversation {
 	}
 
 	private static classKin(npc: TownNpc, className: string): boolean {
+		if (npc === TownNpc.LIEFLING) {
+			return className === npc.characterClass;
+		}
 		switch (npc) {
 		case TownNpc.ROSE:
 			return className === "Rogue" || className === "Ranger" || className === "Bard";
@@ -1959,6 +2069,9 @@ export class TownConversation {
 	}
 
 	private static raceKin(npc: TownNpc, race: string): boolean {
+		if (npc === TownNpc.LIEFLING) {
+			return race === npc.race;
+		}
 		switch (npc) {
 		case TownNpc.ROSE:
 			return race === "Half-Elf" || race === "Elf" || race === "Human";
@@ -1980,6 +2093,9 @@ export class TownConversation {
 
 	static topicLine(npc: TownNpc, topic: Topic, town: Town,
 			character: Character, other: TownNpc | null): string {
+		if (npc === TownNpc.LIEFLING) {
+			return TownConversation.mayorTopicLine(topic, town, character, other);
+		}
 		const index = npc.ordinal();
 		let line: string;
 		switch (topic) {
@@ -1999,7 +2115,9 @@ export class TownConversation {
 				const candidates = TownNpc.values().filter((c) => c !== npc);
 				chosen = candidates[Rng.nextInt(candidates.length)];
 			}
-			line = Dialogue.pick(TownConversation.OTHERS[index][chosen.ordinal()]);
+			line = chosen === TownNpc.LIEFLING
+				? "Mayor Liefling? He sells the house plot, arranges upgrades, and can move the whole town for free under the same name. He remembers everyone, {name}. Everyone."
+				: Dialogue.pick(TownConversation.OTHERS[index][chosen.ordinal()]);
 			return TownConversation.fill(line, npc, town, character, chosen);
 		}
 		case Topic.EVENTS: {
@@ -2049,17 +2167,67 @@ export class TownConversation {
 		return count;
 	}
 
+
+	private static mayorTopicLine(topic: Topic, town: Town,
+		character: Character, other: TownNpc | null): string {
+		const npc = TownNpc.LIEFLING;
+		let line: string;
+		switch (topic) {
+		case Topic.SELF:
+		case Topic.SERVICE:
+		case Topic.GOSSIP:
+			line = Dialogue.pick(TownConversation.MAYOR_TOPIC[topic.ordinal()]);
+			break;
+		case Topic.DUNGEON:
+			line = Dialogue.pick(TownConversation.MAYOR_TOPIC[3]);
+			line += " " + Dialogue.pick(TownConversation.MAYOR_COND[
+				TownConversation.condCategory(npc, town, character)]);
+			break;
+		case Topic.OTHERS: {
+			let chosen = other;
+			if (chosen === null || chosen === npc) {
+				const candidates = TownNpc.values().filter((c) => c !== npc);
+				chosen = candidates[Rng.nextInt(candidates.length)];
+			}
+			line = Dialogue.pick(TownConversation.MAYOR_OTHERS);
+			return TownConversation.fill(line, npc, town, character, chosen);
+		}
+		case Topic.EVENTS: {
+			const applicable: number[] = [];
+			if (town.newestMemorial() !== null) applicable.push(0);
+			if (town.deaths > 0) applicable.push(1);
+			if (town.townBossesBeaten > 0 || character.bossesBeaten > 0) applicable.push(2);
+			if (town.shipmentsDelivered > 1 || town.aliShipmentsDelivered > 1) applicable.push(3);
+			if (town.lampGifts > 0) applicable.push(4);
+			if (town.opinion(npc) !== 0) applicable.push(5);
+			if (TownConversation.deadNpcName(npc, town) !== null) applicable.push(6);
+			if (applicable.length === 0) applicable.push(7);
+			const category = applicable[Rng.nextInt(applicable.length)];
+			line = Dialogue.pick(TownConversation.MAYOR_EVENTS[category]);
+			break;
+		}
+		default:
+			line = Dialogue.pick(TownConversation.MAYOR_TOPIC[0]);
+			break;
+		}
+		return TownConversation.fill(line, npc, town, character, other);
+	}
+
 	static deeperLine(npc: TownNpc, topic: Topic, town: Town, character: Character): string {
 		const topicIndex = Math.max(0, Math.min(5, topic.ordinal()));
 		return TownConversation.fill(
-			Dialogue.pick(TownConversation.DEEPER[npc.ordinal()][topicIndex]),
+			Dialogue.pick(npc === TownNpc.LIEFLING
+				? TownConversation.MAYOR_DEEPER[topicIndex]
+				: TownConversation.DEEPER[npc.ordinal()][topicIndex]),
 			npc, town, character, null);
 	}
 
 	static toneLine(npc: TownNpc, tone: Tone, town: Town, character: Character): string {
 		const toneIndex = tone === Tone.KIND ? 0 : tone === Tone.RUDE ? 1 : 2;
 		return TownConversation.fill(
-			Dialogue.pick(TownConversation.TONE[npc.ordinal()][toneIndex]),
+			Dialogue.pick(npc === TownNpc.LIEFLING
+				? TownConversation.MAYOR_TONE[toneIndex]
+				: TownConversation.TONE[npc.ordinal()][toneIndex]),
 			npc, town, character, null);
 	}
 
@@ -2067,11 +2235,28 @@ export class TownConversation {
 		const opinion = town.opinion(npc);
 		const category = opinion >= 20 ? 1 : opinion < 0 ? 2 : 0;
 		return TownConversation.fill(
-			Dialogue.pick(TownConversation.GOODBYE[npc.ordinal()][category]),
+			Dialogue.pick(npc === TownNpc.LIEFLING
+				? TownConversation.MAYOR_GOODBYE[category]
+				: TownConversation.GOODBYE[npc.ordinal()][category]),
 			npc, town, character, null);
 	}
 
 	static variantCount(npc: TownNpc, topic: Topic): number {
+		if (npc === TownNpc.LIEFLING) {
+			switch (topic) {
+			case Topic.SELF:
+			case Topic.SERVICE:
+			case Topic.GOSSIP:
+			case Topic.DUNGEON:
+				return TownConversation.MAYOR_TOPIC[topic.ordinal()].length;
+			case Topic.OTHERS:
+				return TownConversation.MAYOR_OTHERS.length;
+			case Topic.EVENTS:
+				return TownConversation.MAYOR_EVENTS[7].length;
+			default:
+				return 0;
+			}
+		}
 		const index = npc.ordinal();
 		switch (topic) {
 		case Topic.SELF:

@@ -1,3 +1,4 @@
+import { Cooking } from "../cooking/Cooking.js";
 import { RPGGame } from "../../RPGGame.js";
 import { DynamicText } from "../../util/DynamicText.js";
 import { GameIO, printsActionOptions } from "../../util/GameIO.js";
@@ -22,6 +23,7 @@ import { Money } from "../character/Money.js";
 import { Enemies } from "../enemies/Enemies.js";
 import { Enemy } from "../enemies/Enemy.js";
 import { EnemyFactory } from "../enemies/EnemyFactory.js";
+import { EAction } from "../enemies/actions/EAction.js";
 import { Gear } from "../items/Gear.js";
 import { Item } from "../items/Item.js";
 import { ItemPotion } from "../items/ItemPotion.js";
@@ -224,6 +226,9 @@ export class Exploration {
     }
     if (room.feature != null && !room.featureResolved) {
       actions.push(room.feature === "chest" ? "open chest" : "examine feature");
+      if (room.feature === "chest") {
+        actions.push("attack chest");
+      }
     }
     if (room.npcPresent()) {
       actions.push("talk");
@@ -354,7 +359,7 @@ export class Exploration {
         this.autosave();
         return null;
       case CommandParser.Type.FIGHT:
-        return this.fight(room);
+        return this.fight(room, command.argument);
       case CommandParser.Type.INVENTORY:
         this.io.clearScreen();
         await Exploration.printInventory(this.character);
@@ -986,6 +991,9 @@ export class Exploration {
     }
     if (room.feature != null && !room.featureResolved) {
       actions.push(room.feature === "chest" ? "open chest" : "use <item> on " + room.feature);
+      if (room.feature === "chest") {
+        actions.push("attack chest");
+      }
     }
     if (room.npcPresent()) {
       actions.push("talk");
@@ -1100,6 +1108,7 @@ export class Exploration {
     await Typewriter.Type("  eat / light torch      food and light shortcuts (lit rooms search better)");
     await Typewriter.Type("  use <item> on <thing>  interact with a room feature");
     await Typewriter.Type("  open chest             ...carefully. Some chests bite.");
+    await Typewriter.Type("  attack chest           strike first, in case it bites. A real chest just dents.");
     await Typewriter.Type("  talk                   converse with whoever is here (ask <name> about home/seen/warning)");
     await Typewriter.Type("  heal / give potion     help a wounded adventurer");
     await Typewriter.Type("  fight                  start combat with the room's enemy");
@@ -1228,7 +1237,10 @@ export class Exploration {
     return exits.join(", ");
   }
 
-  private async fight(room: Room): Promise<Exploration.Result | null> {
+  private async fight(room: Room, argument = ""): Promise<Exploration.Result | null> {
+    if (argument.replace(/^the /, "").trim() === "chest") {
+      return this.attackChest(room);
+    }
     if (room.hasLiveEnemy() && !room.mimic) {
       return this.combat(room);
     }
@@ -1255,6 +1267,104 @@ export class Exploration {
       return this.npcCombat(room);
     }
     await Typewriter.Type("There's nothing here to fight.");
+    return null;
+  }
+
+  /**
+   * "attack chest" (typed or button, 0.5.0): strike the chest
+   * before opening it. If it is a mimic, the blow lands as a free
+   * surprise damage roll -- equipped weapon die + Strength mod,
+   * the same damage Combat.Attack rolls, no attack roll -- then
+   * the mimic is revealed and the fight starts with it already
+   * wounded. If it is a real chest, it dents: no benefit, no
+   * penalty, lock and loot exactly as they were. Bare "fight"
+   * deliberately does not do this; attacking furniture is opt-in.
+   */
+  private async attackChest(room: Room): Promise<Exploration.Result | null> {
+    if (room.feature !== "chest" || room.featureResolved) {
+      await Typewriter.Type("There's no chest here to attack.");
+      return null;
+    }
+    const weapon = this.character.inventory.mainHandWeapon();
+    const weaponName = weapon === null ? "fists" : weapon.name;
+    const damageDice = weapon === null ? "1d2" : weapon.damage;
+    const damage = Math.max(1,
+      Rng.roll(damageDice) + this.character.stats.core.GetStrengthMod());
+    if (room.mimic && room.hasLiveEnemy()) {
+      room.mimic = false;
+      room.featureResolved = true;
+      room.enemyHp = Math.max(0, room.enemyHp - damage);
+      await Typewriter.Type(
+        "You strike the chest with your " + weaponName + " -- and it "
+        + "shrieks. Teeth snap open along the lid: it's a mimic! "
+        + "Your surprise blow deals " + damage + " damage before it "
+        + "can react.", Style.DAMAGE_DEALT);
+      if (room.enemyHp <= 0) {
+        return this.surpriseKillMimic(room);
+      }
+      this.autosave();
+      return this.combat(room);
+    }
+    // A real chest. Dent, no benefit, loot intact.
+    if (room.chestDented) {
+      await Typewriter.Type(
+        "You hit the chest again. It is, stubbornly, still a chest. "
+        + "The dent deepens; nothing else changes.");
+    } else {
+      room.chestDented = true;
+      await Typewriter.Type(
+        "You strike the chest with your " + weaponName + ". "
+        + "Wood splinters, iron bands ring -- and nothing bites back. "
+        + "It's a real chest, now with a dent. Whatever is inside "
+        + "is unharmed; you'll still have to open it.");
+    }
+    this.autosave();
+    return null;
+  }
+
+  /**
+   * The surprise blow killed the mimic outright: same XP, loot,
+   * and quest credit as a combat victory, without a fight. The
+   * chest's hidden feature loot stays hidden for searching, exactly
+   * as after a normal mimic kill -- loot intact either way.
+   */
+  private async surpriseKillMimic(room: Room): Promise<Exploration.Result | null> {
+    const enemy = Exploration.reconstructEnemy(room);
+    await Typewriter.Type(
+      "\nThe mimic collapses back into splintered boards. It never "
+      + "got its teeth into you.", Style.XP);
+    await Typewriter.Type("Gained " + enemy.xp + " XP.", Style.XP);
+    await this.character.GainEXP(enemy.xp);
+    this.character.battles++;
+    enemy.RandomizeInventory();
+    await Typewriter.Type("\nSearching enemy inventory.\n");
+    for (const item of enemy.inventory.items) {
+      this.character.inventory.items.push(item.copy());
+      await Typewriter.Type("Found " + item.name, Style.ITEM);
+    }
+    const coins: [number, string][] = [
+      [enemy.inventory.platinum, "platinum"],
+      [enemy.inventory.gold, "gold"],
+      [enemy.inventory.electrum, "electrum"],
+      [enemy.inventory.silver, "silver"],
+      [enemy.inventory.copper, "copper"],
+    ];
+    for (const [amount, label] of coins) {
+      if (amount > 0) {
+        await Typewriter.Type("Found " + amount + " " + label + "!",
+          Style.CURRENCY);
+      }
+    }
+    this.character.inventory.platinum += enemy.inventory.platinum;
+    this.character.inventory.gold += enemy.inventory.gold;
+    this.character.inventory.electrum += enemy.inventory.electrum;
+    this.character.inventory.silver += enemy.inventory.silver;
+    this.character.inventory.copper += enemy.inventory.copper;
+    if (this.townField != null) {
+      await this.printQuestMessages(Quests.event(this.townField,
+        this.character, "SLAY", enemy.baseName, 1));
+    }
+    this.autosave();
     return null;
   }
 
@@ -1332,28 +1442,32 @@ export class Exploration {
 
   /** Rebuild the live Enemy from the room's stored state. */
   static reconstructEnemy(room: Room): Enemy {
-    let base = Enemies.KOBOLD;
-    for (const candidate of Enemies.ENEMIES) {
-      if (candidate.name.toLowerCase() === (room.enemyBaseName as string).toLowerCase()) {
-        base = candidate;
-      }
-    }
+    // Unknown base name (old/foreign save): kobold stats as the
+    // safe default, stored fields below still override.
+    const base = Enemies.byBaseName(room.enemyBaseName) ?? Enemies.KOBOLD;
     const enemy = base.copy();
     enemy.name = room.enemyName as string;
     enemy.baseName = room.enemyBaseName as string;
     enemy.hp = room.enemyHp;
+    enemy.maxHp = Math.max(room.enemyMaxHp, room.enemyHp);
     enemy.ac = room.enemyAc;
     enemy.xp = room.enemyXp;
     enemy.attackBonus = room.enemyAttackBonus;
     enemy.actions = [];
     for (const entry of room.enemyActions) {
       const parts = entry.split("|");
-      for (const action of base.actions) {
-        if (action.name === parts[0]) {
-          const copy = action.copy();
-          copy.hit = parts.length > 1 ? parts.slice(1).join("|") : action.hit;
-          enemy.actions.push(copy);
-        }
+      const stored = base.actions.find((action) => action.name === parts[0]);
+      if (stored !== undefined) {
+        const copy = stored.copy();
+        copy.hit = parts.length > 1 ? parts.slice(1).join("|") : stored.hit;
+        enemy.actions.push(copy);
+      } else if (parts.length > 1) {
+        // Action the roster no longer lists (save from another
+        // version): keep the stored name and dice rather than
+        // silently swapping in a different weapon.
+        enemy.actions.push(new EAction(parts[0], parts.slice(1).join("|"),
+          EAction.ActionType.MELEE_WEAPON_ATTACK,
+          Weapon.DamageType.BLUDGEONING, 5, 1));
       }
     }
     if (enemy.actions.length === 0) {
@@ -1806,6 +1920,22 @@ export class Exploration {
           + (this.character.health.current - before) + " HP. ("
           + this.character.health.current + "/" + this.character.health.max
           + ")", Style.HEALING);
+        this.autosave();
+        return null;
+      }
+      case "dish": {
+        const cs = { version: 1 as const, knownRecipes: this.character.knownRecipes, buff: this.character.dishBuff };
+        const eaten = Cooking.eatDish(this.character, cs, item);
+        this.character.dishBuff = cs.buff;
+        await Typewriter.Type(eaten?.message ?? 'Nothing happens.', Style.HEALING);
+        this.autosave();
+        return null;
+      }
+      case "recipe": {
+        const cs = { version: 1 as const, knownRecipes: this.character.knownRecipes, buff: this.character.dishBuff };
+        const learned = Cooking.useRecipeCard(this.character, cs);
+        this.character.knownRecipes = cs.knownRecipes;
+        await Typewriter.Type(learned.message, Style.ITEM);
         this.autosave();
         return null;
       }
@@ -3798,7 +3928,14 @@ export class Exploration {
     void room;
     const town = this.townField as Town;
     const state = town.state(TownNpc.SKYE);
-    const enemy = TownNpc.SKYE.toEnemy(state.currentHp);
+    // Player-relative scaling (0.5.0): Skye keeps ahead of the
+    // character here too. Town state stays base-level; HP is
+    // converted back before every write below.
+    const skyeSheet = TownNpc.SKYE.toSheet();
+    const scaledSkye = skyeSheet.scaledForPlayer(this.character.level);
+    const enemy = scaledSkye.toEnemy(
+      skyeSheet.scaledCurrentHp(state.currentHp, this.character.level),
+      0, 0, 0, false);
     const combat = new Combat(this.io, this.character);
     if (room.hazard != null) {
       combat.roomHazard = room.hazard;
@@ -3843,7 +3980,7 @@ export class Exploration {
         town.skyeStockFrom = "";
         pool.coins.addAll(town.skyeTill);
         town.skyeTill.clear();
-        pool.items.push(...TownNpc.SKYE.gearNames());
+        pool.items.push(...scaledSkye.gearNames());
         await Typewriter.Type("\nSkye the Recovery Broker is dead. Permanently. The town "
           + "has no recovery broker (no buyback now) anymore, "
           + this.character.name + ". Everything they had lies at the town "
@@ -3851,20 +3988,23 @@ export class Exploration {
         break;
       }
       case Combat.Outcome.DEFEAT:
-        state.currentHp = Math.max(1, enemy.hp);
+        state.currentHp = skyeSheet.unscaledCurrentHp(
+          Math.max(1, enemy.hp), this.character.level);
         town.save();
         this.character.deathCause = TownNpc.SKYE.fullName() + ", on floor "
           + this.dungeonField.floor;
         this.autosave();
         return Exploration.Result.DIED;
       case Combat.Outcome.FLED:
-        state.currentHp = Math.max(1, enemy.hp);
+        state.currentHp = skyeSheet.unscaledCurrentHp(
+          Math.max(1, enemy.hp), this.character.level);
         town.adjustOpinion(TownNpc.SKYE, -10);
         await Typewriter.Type("Skye lets you run, " + this.character.name
           + ". They will remember. Their prices already do.", Style.WARNING);
         break;
       default:
-        state.currentHp = Math.max(1, enemy.hp);
+        state.currentHp = skyeSheet.unscaledCurrentHp(
+          Math.max(1, enemy.hp), this.character.level);
         break;
     }
     town.save();

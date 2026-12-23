@@ -10,18 +10,23 @@ browser on [rohzek.com/rpg/](https://rohzek.com/rpg/).
 > `main` is web-only going forward; new features land in the TypeScript
 > version.
 
-As of 0.4.1-alpha the dungeon is playable: character generation (race, age,
+As of 0.5.0-alpha the dungeon is playable: character generation (race, age,
 gender including Non-Binary, any of the twelve 5e classes, god, alignment,
 languages, and ability scores you place yourself), a persistent town with
 its own generated name that you walk around tile by tile (Rose the Merchant,
 Elior the Banker, Erika the Innkeeper, Ali the Spell Merchant, Mousey the
-Cleric, Lamp the Drunk, and Skye the Recovery Broker -- who remember every
+Cleric, Lamp the Drunk, Skye the Recovery Broker, and Mayor Liefling (house sales, upgrades, free town moves) -- who remember every
 character you've ever been), bounty-board quests at the town gate, bank
 interest per floor cleared, and randomly generated dungeon floors you explore
 Zork-style -- vivid room descriptions (dark rooms stay terse until lit),
 hidden loot, feature interactions, NPCs, and a boss guarding the way out.
 Permadeath is real: your character dies, the town remembers, and Skye sells
 their gear back to your next character.
+
+0.5.0 adds seed-randomized town layouts, soft time of day, a purchasable
+home plot (garden/orchard/interior, ~500 gp), enchanted woods to hunt and
+forage in, known-recipe cooking, deeper enemy tiers, NPCs who level ahead
+of you, and Major the alley cat -- always in his alley, always pettable.
 
 See [docs/TOWN.md](docs/TOWN.md) for town/currency/NPC rules,
 [docs/QUESTS.md](docs/QUESTS.md) for quests, Skye, and bank interest, and

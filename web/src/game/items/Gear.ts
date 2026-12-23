@@ -110,6 +110,106 @@ export class Gear {
     { name: "Rapier", kind: "weapon", tier: 2, detail: "martial weapon, 1d8 (rogues too)" },
     { name: "Greataxe", kind: "weapon", tier: 3, detail: "martial weapon, 1d12, two-handed" },
     { name: "Light Crossbow", kind: "weapon", tier: 3, detail: "simple weapon, 1d8, two-handed" },
+
+    // --- Woods + cooking (0.5.0 part B). Ingredients/meat/pelts
+    // are gathered in the woods (game/woods/); dishes are cooked
+    // from known recipes at a hearth (game/cooking/Cooking.ts).
+    // Rose BUYS meat and pelts (sellToRose is generic) but does
+    // not stock them fresh; she stocks ingredients + spice kits.
+    // Erika's inn sells some ingredients (INN_FOOD below). None
+    // of these drop as dungeon loot (lootGear excludes them), so
+    // dungeon loot pools and their seeded picks are unchanged.
+    { name: "Bell Pepper", kind: "ingredient", tier: 1,
+      detail: "ingredient: cook at a hearth (special sauce, skillet)" },
+    { name: "Onion", kind: "ingredient", tier: 1,
+      detail: "ingredient: cook at a hearth" },
+    { name: "Tomato", kind: "ingredient", tier: 1,
+      detail: "ingredient: cook at a hearth (special sauce, soup)" },
+    { name: "Wild Berries", kind: "food", tier: 1, heal: "1d2",
+      detail: "eat: heals 1d2 HP; or cook (berry honey cake)" },
+    { name: "Crisp Apple", kind: "food", tier: 1, heal: "1d2",
+      detail: "eat: heals 1d2 HP; forage find" },
+    { name: "Wild Herbs", kind: "ingredient", tier: 1,
+      detail: "ingredient: cook at a hearth" },
+    { name: "Wild Mushrooms", kind: "ingredient", tier: 1,
+      detail: "ingredient: cook at a hearth (stew, omelette)" },
+    { name: "Honeycomb", kind: "food", tier: 1, heal: "1d3",
+      detail: "eat: heals 1d3 HP; or cook (cake, glazed duck)" },
+    { name: "Duck Egg", kind: "ingredient", tier: 1,
+      detail: "ingredient: cook at a hearth (omelette)" },
+    { name: "Sack of Flour", kind: "ingredient", tier: 1,
+      detail: "ingredient: cook at a hearth (berry honey cake)" },
+    { name: "Spice Kit", kind: "spice", tier: 1, charges: 10,
+      detail: "cooking: 10 charges; one seasons a spiced dish" },
+    { name: "Weathered Recipe Card", kind: "recipe", tier: 1,
+      detail: "use: learn one recipe you don't know yet" },
+
+    // Raw meat: cook it (any meat fills a recipe's meat slot)
+    // or sell it to Rose. Not eaten raw.
+    { name: "Rabbit Meat", kind: "meat", tier: 1,
+      detail: "raw meat: cook at a hearth, or sell to Rose" },
+    { name: "Venison", kind: "meat", tier: 1,
+      detail: "raw meat: cook at a hearth, or sell to Rose" },
+    { name: "Boar Meat", kind: "meat", tier: 1,
+      detail: "raw meat: cook at a hearth, or sell to Rose" },
+    { name: "Fox Meat", kind: "meat", tier: 1,
+      detail: "raw meat: cook at a hearth, or sell to Rose" },
+    { name: "Bear Meat", kind: "meat", tier: 1,
+      detail: "raw meat: cook at a hearth, or sell to Rose" },
+    { name: "Wolf Meat", kind: "meat", tier: 1,
+      detail: "raw meat: cook at a hearth, or sell to Rose" },
+    { name: "Duck Meat", kind: "meat", tier: 1,
+      detail: "raw meat: cook at a hearth, or sell to Rose" },
+    { name: "Pheasant Meat", kind: "meat", tier: 1,
+      detail: "raw meat: cook at a hearth, or sell to Rose" },
+    { name: "Squirrel Meat", kind: "meat", tier: 1,
+      detail: "raw meat: cook at a hearth, or sell to Rose" },
+    { name: "Raccoon Meat", kind: "meat", tier: 1,
+      detail: "raw meat: cook at a hearth, or sell to Rose" },
+
+    // Pelts/hides/feathers: Rose buys them; that is their use.
+    { name: "Rabbit Pelt", kind: "pelt", tier: 1,
+      detail: "sell to Rose" },
+    { name: "Deer Hide", kind: "pelt", tier: 1,
+      detail: "sell to Rose" },
+    { name: "Boar Hide", kind: "pelt", tier: 1,
+      detail: "sell to Rose" },
+    { name: "Fox Pelt", kind: "pelt", tier: 1,
+      detail: "sell to Rose" },
+    { name: "Bear Pelt", kind: "pelt", tier: 1,
+      detail: "sell to Rose" },
+    { name: "Wolf Pelt", kind: "pelt", tier: 1,
+      detail: "sell to Rose" },
+    { name: "Duck Feathers", kind: "pelt", tier: 1,
+      detail: "sell to Rose" },
+    { name: "Pheasant Feathers", kind: "pelt", tier: 1,
+      detail: "sell to Rose" },
+    { name: "Squirrel Pelt", kind: "pelt", tier: 1,
+      detail: "sell to Rose" },
+    { name: "Raccoon Pelt", kind: "pelt", tier: 1,
+      detail: "sell to Rose" },
+
+    // Cooked dishes: heal dice here (so every existing eat/heal
+    // path works); the timed buff on top is Cooking.eatDish.
+    // Heal beats plain food, stays under potions.
+    { name: "Special Sauce", kind: "dish", tier: 1, heal: "2d4+2",
+      detail: "eat: heals 2d4+2 HP, +1 attack & 5 temp HP a while" },
+    { name: "Campfire Roast", kind: "dish", tier: 1, heal: "1d6+1",
+      detail: "eat: heals 1d6+1 HP, 2 temp HP a while" },
+    { name: "Hunter's Stew", kind: "dish", tier: 1, heal: "1d6+2",
+      detail: "eat: heals 1d6+2 HP, 3 temp HP a while" },
+    { name: "Roast Venison", kind: "dish", tier: 1, heal: "2d4",
+      detail: "eat: heals 2d4 HP, 4 temp HP a while" },
+    { name: "Pepper Skillet", kind: "dish", tier: 1, heal: "1d6",
+      detail: "eat: heals 1d6 HP, +1 attack a while" },
+    { name: "Berry Honey Cake", kind: "dish", tier: 1, heal: "1d6+1",
+      detail: "eat: heals 1d6+1 HP and restores 4 mana" },
+    { name: "Mushroom Omelette", kind: "dish", tier: 1, heal: "1d6",
+      detail: "eat: heals 1d6 HP, +1 AC a while" },
+    { name: "Herb-Glazed Duck", kind: "dish", tier: 1, heal: "2d4",
+      detail: "eat: heals 2d4 HP, +1 attack a while" },
+    { name: "Tomato Herb Soup", kind: "dish", tier: 1, heal: "1d4+2",
+      detail: "eat: heals 1d4+2 HP, 2 temp HP a while" },
   ];
 
   private static readonly BY_NAME = new Map<string, Gear.Def>(
@@ -126,11 +226,36 @@ export class Gear {
     return Gear.def(item.name) != null;
   }
 
-  /** Food/drink that heals when eaten (heal popup + use rows). */
+  /**
+   * Food/drink/dish that heals when eaten (heal popup + use rows).
+   * Dishes count so town/dungeon/combat eat paths heal them even
+   * before the cooking buff hook runs (Cooking.eatDish adds the
+   * buff when the coordinator routes dish-eating through it).
+   */
   static isFood(item: Item): boolean {
     const def = Gear.def(item.name);
-    return def != null && (def.kind === "food" || def.kind === "drink")
-      && def.heal != null;
+    return def != null && (def.kind === "food" || def.kind === "drink"
+      || def.kind === "dish") && def.heal != null;
+  }
+
+  /** Raw meat (any of it fills a recipe's meat slot). */
+  static isMeat(item: Item): boolean {
+    return Gear.def(item.name)?.kind === "meat";
+  }
+
+  /** Pelt/hide/feathers: sell to Rose. */
+  static isPelt(item: Item): boolean {
+    return Gear.def(item.name)?.kind === "pelt";
+  }
+
+  /** Cooking ingredient (produce, herbs, flour, egg...). */
+  static isIngredient(item: Item): boolean {
+    return Gear.def(item.name)?.kind === "ingredient";
+  }
+
+  /** A cooked dish (heal + timed buff; see game/cooking). */
+  static isDish(item: Item): boolean {
+    return Gear.def(item.name)?.kind === "dish";
   }
 
   /** Items with a combat "throw/scatter" action. */
@@ -140,15 +265,27 @@ export class Gear {
       || def.kind === "net" || def.kind === "trap" || def.kind === "oil");
   }
 
-  /** Erika's inn menu: food and drink she keeps in stock. */
+  /**
+   * Erika's inn menu: food and drink she keeps in stock, plus
+   * (0.5.0) a few cooking ingredients for guests who cook --
+   * bell pepper, onion, tomato, flour. The inn refresh treats
+   * non-staples as a 65% coin flip, ingredients included.
+   */
   static readonly INN_FOOD: string[] = [
     "Hearty Stew", "Meat Pie", "Cheese Wedge", "Dried Fruit",
     "Tankard of Ale", "Rations", "Bottle of Cheap Wine",
+    "Bell Pepper", "Onion", "Tomato", "Sack of Flour",
   ];
 
-  /** Gear names unlocked at a vendor tier (cumulative). */
+  /**
+   * Gear names unlocked at a vendor tier (cumulative). Rose
+   * stocks ingredients, spice kits, and recipe cards, but not
+   * fresh meat, pelts, or cooked dishes -- she buys those.
+   */
   static vendorGear(tier: number): Gear.Def[] {
-    return Gear.DEFS.filter((def) => def.tier <= tier);
+    return Gear.DEFS.filter((def) => def.tier <= tier
+      && def.kind !== "meat" && def.kind !== "pelt"
+      && def.kind !== "dish");
   }
 
   /** Gear names that can drop as loot on a floor tier (1..3+). */
@@ -156,8 +293,15 @@ export class Gear {
     // Floor 1 sees tier 1, floor 2 tier <=2, floor 3+ everything
     // except Basic Poison stays a rare tier-4 vendor/loot find.
     const cap = floorTier <= 1 ? 1 : floorTier === 2 ? 2 : 4;
+    // Woods/cooking kinds never drop underground: the woods are
+    // where they come from, and dungeon loot pools stay as tuned.
     return Gear.DEFS.filter((def) => def.tier <= cap
-      && def.name !== "Fresh Fish" && def.name !== "Hearty Stew");
+      && def.name !== "Fresh Fish" && def.name !== "Hearty Stew"
+      && def.name !== "Wild Berries" && def.name !== "Crisp Apple"
+      && def.name !== "Honeycomb"
+      && def.kind !== "ingredient" && def.kind !== "meat"
+      && def.kind !== "pelt" && def.kind !== "dish"
+      && def.kind !== "spice" && def.kind !== "recipe");
   }
 
   static has(items: Item[], name: string): boolean {
@@ -220,7 +364,8 @@ export namespace Gear {
     | "oil" | "tinderbox" | "rope" | "grapple" | "thieves"
     | "crowbar" | "mirror" | "chalk" | "healer" | "herbalism"
     | "navigator" | "fishing" | "antitoxin" | "thrown"
-    | "hindrance" | "net" | "trap" | "poison" | "weapon";
+    | "hindrance" | "net" | "trap" | "poison" | "weapon"
+    | "ingredient" | "meat" | "pelt" | "dish" | "spice" | "recipe";
 
   export interface Def {
     name: string;

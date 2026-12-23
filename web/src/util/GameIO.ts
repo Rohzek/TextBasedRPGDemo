@@ -157,4 +157,4 @@ export interface ClickableItem { label: string; detail?: string; command: string
 export interface MapCell { x: number; y: number; label?: string; icon?: string; current?: boolean; kind?: string; exits?: string[]; }
 
 /** Discovered-only map for the town or the current dungeon floor. */
-export interface MapState { kind: 'town'|'dungeon'; title: string; cells: MapCell[]; }
+export interface MapState { kind: 'town'|'dungeon'|'woods'; title: string; cells: MapCell[]; }

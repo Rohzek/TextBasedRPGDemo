@@ -66,6 +66,8 @@ export class Save
 			poisoned: character.poisoned,
 			poison_guard: character.poisonGuard,
 			poisoned_weapon: character.poisonedWeapon,
+			known_recipes: [...character.knownRecipes],
+			dish_buff: character.dishBuff == null ? null : { ...character.dishBuff },
 		};
 
 		return JSON.stringify(json, null, 2);

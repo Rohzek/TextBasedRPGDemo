@@ -10,6 +10,7 @@ import { Direction } from "../src/game/dungeon/Direction.js";
 import { Items } from "../src/game/items/Items.js";
 import { Town } from "../src/game/town/Town.js";
 import { TownDialogue, Situation } from "../src/game/town/TownDialogue.js";
+import { foundingSeed, generateLayout } from "../src/game/town/TownLayout.js";
 import { TownMap } from "../src/game/town/TownMap.js";
 import { TownName } from "../src/game/town/TownName.js";
 import { TownNpc } from "../src/game/town/TownNpc.js";
@@ -167,31 +168,65 @@ test("opinion markup tiers", () => {
   assert.equal(Town.INN_ROOM_FEE_COPPER, 200);
 });
 
-test("Lamp wander seeded (Java Random(42) parity)", () => {
-  const town = new Town();
-  // Seed after construction so the vector is independent of the
-  // town-name draw; sequence generated from the Java wander logic
-  // under java.util.Random(42), starting at the square, mood 0.
+test("Lamp wander seeded (0.5.0 layout, Random(42))", () => {
+  // 0.5.0: Lamp walks the dealt layout and may use the new tiles
+  // (flower garden, woods edge, house plot, back alleys), so the
+  // old Java-parity vector no longer applies. Pin the town name +
+  // layout, then seed after construction so the vector is
+  // independent of the town-name draw. Starting at the square,
+  // mood 0.
+  const pinnedTown = (): Town => {
+    const town = new Town();
+    town.name = "Meadowhelm";
+    town.layout = generateLayout(foundingSeed("Meadowhelm"), 0);
+    town.featuresUpdated = true;
+    town.applyLayoutAndMayor();
+    town.lampTileId = "square";
+    town.lampMood = 0;
+    return town;
+  };
+  const town = pinnedTown();
   Rng.seed(42);
   const seq: string[] = [];
   for (let i = 0; i < 200; i++) {
+    const before = town.lampTileId;
     town.wanderLamp();
     seq.push(town.lampTileId + "/" + town.lampMood);
+    // He stays put or ambles to an adjacent tile -- never teleports,
+    // and never into a shop/bank/graveyard/roof/interior.
+    const adjacent = [...TownMap.exits(TownMap.byId(before)).values()]
+      .map((tile) => tile.id);
+    assert.ok(town.lampTileId === before || adjacent.includes(town.lampTileId),
+      before + " -> " + town.lampTileId);
     assert.equal(
-      ["graveyard", "bank", "shop", "spell-shop"].includes(town.lampTileId),
+      ["graveyard", "bank", "shop", "spell-shop", "mayor-hall",
+        "inn-room", "home-garden", "home-orchard", "home-interior"]
+        .includes(town.lampTileId)
+        || town.lampTileId.endsWith("-roof"),
       false, town.lampTileId);
+    assert.ok(town.lampMood >= 0 && town.lampMood <= 2);
   }
   assert.deepEqual(seq.slice(0, 20), [
-    "south-street/2", "south-street/2", "south-street/2", "well/1",
-    "market/0", "square/0", "square/0", "alley/0", "square/1",
+    "south-street/2", "south-street/2", "south-street/2", "square/1",
+    "south-street/0", "square/0", "square/0", "alley/0", "square/1",
     "square/1", "alley/2", "square/0", "square/0", "market/0",
-    "church/1", "market/0", "well/0", "well/0", "market/0", "well/2",
+    "well/1", "south-street/0", "church/0", "church/0", "alley/0",
+    "flower-garden/2",
   ]);
-  assert.equal(seq[199], "square/0");
+  assert.equal(seq[199], "well/0");
   const visited = new Set(seq.map((s) => s.split("/")[0]));
   assert.deepEqual([...visited].sort(),
-    ["alley", "church", "gate", "inn", "market", "north-street",
-      "south-street", "square", "well"]);
+    ["alley", "church", "flower-garden", "gate", "inn", "market",
+      "north-street", "south-street", "square", "well", "woods-edge"]);
+  // Deterministic: same pinned town + same seed, same walk.
+  const twin = pinnedTown();
+  Rng.seed(42);
+  const twinSeq: string[] = [];
+  for (let i = 0; i < 200; i++) {
+    twin.wanderLamp();
+    twinSeq.push(twin.lampTileId + "/" + twin.lampMood);
+  }
+  assert.deepEqual(twinSeq, seq);
   // Position, mood, coins, gifts, and opinion persist.
   town.lampTileId = "well";
   town.lampMood = 1;
@@ -253,14 +288,30 @@ test("graveyard stones and map shape", () => {
     town.gravestones.map((s) => [s.name, s.epitaph, s.memorial]));
   assert.equal(roundTrip.newestMemorial()?.name, "Fallen One");
 
-  // 14 walkable tiles + 5 rooftops (church roof unclimbable).
-  assert.equal(TownMap.TILES.length, 19);
+  // 28 tiles: 22 walkable (incl. the 0.5.0 mayor's hall, flower
+  // garden, woods edge, house plot/garden/orchard/interior, and
+  // the two shop back alleys) + the door-only inn room + 5
+  // rooftops (church roof unclimbable).
+  assert.equal(TownMap.TILES.length, 28);
+  assert.deepEqual(TownMap.TILES.map((tile) => tile.id).sort(), [
+    "alley", "bank", "bank-roof", "church", "flower-garden", "gate",
+    "graveyard", "home-garden", "home-interior", "home-orchard",
+    "house-plot", "inn", "inn-roof", "inn-room", "market",
+    "market-roof", "mayor-hall", "north-street", "shop",
+    "shop-back-alley", "shop-roof", "south-street", "spell-shop",
+    "spell-shop-back-alley", "spell-shop-roof", "square", "well",
+    "woods-edge",
+  ]);
   assert.equal(TownMap.ROOFS.length, 5);
   assert.equal(TownMap.allReachable(), true);
-  // Graveyard only through the church side gate.
+  // Graveyard only through the church side gate. Which side the
+  // gate is on depends on the dealt layout, so assert the pair,
+  // not a legacy direction.
   assert.equal(TownMap.exits(TownMap.GRAVEYARD).size, 1);
-  assert.equal(TownMap.exits(TownMap.GRAVEYARD).get(Direction.SOUTH), TownMap.CHURCH);
-  assert.equal(TownMap.exits(TownMap.CHURCH).get(Direction.NORTH), TownMap.GRAVEYARD);
+  const [graveDir, graveExit] = [...TownMap.exits(TownMap.GRAVEYARD)][0];
+  assert.equal(graveExit, TownMap.CHURCH);
+  assert.equal(TownMap.exits(TownMap.CHURCH).get(graveDir.opposite()),
+    TownMap.GRAVEYARD);
   for (const tile of TownMap.TILES) {
     if (tile !== TownMap.CHURCH) {
       assert.equal([...TownMap.exits(tile).values()].includes(TownMap.GRAVEYARD),

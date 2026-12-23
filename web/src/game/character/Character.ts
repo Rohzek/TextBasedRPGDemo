@@ -84,6 +84,8 @@ export class Character
 	public greaterSmiteUses = -1;
 	/** Known spells (names in game.magic.Spells); learned from Ali. */
 	public knownSpells: string[] = [];
+	public knownRecipes: string[] = ["campfire-roast"];
+	public dishBuff: import("../cooking/Cooking.js").Cooking.DishBuff | null = null;
 	/** Spell slots remaining by spell level 1..3; -1 = full. */
 	public spellSlotsRemaining: number[] = [-1, -1, -1];
 	/** Signature feature uses remaining (inspiration/channel/wild shape/sorcery); -1 = full. */
@@ -153,6 +155,8 @@ export class Character
 		copied.smiteUses = this.smiteUses;
 		copied.greaterSmiteUses = this.greaterSmiteUses;
 		copied.knownSpells = [...this.knownSpells];
+		copied.knownRecipes = [...this.knownRecipes];
+		copied.dishBuff = this.dishBuff == null ? null : { ...this.dishBuff };
 		copied.spellSlotsRemaining = [...this.spellSlotsRemaining];
 		copied.featureUses = this.featureUses;
 		copied.arcaneRecoveryUsed = this.arcaneRecoveryUsed;

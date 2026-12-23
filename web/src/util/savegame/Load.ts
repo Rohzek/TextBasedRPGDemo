@@ -1,3 +1,4 @@
+import { Cooking } from "../../game/cooking/Cooking.js";
 import { Character } from "../../game/character/Character.js";
 import { Inventory } from "../../game/character/Inventory.js";
 import { Magic } from "../../game/character/Magic.js";
@@ -150,6 +151,9 @@ export class Load
 				&& asBoolean(json["poison_guard"]);
 			character.poisonedWeapon = has(json, "poisoned_weapon")
 				&& asBoolean(json["poisoned_weapon"]);
+			const cookingState = Cooking.deserialize({ known_recipes: json["known_recipes"], dish_buff: json["dish_buff"] });
+			character.knownRecipes = cookingState.knownRecipes;
+			character.dishBuff = cookingState.buff;
 			// Class-proficiency migration: gear this class may not use
 			// (equipped before restrictions existed) returns to the
 			// pack with a notice; items are never deleted.

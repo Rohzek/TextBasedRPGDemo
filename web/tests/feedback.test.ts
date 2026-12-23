@@ -2,6 +2,7 @@ import assert from "node:assert";
 import test from "node:test";
 
 import { RPGGame } from "../src/RPGGame.js";
+import { TownMap } from "../src/game/town/TownMap.js";
 import { Settings } from "../src/util/Settings.js";
 import { MemorySaveStorage, Storage } from "../src/util/savegame/SaveStorage.js";
 import type { ClickableItem, MapState } from "../src/util/GameIO.js";
@@ -13,6 +14,40 @@ import type { ClickableItem, MapState } from "../src/util/GameIO.js";
  * (early tap queued into the Press-Enter pause); engine side every
  * screen re-sets actions each loop and pauses discard queued input.
  */
+/**
+ * Scripted navigation for the seed-dealt town layout: a queued
+ * "@goto:<tile-id>" input is never sent to the game. Instead,
+ * each readLine returns the next BFS direction (over
+ * TownMap.exits, so whatever layout this town was dealt) from
+ * the tile whose header was printed last, until arrival; then
+ * the token is dropped and the real next input is returned.
+ * Fixed legacy walks (gate -east-> bank, north/west -> shop)
+ * no longer hold, so scripted town tests navigate this way.
+ */
+function townGotoStep(fromId: string, toId: string): string {
+	const queue: [string, string][] = [[fromId, ""]];
+	const seen = new Set<string>([fromId]);
+	while (queue.length > 0) {
+		const [id, first] = queue.shift() as [string, string];
+		for (const [direction, next] of TownMap.exits(TownMap.byId(id))) {
+			// House garden/orchard/interior are gated until bought;
+			// never route through them.
+			if (next.id !== toId && next.id.startsWith("home-")) {
+				continue;
+			}
+			const step = first === "" ? direction.label : first;
+			if (next.id === toId) {
+				return step;
+			}
+			if (!seen.has(next.id)) {
+				seen.add(next.id);
+				queue.push([next.id, step]);
+			}
+		}
+	}
+	throw new Error("no town path " + fromId + " -> " + toId);
+}
+
 class FakeIO
 {
 	public lines: string[] = [];
@@ -32,9 +67,36 @@ class FakeIO
 		this.lines.push(message);
 	}
 
-	public async readLine(): Promise<string | null>
-	{
+	private gotoSteps = 0;
+
+	public async readLine(): Promise<string | null> {
+		while (this.inputs.length > 0 && this.inputs[0].startsWith("@goto:")) {
+			const target = this.inputs[0].slice("@goto:".length);
+			const current = this.currentTownTileId();
+			if (current === target) {
+				this.inputs.shift();
+				this.gotoSteps = 0;
+				continue;
+			}
+			if (++this.gotoSteps > 40) {
+				throw new Error("@goto:" + target + " stuck at " + current);
+			}
+			return townGotoStep(current, target);
+		}
 		return this.inputs.length > 0 ? (this.inputs.shift() as string) : null;
+	}
+
+	/** Tile id from the last printed "=== <tile> -- <town> ===" header. */
+	private currentTownTileId(): string {
+		for (let i = this.lines.length - 1; i >= 0; i--) {
+			const match = this.lines[i].match(/=== (.+) -- [^=]+ ===/);
+			const tile = match === null ? undefined
+				: TownMap.TILES.find((t) => t.name === match[1]);
+			if (tile !== undefined) {
+				return tile.id;
+			}
+		}
+		return "gate";
 	}
 
 	public clearScreen(): void
@@ -78,7 +140,7 @@ class FakeIO
 
 const CREATE = ["new", "female", "Feed", "Human", "30", "Common",
 	"Cleric", "4", "", "", "", "yes"];
-const TO_INN = ["north", "north", "east", "north"];
+const TO_INN = ["@goto:inn"];
 
 async function run(inputs: string[]): Promise<FakeIO>
 {
@@ -100,17 +162,19 @@ test("staircase wording at the gate", async () =>
 test("typed talk variants: named, in bank menu, elsewhere", async () =>
 {
 	const io = await run([...CREATE,
-		"east", "talk to Elior", "goodbye", "bank",
+		"@goto:bank", "talk to Elior", "goodbye", "bank",
 		"speak with Elior", "goodbye", "leave",
 		"talk Rose", "save and quit", "quit"]);
-	assert.match(io.transcript(), /Elior/);
-	assert.match(io.transcript(), /Rose's shop is on South Street/);
+	assert.match(io.transcript(), /Talking with Elior the Banker/);
+	// Naming someone elsewhere says they aren't here (the exact
+	// whereabouts hint is layout-dependent flavor).
+	assert.match(io.transcript(), /Rose isn't here/);
 });
 
 test("bank buttons re-set after every bank action", async () =>
 {
 	const io = await run([...CREATE,
-		"east", "bank", "open account", "deposit all", "withdraw all",
+		"@goto:bank", "bank", "open account", "deposit all", "withdraw all",
 		"convert all", "talk", "goodbye", "bogus", "leave", "save and quit", "quit"]);
 	const bankSets = io.actionsSeen.filter(a => a.includes("convert all")
 		&& a.includes("leave"));
@@ -146,7 +210,9 @@ test("inn room: door prompt, storage clickables, back", async () =>
 
 test("map emitted in town, discovered only; map off emits null", async () =>
 {
-	const io = await run([...CREATE, "map off", "north", "map on", "north",
+	// "map off/on" open the settings screen; "back" returns to town.
+	const io = await run([...CREATE, "map off", "back", "@goto:south-street",
+		"map on", "back", "@goto:square",
 		"save and quit", "quit"]);
 	const townMaps = io.mapsSeen.filter(m => m !== null && m.kind === "town");
 	assert.ok(townMaps.length > 0);
@@ -161,12 +227,12 @@ test("map emitted in town, discovered only; map off emits null", async () =>
 
 test("Rose/Ali/Mousey clickable lists with disabled states", async () =>
 {
-	// Rose: gate -> north -> west (rose shop tile) ; Ali: north, north,
-	// west, west; Mousey: square east, east (church).
+	// Rose, then Ali, then Mousey -- each on their own tile,
+	// wherever this town's dealt layout placed them.
 	const io = await run([...CREATE,
-		"north", "west", "shop", "leave",
-		"east", "north", "west", "west", "spells", "leave",
-		"east", "east", "east", "east", "church", "leave",
+		"@goto:shop", "shop", "leave",
+		"@goto:spell-shop", "spells", "leave",
+		"@goto:church", "church", "leave",
 		"save and quit", "quit"]);
 	const titles = io.clickablesSeen.map(c => c.title);
 	assert.ok(titles.some(t => t.includes("Rose's shop")), titles.join("|"));

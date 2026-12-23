@@ -153,3 +153,94 @@ shuffled while guaranteeing the basics (tier healing potion,
 rations, torches) so a bad shuffle never soft-locks healing.
 Clearing sold-to-Rose items is the cost of the turnover and is
 announced in her dialogue; her till never resets.
+
+## Enemy tiers, NPC scaling, attack chest (0.5.0, Part C)
+
+### Enemy tiers
+
+Floor 1 is untouched: same pool (kobold 55 / goblin 35 / hobgoblin
+10), same boss (Gribnak), same formulas, so early balance and
+seeded floor-1 dungeons do not move. From floor 2 the roster
+widens: bandit/skeleton/zombie/orc/giant spider (2),
+bugbear/ghoul/ogre/gelatinous cube (3), wight/owlbear/minotaur/
+manticore (4), troll/hill giant (5), wraith/chimera/young red
+dragon (6, dragon boss on 7). Each creature's authored stats are
+its DEBUT-floor stats; scaling is by depth past debut
+(+3 HP/depth, +1 attack and +1 AC per two depths, AC capped +2,
++1 damage per three depths, XP x(1+depth/2)). The old roster
+debuts on floor 1, so its scaling is the old formulas exactly.
+Bosses are authored per floor: Gribnak, Mawra, Brog the Ogre
+Chieftain, Old Scarfeather the Owlbear Matriarch, Gharzug the
+Troll King, the Pale Prior (wraith), Vexalia the Young Red
+Dragon; past 7 the dragon continues at +10 HP/+500 XP per floor.
+Guaranteed boss loot steps up (+2 weapons floor 4-6, +3 from 7).
+Coin/potion loot follows a loot tier 0-5; tiers 0-1 pay exactly
+what kobold/goblin and hobgoblin/gnoll always paid. Mimic XP now
+grows with depth (was flat 450). Every instance still carries
+exactly one weapon; natural weapons (bite/claws) never drop,
+catalog weapons (greataxe, longsword...) can.
+
+Stats start from 5e and tune down where 5e assumes a party.
+Notable: ogre HP 6d10+12 (5e 7d10+21), owlbear 6d10+18, minotaur
+greataxe 1d12+4 (5e 2d12+4), troll 6d10+24 with regeneration
+3/round (5e 8d10+40, regen 10), hill giant 6d12+24, wraith
+7d8+21, young red dragon 8d10+32 and NO breath weapon or
+multiattack -- the one-weapon rule holds; the bite is the whole
+argument (veto point). Wight/manticore/ghoul attack bonuses are
+raised above 5e (+6/+6/+5) because at 5e values they were a
+resource tax of ~15 HP and a 100% win rate.
+
+Simulated (20k trials, generic melee profile per floor: level
+~floor+1, AC 17->20, 3 potions, heal at <=35%, initiative coin
+flip; class abilities/spells not modeled, so real characters do
+better): floor-1 boss 50% modest / 93% best (unchanged from the
+table above). Orc 93%, bugbear 87% (19 dmg taken), ogre 50%,
+Brog 46%, owlbear 71%, minotaur 69%, Scarfeather 54%, troll 25%
+modest / 67% good-gear, hill giant 50%, Gharzug 16% / 56%,
+wraith 95% (44 dmg), chimera 93% (51 dmg), Pale Prior 84%,
+young dragon 37-41% modest / 75-81% good-gear, Vexalia 32% /
+75%. Read: regulars are a resource tax with occasional walls
+(ogre, troll, dragon) that are meant to be fled or out-geared;
+bosses sit near a coin flip for a prepared character. The troll
+floor is the steepest step; if it feels like a wall rather than
+a warning, cut troll HP before touching regeneration.
+
+### Town NPC level scaling
+
+Town regulars (base 5-6) stay ahead of the player:
+effective = clamp(max(base, playerLevel + 3), base, 20).
+Player 5 -> NPC 8, player 6 -> NPC 9, player 10 -> NPC 13.
+Lamp (base 2) does not scale, by design. Per level gained: HP
++(hit-die average + Con mod) on the authored max, ability
+increases at 8/12/16/19 (+2 primary, cap 20), weapon enchantment
++1 at effective 8 / +2 at 9 / +3 at 13 (only if the catalog
+variant exists and is class-legal), carried potion upgrades,
+XP proportional, steal DC +1 per two levels; class abilities
+derive from level (sneak 4d6 at 8, smites 5 at 9, Lay on Hands
+5xlevel, Second Wind, spell uses/cantrips at 11/17). Scaling is
+DERIVED from the current character's level every time the NPC is
+shown or fought; town saves keep base-level HP/resources and
+nothing new is persisted, so a fresh character meets base-level
+NPCs in the same town.
+
+Simulated vs the L5 good profile above (3 medium potions):
+Rose base 86% -> scaled L8 17%; Elior 69% -> 20%; Erika 66% ->
+10%; Skye 95% -> 26%; Mousey 98% -> 56%; Ali 100% -> 89%
+(cantrips not modeled; she is softer than the others and always
+was). At player 6 vs scaled L9 the rates hold roughly flat --
+that is the point: the challenge is preserved instead of being
+out-leveled. Veto point: +3 makes town NPCs near-unwinnable for
+a generic build at any level; +2 (player 5 -> NPC 7) would land
+roughly 30-40%. The sheet and a dialogue line state the scaled
+level openly; it is not a hidden buff.
+
+### Attack the chest
+
+"attack chest" (typed: attack/hit/strike/kill chest; button
+beside "open chest") strikes before opening. Mimic: free
+surprise damage roll (equipped weapon die + Strength mod, no
+attack roll), mimic revealed, fight starts with it wounded; a
+surprise kill pays XP/loot/quest credit with hidden chest loot
+still hidden for searching. Real chest: it dents. No benefit,
+no penalty, lock and loot untouched, repeatable for flavor.
+Bare "fight" does not attack furniture -- opt-in only.

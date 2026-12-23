@@ -7,6 +7,7 @@ import { Items } from "../items/Items.js";
 import { Shield } from "../items/Shield.js";
 import { Weapon } from "../items/Weapon.js";
 import { NpcSheet } from "../npc/NpcSheet.js";
+import type { MayorProfile } from "./Mayor.js";
 import { Town } from "./Town.js";
 
 /**
@@ -97,9 +98,23 @@ export class TownNpc {
     + "the dead were carrying. They keep a ledger of the fallen, "
     + "price everything at a markup, and never, ever guess at a name.");
 
+  // Mayor Liefling (0.5.0): he/him, always; race/class/gear are
+  // dealt per town founding and per move (see Mayor.ts) and
+  // applied onto this instance by Town.applyMayorProfile. The
+  // values below are the founding defaults before a town loads.
+  // He keeps the mayor's hall, sells the house plot, arranges
+  // upgrades, and moves the town for free under the same name.
+  static readonly LIEFLING = new TownNpc(7, "Liefling", "the Mayor", "he", "him", "his", "himself", "Human", "Fighter", 5, 44, 300, "Longsword",
+    ["Iron Breastplate", "Iron Greaves"], "Leather Heater Shield",
+    ["Potion of Healing"],
+    [16, 12, 16, 12, 13, 13], 14,
+    "Mayor Liefling governs the town and remembers every resident, "
+    + "including the ones who arrive with new faces.");
+
   private static readonly VALUES: TownNpc[] = [
     TownNpc.ROSE, TownNpc.ELIOR, TownNpc.ERIKA,
     TownNpc.ALI, TownNpc.MOUSEY, TownNpc.LAMP, TownNpc.SKYE,
+    TownNpc.LIEFLING,
   ];
 
   static values(): TownNpc[] {
@@ -115,23 +130,47 @@ export class TownNpc {
   readonly objectPronoun: string;
   readonly possessivePronoun: string;
   readonly reflexivePronoun: string;
-  readonly race: string;
-  readonly characterClass: string;
-  readonly level: number;
-  readonly maxHp: number;
-  readonly xp: number;
-  readonly weaponName: string;
+  race: string;
+  characterClass: string;
+  level: number;
+  maxHp: number;
+  xp: number;
+  weaponName: string;
   /** Worn armor pieces, by catalog name. */
-  readonly armorNames: string[];
+  armorNames: string[];
   /** Shield by catalog name, or null (Rose: rogues don't use shields). */
-  readonly shieldName: string | null;
+  shieldName: string | null;
   /** Other carried gear (holy symbol, potions), by catalog name. */
-  readonly carriedNames: string[];
+  carriedNames: string[];
   /** Strength, Dexterity, Constitution, Intelligence, Wisdom, Charisma. */
-  readonly stats: number[];
+  stats: number[];
   /** Base difficulty of stealing from them, before opinion. */
-  readonly stealDc: number;
-  readonly blurb: string;
+  stealDc: number;
+  blurb: string;
+  /** Mayor only: dealt alignment (others are fixed above). */
+  mayorAlignment = "Lawful Neutral";
+
+  /**
+   * Apply a dealt mayor profile (Mayor.ts) onto LIEFLING. Town
+   * calls this on founding, load, feature update, and move, so
+   * sheet/opinion/steal/attack/defuse all see the current deal.
+   * Pronouns never change: he/him.
+   */
+  applyMayorProfile(profile: MayorProfile): void {
+    this.race = profile.race;
+    this.characterClass = profile.characterClass;
+    this.level = profile.level;
+    this.maxHp = profile.maxHp;
+    this.xp = profile.xp;
+    this.weaponName = profile.weaponName;
+    this.armorNames = [...profile.armorNames];
+    this.shieldName = profile.shieldName;
+    this.carriedNames = [...profile.carriedNames];
+    this.stats = [...profile.stats];
+    this.stealDc = profile.stealDc;
+    this.blurb = profile.blurb;
+    this.mayorAlignment = profile.alignment;
+  }
 
   private constructor(ordinalValue: number, name: string, title: string,
     subjectPronoun: string, objectPronoun: string, possessivePronoun: string,
@@ -183,6 +222,7 @@ export class TownNpc {
       case TownNpc.MOUSEY: return "Lawful Good";
       case TownNpc.LAMP: return "Chaotic Neutral";
       case TownNpc.SKYE: return "True Neutral";
+      case TownNpc.LIEFLING: return this.mayorAlignment;
       default: return "True Neutral";
     }
   }
@@ -323,22 +363,23 @@ export class TownNpc {
 
   /** Lay on Hands pool maximum, same rule as player paladins. */
   layOnHandsMax(): number {
-    return this === TownNpc.ERIKA ? 5 * this.level : 0;
+    return this.characterClass === "Paladin" ? 5 * this.level : 0;
   }
 
   smiteMax(): number {
-    return this === TownNpc.ERIKA ? 4 : 0;
+    return this.characterClass === "Paladin" ? 4 : 0;
   }
 
   greaterSmiteMax(): number {
-    return this === TownNpc.ERIKA ? 2 : 0;
+    return this.characterClass === "Paladin" ? 2 : 0;
   }
 
   static byName(text: string | null): TownNpc | null {
     const wanted = text == null ? "" : text.trim().toLowerCase();
     for (const npc of TownNpc.values()) {
       if (npc.name.toLowerCase() === wanted
-        || npc.title.replaceAll("the ", "").toLowerCase() === wanted) {
+        || npc.title.replaceAll("the ", "").toLowerCase() === wanted
+        || (npc === TownNpc.LIEFLING && wanted === "mayor liefling")) {
         return npc;
       }
     }

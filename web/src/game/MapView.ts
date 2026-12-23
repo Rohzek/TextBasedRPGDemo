@@ -33,6 +33,11 @@ export class MapView {
     case "market": return "M";
     case "well": return "W";
     case "alley": return "a";
+    case "mayor-hall": return "H";
+    case "flower-garden": return "f";
+    case "woods-edge": return "T";
+    case "house-plot": case "home-garden": case "home-orchard": case "home-interior": return "h";
+    case "shop-back-alley": case "spell-shop-back-alley": return "a";
     default: return ".";
     }
   }

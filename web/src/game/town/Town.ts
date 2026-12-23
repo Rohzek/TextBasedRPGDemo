@@ -13,8 +13,25 @@ import { TownMap } from "./TownMap.js";
 import { TownName } from "./TownName.js";
 import { TownNpc } from "./TownNpc.js";
 import { Quests } from "../quest/Quests.js";
-import { ANIMALS, affectionLabel, affectionTier, animalById } from "./Animals.js";
+import {
+  GUEST_ANIMALS, GUEST_FORBIDDEN_TILES, MAJOR, affectionLabel,
+  affectionTier, animalById, examineAnimalText,
+} from "./Animals.js";
 import type { AnimalDef } from "./Animals.js";
+import {
+  CROPS, HOME_UPGRADES, HOUSE_PRICE_COPPER, HomeState, cropById,
+  homeUpgradeById,
+} from "./Home.js";
+import type { HomeUpgradeId } from "./Home.js";
+import { dealMayor, mayorFromJson, mayorToJson } from "./Mayor.js";
+import type { MayorProfile } from "./Mayor.js";
+import {
+  LAYOUT_TILE_IDS, foundingSeed, generateLayout, layoutSignature,
+  legacyLayout, moveSeed, sanitizeLayout,
+} from "./TownLayout.js";
+import type { TownLayoutData } from "./TownLayout.js";
+import { TownClock } from "./TownTime.js";
+import type { TownPhase } from "./TownTime.js";
 
 /**
  * The town, persistent across characters and runs. One JSON document
@@ -132,8 +149,21 @@ export class Town {
    * finite find per roof per restock cycle). Older towns load
    * with Major in the alley, a seeded guest, and unsearched
    * roofs; everything else is untouched.
+   *
+   * v8 (0.5.0 part A): seed-randomized layout + description
+   * variants, Mayor Liefling (dealt race/class), house plot /
+   * home ownership + upgrades + crops, soft town time, Major
+   * anchored in the alley with 1-2 wandering guests, feeding.
+   * MIGRATION IS OPT-IN: a pre-v8 town loads exactly as it was
+   * (legacy layout, new tiles unreachable) with
+   * featuresUpdated=false; the main menu offers the one-time
+   * "update town features" soft regeneration (non-blocking,
+   * ignorable, old saves only). Accepting touches ONLY layout,
+   * descriptions, and the new tiles -- NPC memory/opinion/
+   * stock/bank/storage/graveyard/home are preserved. Fresh
+   * towns are born updated and never see the option.
    */
-  static readonly VERSION = 7;
+  static readonly VERSION = 8;
   static readonly BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp access, per character
   static readonly INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
 
@@ -338,6 +368,33 @@ export class Town {
   /** Best bosses-beaten count of any character the town has seen. */
   townBossesBeaten = 0;
 
+  // ---- 0.5.0 part A (v8) --------------------------------------
+  /**
+   * Dealt layout (positions + description variants), generated
+   * once from the town name and persisted. Pre-v8 saves load
+   * with the legacy layout until the feature update is accepted.
+   */
+  layout: TownLayoutData = generateLayout(foundingSeed(this.name));
+  /**
+   * True once the town has 0.5.0 features (fresh towns: born
+   * true; migrated towns: after the main-menu update option).
+   */
+  featuresUpdated = true;
+  /** Mayor Liefling's dealt profile (race/class reroll per move). */
+  mayorProfile: MayorProfile = dealMayor(this.name + "|0");
+  /** The mayor's till: house/upgrades payments land here. */
+  mayorTill: Coins = new Coins(50, 30, 5, 20, 0);
+  /** House ownership/upgrades/storage/crops (see Home.ts). */
+  home: HomeState = new HomeState();
+  /** Soft town time (see TownTime.ts). Nothing ever closes. */
+  clock: TownClock = new TownClock();
+  /** "animal|character" -> serial when feeding last raised affection. */
+  readonly animalFeedSerial: Map<string, number> = new Map();
+  /** character -> total Mousey opinion gained from feeding (cap). */
+  readonly animalFeedOpinion: Map<string, number> = new Map();
+  /** "character" -> serial when feeding last raised Mousey opinion. */
+  readonly animalFeedOpinionSerial: Map<string, number> = new Map();
+
   constructor() {
     for (const npc of TownNpc.values()) {
       this.npcs.set(npc.name, new NpcState(npc.maxHp));
@@ -348,6 +405,18 @@ export class Town {
     Quests.ensureBoard(this);
     this.ensureAnimals();
     this.gravestones.push(...Town.randomGravestones(this.name));
+    this.applyLayoutAndMayor();
+  }
+
+  /** Push this town's layout + mayor deal onto the static map/NPC. */
+  applyLayoutAndMayor(): void {
+    TownMap.applyLayout(this.layout);
+    TownNpc.LIEFLING.applyMayorProfile(this.mayorProfile);
+    const mayorState = this.npcs.get(TownNpc.LIEFLING.name);
+    if (mayorState != null && mayorState.alive) {
+      mayorState.currentHp = Math.min(
+        mayorState.currentHp, TownNpc.LIEFLING.maxHp);
+    }
   }
 
   /** Java String.hashCode (32-bit, over UTF-16 code units). */
@@ -793,6 +862,10 @@ export class Town {
   private static readonly LAMP_TILES: Map<string, number> = new Map([
     ["inn", 3], ["square", 3], ["alley", 3], ["well", 2], ["market", 2],
     ["north-street", 2], ["south-street", 2], ["gate", 1], ["church", 1],
+    // 0.5.0: garden bench yes, woods edge rarely, back alleys
+    // sometimes; the mayor's hall shoos him out like the shops.
+    ["flower-garden", 2], ["woods-edge", 1], ["house-plot", 1],
+    ["shop-back-alley", 1], ["spell-shop-back-alley", 1],
   ]);
 
   lampHere(tileId: string): boolean {
@@ -840,6 +913,11 @@ export class Town {
       case "church": where = "on the church steps"; break;
       case "gate": where = "by the gatepost, watching the stairs"; break;
       case "square": where = "on a square bench"; break;
+      case "flower-garden": where = "on the garden bench, among the marigolds"; break;
+      case "woods-edge": where = "against a tree at the woods edge"; break;
+      case "house-plot": where = "by the house plot fence"; break;
+      case "shop-back-alley":
+      case "spell-shop-back-alley": where = "among the back-alley crates"; break;
       default: where = "against a street wall"; break;
     }
     switch (this.lampMood) {
@@ -865,10 +943,13 @@ export class Town {
     return (Quests.hash32(key) >>> 0) % bound;
   }
 
-  /** Major in the alley + a seeded guest, if nobody is out yet. */
+  /**
+   * Repair/anchor the animal roster: Major is ALWAYS in the
+   * alley (exactly once, never wandering, never a guest), and
+   * 1-2 guests wander elsewhere, never in the alley. Hand-edited
+   * or pre-0.5.0 saves are repaired to that shape on load.
+   */
   ensureAnimals(): void {
-    // Repair hand-edited/partial saves: Major always present,
-    // at most one guest, no duplicates or unknown animals.
     const seen = new Set<string>();
     for (let i = this.activeAnimals.length - 1; i >= 0; i--) {
       const active = this.activeAnimals[i];
@@ -878,28 +959,79 @@ export class Town {
         seen.add(active.id);
       }
     }
-    if (!seen.has("major")) {
-      this.activeAnimals.unshift({ id: "major", tileId: "alley" });
+    // Major: anchored. Any saved position is overridden.
+    const majorIndex = this.activeAnimals.findIndex((a) => a.id === "major");
+    if (majorIndex >= 0) {
+      this.activeAnimals.splice(majorIndex, 1);
     }
-    while (this.activeAnimals.length > 2) {
+    this.activeAnimals.unshift({ id: "major", tileId: "alley" });
+    // Guests: 1-2, never in the alley/interiors, favorites only.
+    const guests = this.activeAnimals.filter((a) => a.id !== "major");
+    for (const guest of guests) {
+      const def = animalById(guest.id) as AnimalDef;
+      if (GUEST_FORBIDDEN_TILES.has(guest.tileId)
+          || !this.featuresUpdated && guest.tileId !== "alley"
+            && ["flower-garden", "woods-edge", "mayor-hall",
+              "house-plot", "shop-back-alley",
+              "spell-shop-back-alley"].includes(guest.tileId)) {
+        guest.tileId = this.guestHomeTile(def);
+      }
+    }
+    while (this.activeAnimals.length > 3) {
       const guestIndex = this.activeAnimals.findIndex((a) => a.id !== "major");
       this.activeAnimals.splice(guestIndex, 1);
     }
-    if (this.activeAnimals.length === 1 && this.animalSerial === 0) {
-      const guest = this.pickGuest(this.lastAnimalGuestId);
-      this.lastAnimalGuestId = guest.id;
-      this.activeAnimals.push({ id: guest.id, tileId: guest.favorites[0] });
+    if (this.activeAnimals.length === 1) {
+      // Nobody visiting: deal the founding guest(s) for this serial.
+      for (const guest of this.pickGuests(this.lastAnimalGuestId)) {
+        this.activeAnimals.push(
+          { id: guest.id, tileId: this.guestHomeTile(guest) });
+        this.lastAnimalGuestId = guest.id;
+      }
     }
   }
 
-  private pickGuest(excludeId: string): AnimalDef {
-    const pool = ANIMALS.filter((a) => a.id !== "major" && a.id !== excludeId);
-    return pool[this.seededPick(
-      this.name + "|animal|" + this.animalSerial, pool.length)];
+  /** A guest's starting tile: first favorite they may actually use. */
+  private guestHomeTile(def: AnimalDef): string {
+    for (const tileId of def.favorites) {
+      if (!GUEST_FORBIDDEN_TILES.has(tileId)
+          && (this.featuresUpdated
+            || !["flower-garden", "woods-edge", "mayor-hall",
+              "house-plot", "shop-back-alley",
+              "spell-shop-back-alley"].includes(tileId))) {
+        return tileId;
+      }
+    }
+    return "square";
   }
 
-  /** Animals (def + where) currently on a tile. */
+  /**
+   * Deal 1-2 guests for the current serial, seeded from town
+   * name + serial, excluding Major (never in the pool) and,
+   * where possible, the previous guest.
+   */
+  private pickGuests(excludeId: string): AnimalDef[] {
+    const count = 1 + this.seededPick(
+      this.name + "|animal-count|" + this.animalSerial, 2);
+    const excluded = new Set(excludeId.split(","));
+    const pool = GUEST_ANIMALS.filter((a) => !excluded.has(a.id));
+    const guests: AnimalDef[] = [];
+    let salt = 0;
+    while (guests.length < count && guests.length < pool.length) {
+      const pick = pool[this.seededPick(
+        this.name + "|animal|" + this.animalSerial + "|" + salt,
+        pool.length)];
+      salt++;
+      if (!guests.includes(pick)) {
+        guests.push(pick);
+      }
+    }
+    return guests;
+  }
+
+  /** Animals (def + where) currently on a tile. Major: alley, always. */
   animalsHere(tileId: string): { def: AnimalDef; tileId: string }[] {
+    this.ensureAnimals();
     const out: { def: AnimalDef; tileId: string }[] = [];
     for (const active of this.activeAnimals) {
       if (active.tileId === tileId) {
@@ -912,37 +1044,70 @@ export class Town {
     return out;
   }
 
-  /** Presence line for one animal, seeded by serial + steps. */
+  /** Presence line for one animal, seeded by serial + steps + phase. */
   animalPresenceLine(def: AnimalDef, characterName: string): string {
     const doing = def.doing[this.seededPick(
       this.name + "|doing|" + def.id + "|" + this.animalSerial
       + "|" + Math.trunc(this.animalSteps / 6), def.doing.length)];
     const affection = this.affectionFor(def.id, characterName);
+    const phaseFlavor = this.clock.animalFlavor(def.species);
     return def.name + " the " + def.species + ", " + def.look + ", " + doing
-      + ". ('pet " + def.name.toLowerCase() + "' -- "
-      + affectionLabel(affection) + ".)";
+      + ". ('pet " + def.name.toLowerCase() + "' or 'feed "
+      + def.name.toLowerCase() + "' -- "
+      + affectionLabel(affection) + ".)"
+      + (phaseFlavor === "" ? "" : " " + phaseFlavor);
   }
 
   affectionFor(animalId: string, characterName: string): number {
     return this.animalAffection.get(animalId)?.get(characterName) ?? 0;
   }
 
+  /** Consistent examine text (see Animals.examineAnimalText). */
+  examineAnimal(def: AnimalDef, characterName: string): string {
+    return examineAnimalText(def, this.affectionFor(def.id, characterName));
+  }
+
+  /** Affection ceiling: devoted is devoted; no infinite farming. */
+  static readonly AFFECTION_CAP = 12;
+  /** Mousey opinion from feeding: +1/serial/character, +10 lifetime. */
+  static readonly FEED_OPINION_CAP = 10;
+
+  private raiseAffection(animalId: string, characterName: string): number {
+    const next = Math.min(Town.AFFECTION_CAP,
+      this.affectionFor(animalId, characterName) + 1);
+    let byCharacter = this.animalAffection.get(animalId);
+    if (byCharacter === undefined) {
+      byCharacter = new Map();
+      this.animalAffection.set(animalId, byCharacter);
+    }
+    byCharacter.set(characterName, next);
+    return next;
+  }
+
+  private findAnimalHere(query: string, tileId: string):
+      { def: AnimalDef; tileId: string } | null {
+    const here = this.animalsHere(tileId);
+    const wanted = query.trim().toLowerCase().replace(/^the /, "");
+    return here.find(({ def }) => wanted === ""
+      || def.name.toLowerCase() === wanted || def.species === wanted)
+      ?? null;
+  }
+
   /**
    * Pet an animal here (by name, species, or bare "pet").
    * Affection rises at most once per animal per character per
    * rotation serial, so petting is for joy, not farming; the
-   * lines still vary with affection tier.
+   * lines still vary with affection tier. Major is always
+   * pettable in the alley.
    */
   petAnimal(characterName: string, query: string, tileId: string): string {
-    const here = this.animalsHere(tileId);
-    const wanted = query.trim().toLowerCase().replace(/^the /, "");
-    const found = here.find(({ def }) => wanted === ""
-      || def.name.toLowerCase() === wanted || def.species === wanted);
+    const found = this.findAnimalHere(query, tileId);
     if (found == null) {
+      const here = this.animalsHere(tileId);
       return here.length === 0
-        ? "No animal here to pet. Major haunts the alley; the town's other "
-          + "escapee could be anywhere with sun or crumbs."
-        : "No " + (wanted || "animal") + " here -- "
+        ? "No animal here to pet. Major is in the alley, always; the "
+          + "town's other escapees could be anywhere with sun or crumbs."
+        : "No " + (query.trim() || "animal") + " here -- "
           + here.map(({ def }) => def.name).join(" and ")
           + " would accept pets, though.";
     }
@@ -952,15 +1117,9 @@ export class Town {
     let rose = false;
     if ((this.animalAffectionSerial.get(key) ?? -1) < this.animalSerial
         || affection === 0) {
-      affection++;
+      affection = this.raiseAffection(def.id, characterName);
       rose = true;
       this.animalAffectionSerial.set(key, this.animalSerial);
-      let byCharacter = this.animalAffection.get(def.id);
-      if (byCharacter === undefined) {
-        byCharacter = new Map();
-        this.animalAffection.set(def.id, byCharacter);
-      }
-      byCharacter.set(characterName, affection);
     }
     const line = def.petLines[affectionTier(affection)];
     return "You pet " + def.name + ". " + line
@@ -968,12 +1127,88 @@ export class Town {
   }
 
   /**
-   * Animals drift toward favorite spots as you move (seeded, no
-   * RNG consumed, so Lamp's wander parity is untouched). Cats
-   * include rooftops; dogs stay at street level.
+   * Feed an animal here rations/food from the character's pack
+   * (typed "feed major", "feed cat rations", button alike --
+   * Game passes the query; an optional item name picks the food,
+   * otherwise the first food item in the pack is used). One
+   * item is consumed. Flavor + affection, anti-farm capped:
+   *
+   * - Affection +1 at most once per animal per character per
+   *   rotation serial (separate from petting, so pet+feed can
+   *   each count once), capped at AFFECTION_CAP. Feeding again
+   *   in the same serial still consumes food and reads warmly,
+   *   but gains nothing -- joy, not farming.
+   * - Mousey, who feeds Major herself, approves: her opinion
+   *   +1 at most once per character per rotation serial (any
+   *   animal), and at most FEED_OPINION_CAP (+10) per character
+   *   ever from feeding. Only while Mousey is alive.
+   */
+  feedAnimal(character: Character, query: string, tileId: string,
+      itemName = ""): string {
+    const found = this.findAnimalHere(query, tileId);
+    if (found == null) {
+      const here = this.animalsHere(tileId);
+      return here.length === 0
+        ? "No animal here to feed. Major is in the alley, always, "
+          + "and he accepts rations with professional gratitude."
+        : "No " + (query.trim() || "animal") + " here -- "
+          + here.map(({ def }) => def.name).join(" and ")
+          + " would accept a snack, though.";
+    }
+    const def = found.def;
+    const wanted = itemName.trim().toLowerCase();
+    const index = character.inventory.items.findIndex((item) =>
+      Gear.isFood(item)
+      && (wanted === "" || item.name.toLowerCase() === wanted
+        || item.name.toLowerCase().includes(wanted)));
+    if (index < 0) {
+      return "You have no " + (wanted === "" ? "rations or food" : itemName)
+        + " to feed " + def.name + ". Rose and Erika sell food; "
+        + def.name + " will wait. Patiently. Mostly.";
+    }
+    const [food] = character.inventory.items.splice(index, 1);
+    const key = def.id + "|" + character.name;
+    let affection = this.affectionFor(def.id, character.name);
+    let rose = false;
+    if ((this.animalFeedSerial.get(key) ?? -1) < this.animalSerial
+        || affection === 0) {
+      affection = this.raiseAffection(def.id, character.name);
+      rose = true;
+      this.animalFeedSerial.set(key, this.animalSerial);
+    }
+    let mouseyNote = "";
+    if (this.alive(TownNpc.MOUSEY)
+        && (this.animalFeedOpinionSerial.get(character.name) ?? -1)
+          < this.animalSerial
+        && (this.animalFeedOpinion.get(character.name) ?? 0)
+          < Town.FEED_OPINION_CAP) {
+      this.animalFeedOpinionSerial.set(character.name, this.animalSerial);
+      this.animalFeedOpinion.set(character.name,
+        (this.animalFeedOpinion.get(character.name) ?? 0) + 1);
+      this.adjustOpinion(TownNpc.MOUSEY, 1);
+      mouseyNote = " Mousey, who feeds the town's animals herself, "
+        + "approves. (Her opinion of you rises.)";
+    }
+    const line = def.feedLines[affectionTier(affection) >= 2 ? 1 : 0]
+      .replaceAll("{food}", food.name.toLowerCase());
+    return "You feed " + def.name + " the " + food.name.toLowerCase()
+      + ". " + line
+      + (rose ? " (" + def.name + " is " + affectionLabel(affection) + ".)" : "")
+      + mouseyNote;
+  }
+
+  /**
+   * Guests drift toward favorite spots as you move (seeded, no
+   * RNG consumed, so Lamp's wander parity is untouched). Major
+   * never drifts: the alley is his. Guests never enter the
+   * alley or interiors; cats include rooftops, dogs don't.
    */
   wanderAnimals(): void {
     for (const active of this.activeAnimals) {
+      if (active.id === "major") {
+        active.tileId = "alley";
+        continue;
+      }
       const def = animalById(active.id);
       if (def == null) {
         continue;
@@ -981,15 +1216,29 @@ export class Town {
       const roll = this.seededPick(this.name + "|drift|" + def.id + "|"
         + this.animalSerial + "|" + this.animalSteps, 100);
       if (roll < 45) {
-        active.tileId = def.favorites[this.seededPick(
-          this.name + "|spot|" + def.id + "|" + this.animalSerial
-          + "|" + this.animalSteps, def.favorites.length)];
+        const spots = def.favorites.filter((tileId) =>
+          !GUEST_FORBIDDEN_TILES.has(tileId)
+          && (this.featuresUpdated
+            || !["flower-garden", "woods-edge", "mayor-hall",
+              "house-plot", "shop-back-alley",
+              "spell-shop-back-alley"].includes(tileId)));
+        if (spots.length > 0) {
+          active.tileId = spots[this.seededPick(
+            this.name + "|spot|" + def.id + "|" + this.animalSerial
+            + "|" + this.animalSteps, spots.length)];
+        }
       }
     }
   }
 
-  /** Town steps passing: every 18, time itself rotates animals. */
+  /**
+   * Town steps passing: soft time advances one tick, guests
+   * drift, and every 18 steps the guest roster rotates. Game
+   * already calls this on town moves/climbs, so time flows
+   * without new wiring; coordinator may also call advanceTime.
+   */
   tickAnimals(): void {
+    this.clock.advance(1);
     this.animalSteps++;
     this.wanderAnimals();
     if (this.animalSteps >= 18) {
@@ -999,43 +1248,38 @@ export class Town {
   }
 
   /**
-   * One rotation: the guest is reclaimed by their owner, a new
-   * escapee appears, or both. Major always stays -- he is the
-   * town's cat, whatever the feeders say. Leaves 1-2 animals
-   * out and a pending notice for the next town scene.
+   * One rotation: the guests are reclaimed by their owners and
+   * 1-2 new escapees slip out (never Major -- he is anchored in
+   * the alley and is not in the pool). Leaves a pending notice
+   * for the next town scene.
    */
   rotateAnimals(): void {
     this.ensureAnimals();
     this.animalSerial++;
-    const guestIndex = this.activeAnimals.findIndex((a) => a.id !== "major");
-    const guest = guestIndex >= 0
-      ? animalById(this.activeAnimals[guestIndex].id) : null;
-    if (guest != null && this.animalSerial % 3 === 1) {
-      // Reclaimed; Major has the town to himself for a while.
-      this.activeAnimals.splice(guestIndex, 1);
+    const oldGuests = this.activeAnimals
+      .filter((a) => a.id !== "major")
+      .map((a) => animalById(a.id))
+      .filter((def): def is AnimalDef => def != null);
+    const next = this.pickGuests(oldGuests.length > 0
+      ? oldGuests.map((g) => g.id).join(",") : this.lastAnimalGuestId);
+    this.activeAnimals.length = 0;
+    this.activeAnimals.push({ id: "major", tileId: "alley" });
+    for (const guest of next) {
+      this.activeAnimals.push(
+        { id: guest.id, tileId: this.guestHomeTile(guest) });
       this.lastAnimalGuestId = guest.id;
-      this.pendingAnimalNotice = guest.name + " the " + guest.species
-        + " was finally caught by " + guest.owner
-        + " and taken home. Major the alley cat has the town to "
-        + "himself, for now.";
-      return;
     }
-    const next = this.pickGuest(guest?.id ?? this.lastAnimalGuestId);
-    const arrival = { id: next.id, tileId: next.favorites[0] };
-    this.lastAnimalGuestId = next.id;
-    if (guest != null) {
-      this.activeAnimals.splice(guestIndex, 1, arrival);
-      this.pendingAnimalNotice = guest.name + " the " + guest.species
-        + " was reclaimed by " + guest.owner + " -- and " + next.name
-        + " the " + next.species + " has slipped out in their place. "
-        + next.name + " is " + next.personality + ".";
-    } else {
-      this.activeAnimals.push(arrival);
-      this.pendingAnimalNotice = next.name + " the " + next.species
-        + " has escaped again -- " + next.personality + ". "
-        + "Look for them around " + next.favorites[0].replaceAll("-", " ")
-        + ". Major pretends not to care.";
-    }
+    const arrivals = next.map((g) => g.name + " the " + g.species)
+      .join(" and ");
+    this.pendingAnimalNotice = (oldGuests.length > 0
+      ? oldGuests.map((g) => g.name + " the " + g.species
+          + " was reclaimed by " + g.owner).join(", and ")
+        + " -- and "
+      : "")
+      + arrivals + (next.length === 1 ? " has" : " have")
+      + " slipped out to wander " + this.name + ". "
+      + next.map((g) => g.name + " is " + g.personality + ".").join(" ")
+      + " Major, in the alley as always, pretends not to care.";
   }
 
   /**
@@ -1439,6 +1683,454 @@ export class Town {
   }
 
   // ------------------------------------------------------------------
+  // Soft time (0.5.0): phases flavor the town; nothing closes.
+  // ------------------------------------------------------------------
+
+  /** Current phase: dawn/morning/noon/afternoon/dusk/night. */
+  phase(): TownPhase {
+    return this.clock.phase();
+  }
+
+  /** Advance soft time n ticks; returns phase + transition flavor. */
+  advanceTime(n = 1): { phase: TownPhase; changed: boolean; flavor: string } {
+    return this.clock.advance(n);
+  }
+
+  /** "dusk, day 3" for headers/menus. */
+  timeLabel(): string {
+    return this.clock.label();
+  }
+
+  // ------------------------------------------------------------------
+  // Feature update migration (pre-0.5.0 saves, main-menu option)
+  // ------------------------------------------------------------------
+
+  /** Exact text for the main-menu option / confirmation. */
+  static readonly FEATURE_UPDATE_TEXT =
+    "Update town features? This one-time update regenerates the "
+    + "town layout and descriptions and adds the new places: the "
+    + "mayor's hall, flower garden, woods edge, house plot, and "
+    + "back alleys. It does NOT touch NPC memory or opinion, "
+    + "shop stock, the bank, any storage, the graveyard, or your "
+    + "home. The town keeps its name. You can ignore this and "
+    + "keep playing exactly as before.";
+
+  /**
+   * True only for pre-0.5.0 saves that have not accepted the
+   * update. The option lives on the MAIN MENU (non-blocking,
+   * ignorable); fresh towns never see it.
+   */
+  needsFeatureUpdate(): boolean {
+    return !this.featuresUpdated;
+  }
+
+  /**
+   * Accept the one-time soft regeneration: new layout +
+   * descriptions + new tiles, mayor dealt, everything else
+   * preserved exactly. Idempotent; returns the notice to print.
+   */
+  updateTownFeatures(): string {
+    if (this.featuresUpdated) {
+      return "Town features are already up to date.";
+    }
+    this.layout = generateLayout(foundingSeed(this.name), 0);
+    this.mayorProfile = dealMayor(this.name + "|0");
+    this.featuresUpdated = true;
+    this.applyLayoutAndMayor();
+    this.ensureAnimals();
+    return "The town has been gently rearranged: new streets, a "
+      + "mayor's hall, a flower garden, a woods edge, a house plot "
+      + "for sale, and back alleys behind the shops. Mayor "
+      + "Liefling -- a " + this.mayorProfile.race + " "
+      + this.mayorProfile.characterClass + ", he/him -- keeps "
+      + "office at the hall. Everything else is exactly as you "
+      + "left it: memories, stock, bank, storage, graveyard, home.";
+  }
+
+  // ------------------------------------------------------------------
+  // Mayor Liefling: house sale, upgrades, moving town
+  // ------------------------------------------------------------------
+
+  mayorHere(tileId: string): boolean {
+    return this.featuresUpdated && this.alive(TownNpc.LIEFLING)
+      && tileId === "mayor-hall";
+  }
+
+  /** Mayor services need the feature update and a living mayor. */
+  mayorServicesAvailable(): boolean {
+    return this.featuresUpdated && this.alive(TownNpc.LIEFLING);
+  }
+
+  private mayorRefusal(): string {
+    if (!this.featuresUpdated) {
+      return "There is no mayor's hall yet. (Main menu: "
+        + "\"update town features\" adds it, gently.)";
+    }
+    return "The mayor's hall is quiet. Liefling is gone, and nobody "
+      + "is left to handle deeds, upgrades, or moving the town.";
+  }
+
+  /** House price in copper, scaled by the mayor's opinion. */
+  housePriceCopper(): number {
+    return this.feeCopper(TownNpc.LIEFLING, HOUSE_PRICE_COPPER);
+  }
+
+  /** Upgrade price in copper, or null when maxed/unknown. */
+  homeUpgradePriceCopper(id: string): number | null {
+    const def = homeUpgradeById(id);
+    if (def == null) {
+      return null;
+    }
+    const cost = this.home.nextCostCopper(def.id);
+    return cost == null ? null
+      : this.feeCopper(TownNpc.LIEFLING, cost);
+  }
+
+  /** Menu rows for the mayor screen: label + command + price. */
+  mayorServiceRows(): { label: string; command: string; priceCopper: number | null }[] {
+    const rows: { label: string; command: string; priceCopper: number | null }[] = [];
+    if (!this.mayorServicesAvailable()) {
+      return rows;
+    }
+    if (!this.home.owned) {
+      rows.push({
+        label: "Buy the house plot (" + Money.describeCopper(this.housePriceCopper()) + ")",
+        command: "buy house", priceCopper: this.housePriceCopper(),
+      });
+    } else {
+      for (const def of HOME_UPGRADES) {
+        const price = this.homeUpgradePriceCopper(def.id);
+        if (price != null) {
+          rows.push({
+            label: def.name + " -- " + def.levelText[this.home.level(def.id)]
+              + " (" + Money.describeCopper(price) + ")",
+            command: "upgrade " + def.id, priceCopper: price,
+          });
+        }
+      }
+    }
+    rows.push({
+      label: "Move town to a new layout (free, same name)",
+      command: "move town", priceCopper: 0,
+    });
+    return rows;
+  }
+
+  private payMayor(character: Character, priceCopper: number): boolean {
+    const purse = character.inventory.coins();
+    if (purse.totalCopper() < priceCopper) {
+      return false;
+    }
+    const transaction = Coins.pay(purse, this.mayorTill, priceCopper);
+    if (transaction == null) {
+      return false;
+    }
+    character.inventory.setCoins(purse);
+    return true;
+  }
+
+  /**
+   * Buy the house plot (~500 gp, opinion-scaled). Ownership is
+   * town-persistent: the house, its storage, and its crops
+   * outlive characters, like the inn room.
+   */
+  buyHouse(character: Character): string {
+    if (!this.mayorServicesAvailable()) {
+      return this.mayorRefusal();
+    }
+    if (this.home.owned) {
+      return "\"The plot is already yours, " + character.name
+        + ". Deed recorded, keys delivered, garden waiting.\"";
+    }
+    const price = this.housePriceCopper();
+    if (!this.payMayor(character, price)) {
+      return "\"The house plot is " + Money.describeCopper(price)
+        + ", " + character.name + ". Save up; it is not going "
+        + "anywhere, and neither am I.\"";
+    }
+    this.home.owned = true;
+    this.home.ownerName = character.name;
+    this.adjustOpinion(TownNpc.LIEFLING, 2);
+    return "\"Sold, " + character.name + ". The plot, the garden, "
+      + "the orchard, and the little house are yours -- deed "
+      + "recorded in the register, spelled right. Upgrades when "
+      + "you are ready: bed, hearth, storage, beds, trees, porch.\"";
+  }
+
+  /** Buy the next level of a home upgrade from the mayor. */
+  buyHomeUpgrade(character: Character, upgradeId: string): string {
+    if (!this.mayorServicesAvailable()) {
+      return this.mayorRefusal();
+    }
+    const def = homeUpgradeById(upgradeId.trim().toLowerCase());
+    if (def == null) {
+      return "\"Upgrades, " + character.name + ": "
+        + HOME_UPGRADES.map((u) => u.id).join(", ") + ".\"";
+    }
+    if (!this.home.owned) {
+      return "\"Buy the house plot first, " + character.name
+        + " -- then we furnish it together.\"";
+    }
+    const price = this.homeUpgradePriceCopper(def.id);
+    if (price == null) {
+      return "\"Your " + def.name.toLowerCase() + " is already "
+        + "the finest in " + this.name + ", " + character.name + ".\"";
+    }
+    if (!this.payMayor(character, price)) {
+      return "\"That is " + Money.describeCopper(price) + ", "
+        + character.name + ". The town will keep.\"";
+    }
+    const level = this.home.level(def.id) + 1;
+    this.home.upgrades[def.id] = level;
+    this.adjustOpinion(TownNpc.LIEFLING, 1);
+    return "\"Done, " + character.name + ": " + def.name + " -- "
+      + def.levelText[level - 1] + ". Recorded in the register.\"";
+  }
+
+  /**
+   * Move town: FREE, any time, SAME town name. Only the layout
+   * and descriptions reroll (new seed), and Mayor Liefling's
+   * race/class redeal. Preserved exactly: NPC memory/opinion/
+   * life, shop/Ali/inn/Skye stock and tills, bank, inn + home
+   * storage, graveyard stones, home ownership/upgrades/crops,
+   * quests (board, active, completions), animals and affection,
+   * loot pools, history, and soft time. Returns the notice.
+   */
+  moveTown(): string {
+    if (!this.mayorServicesAvailable()) {
+      return this.mayorRefusal();
+    }
+    let moveCount = this.layout.moveCount + 1;
+    let layout = generateLayout(moveSeed(this.name, moveCount), moveCount);
+    // A move must actually redeal the streets.
+    while (layoutSignature(layout) === layoutSignature(this.layout)) {
+      moveCount++;
+      layout = generateLayout(moveSeed(this.name, moveCount), moveCount);
+    }
+    this.layout = layout;
+    this.mayorProfile = dealMayor(this.name + "|" + moveCount);
+    const mayorState = this.state(TownNpc.LIEFLING);
+    this.applyLayoutAndMayor();
+    if (mayorState.alive) {
+      mayorState.currentHp = TownNpc.LIEFLING.maxHp;
+    }
+    this.ensureAnimals();
+    return "The town of " + this.name + " packs up and resettles: "
+      + "same name, same people, same bank, stock, storage, "
+      + "graveyard, and home -- new streets. Mayor Liefling is "
+      + "now a " + this.mayorProfile.race + " "
+      + this.mayorProfile.characterClass
+      + " (he/him, as always), and he remembers you exactly as "
+      + "well as he did before the move.";
+  }
+
+  // ------------------------------------------------------------------
+  // House worldspace: entry, storage, rest, planting
+  // ------------------------------------------------------------------
+
+  /**
+   * May the player enter this tile right now? The house plot is
+   * always visitable; garden/orchard/interior only once owned
+   * (and only after the feature update). Game enforces this on
+   * movement and buttons; everything else is always enterable.
+   */
+  canEnterTile(tileId: string): boolean {
+    if (["home-garden", "home-orchard", "home-interior"].includes(tileId)) {
+      return this.featuresUpdated && this.home.owned;
+    }
+    if (["mayor-hall", "flower-garden", "woods-edge", "house-plot",
+        "shop-back-alley", "spell-shop-back-alley"].includes(tileId)) {
+      return this.featuresUpdated;
+    }
+    return true;
+  }
+
+  /** Why a tile cannot be entered, for refusal text ("" if it can). */
+  enterRefusal(tileId: string): string {
+    if (this.canEnterTile(tileId)) {
+      return "";
+    }
+    if (!this.featuresUpdated) {
+      return "That part of town is not here yet. (Main menu: "
+        + "\"update town features\" adds it, gently.)";
+    }
+    return "The garden, orchard, and house are not yours yet. "
+      + "The plot is for sale -- see Mayor Liefling at the hall "
+      + "(about 500 gp).";
+  }
+
+  /** Cooking hearth flag for recipe/cooking wiring. */
+  homeCanCook(): boolean {
+    return this.home.canCook();
+  }
+
+  /** Store a pack item in the home chest (capacity by upgrade). */
+  homeStore(character: Character, itemName: string): string {
+    if (!this.home.owned) {
+      return "You do not own the house yet. See Mayor Liefling.";
+    }
+    const wanted = itemName.trim().toLowerCase();
+    const index = character.inventory.items.findIndex((item) =>
+      item.name.toLowerCase() === wanted
+      || item.name.toLowerCase().includes(wanted));
+    if (index < 0) {
+      return "You are not carrying any " + itemName + ".";
+    }
+    if (this.home.storage.length >= this.home.storageCapacity()) {
+      return "Your home chest is full (" + this.home.storageCapacity()
+        + " items). Mayor Liefling sells a bigger one.";
+    }
+    const [item] = character.inventory.items.splice(index, 1);
+    this.home.storage.push(item.name);
+    return "Stored the " + item.name + " in your home chest ("
+      + this.home.storage.length + "/" + this.home.storageCapacity() + ").";
+  }
+
+  /** Take an item back out of the home chest. */
+  homeTake(character: Character, itemName: string): string {
+    if (!this.home.owned) {
+      return "You do not own the house yet. See Mayor Liefling.";
+    }
+    const wanted = itemName.trim().toLowerCase();
+    const index = this.home.storage.findIndex((name) =>
+      name.toLowerCase() === wanted
+      || name.toLowerCase().includes(wanted));
+    if (index < 0) {
+      return "Your home chest holds no " + itemName + ".";
+    }
+    const [name] = this.home.storage.splice(index, 1);
+    const item = Items.byName(name);
+    if (item != null) {
+      character.inventory.items.push(item.copy());
+    }
+    return "Took the " + name + " from your home chest.";
+  }
+
+  /**
+   * Rest at home: bed level decides healing (none: floor, 25%;
+   * bed 1: half; bed 2: full), a real bed refreshes spells
+   * (long rest), and time advances to the next dawn either way.
+   * Applies to the character directly; returns the report.
+   */
+  restAtHome(character: Character): {
+    ok: boolean; healed: number; spellRefresh: boolean; text: string;
+  } {
+    if (!this.home.owned) {
+      return { ok: false, healed: 0, spellRefresh: false,
+        text: "You do not own the house yet. See Mayor Liefling." };
+    }
+    const bed = this.home.level("bed");
+    const fraction = bed >= 2 ? 1 : bed >= 1 ? 0.5 : 0.25;
+    const missing = Math.max(0, character.health.max - character.health.current);
+    const healed = Math.min(missing,
+      Math.max(bed > 0 ? 1 : 0, Math.ceil(character.health.max * fraction)));
+    character.health.Restore(healed);
+    const spellRefresh = bed >= 1;
+    if (spellRefresh) {
+      character.longRest();
+    }
+    this.clock.advanceToDawn();
+    const where = bed >= 2 ? "your feather bed"
+      : bed >= 1 ? "your sturdy bed" : "the floorboards (a bed would help)";
+    return {
+      ok: true, healed, spellRefresh,
+      text: "You rest in " + where + " and wake at dawn in your own "
+        + "house. Healed " + healed + " HP"
+        + (spellRefresh ? "; spells refreshed." : "."),
+    };
+  }
+
+  /** Plant a crop in the home garden/orchard (needs beds/trees). */
+  plantCrop(cropId: string): string {
+    if (!this.home.owned) {
+      return "You do not own the house yet. See Mayor Liefling.";
+    }
+    const crop = cropById(cropId.trim().toLowerCase());
+    if (crop == null) {
+      return "Plantable: " + CROPS.map((c) =>
+        c.id + " (" + c.where + ")").join(", ") + ".";
+    }
+    const capacity = this.home.capacity(crop.where);
+    if (capacity === 0) {
+      return "No " + (crop.where === "garden" ? "garden beds" : "orchard trees")
+        + " yet -- Mayor Liefling sells them as upgrades.";
+    }
+    if (this.home.plantings(crop.where).length >= capacity) {
+      return "Every " + (crop.where === "garden" ? "bed" : "tree spot")
+        + " is planted. Harvest when ready, or upgrade with the mayor.";
+    }
+    this.home.plantings(crop.where).push({
+      cropId: crop.id,
+      plantedAtTick: this.clock.ticks,
+      readyAtTick: this.clock.ticks + crop.growTicks,
+    });
+    return "Planted " + crop.name.toLowerCase() + " in your "
+      + crop.where + ". Ready in about "
+      + Math.ceil(crop.growTicks / 6) + " phases of town time; "
+      + "harvest is free.";
+  }
+
+  /** Harvest every ready crop (optionally one kind), free. */
+  harvestCrops(character: Character, cropId = ""): string {
+    if (!this.home.owned) {
+      return "You do not own the house yet. See Mayor Liefling.";
+    }
+    const wanted = cropId.trim().toLowerCase();
+    const gained: string[] = [];
+    for (const where of ["garden", "orchard"] as const) {
+      const plantings = this.home.plantings(where);
+      for (let i = plantings.length - 1; i >= 0; i--) {
+        const planting = plantings[i];
+        if (this.clock.ticks < planting.readyAtTick
+            || (wanted !== "" && planting.cropId !== wanted)) {
+          continue;
+        }
+        const crop = cropById(planting.cropId);
+        plantings.splice(i, 1);
+        if (crop == null) {
+          continue;
+        }
+        const item = Items.byName(crop.yieldItem);
+        for (let n = 0; n < crop.yieldCount && item != null; n++) {
+          character.inventory.items.push(item.copy());
+        }
+        gained.push(crop.yieldItem + " x" + crop.yieldCount
+          + " (" + crop.name.toLowerCase() + ")");
+      }
+    }
+    if (gained.length === 0) {
+      const growing = this.home.garden.length + this.home.orchard.length;
+      return growing === 0
+        ? "Nothing planted. 'plant berries' in the garden, "
+          + "'plant apples' in the orchard (beds/trees via the mayor)."
+        : "Nothing is ready yet. Crops grow with town time -- "
+          + "delve, rest, live a little, then harvest free.";
+    }
+    return "Harvested, free as promised: " + gained.join(", ") + ".";
+  }
+
+  /** Home status for menus/examine (owned, upgrades, crops, chest). */
+  homeStatusText(): string {
+    if (!this.home.owned) {
+      return "House plot for sale: about 500 gp from Mayor Liefling. "
+        + "The plot is visitable now; garden, orchard, and interior "
+        + "open once it is yours.";
+    }
+    const upgrades = HOME_UPGRADES
+      .filter((u) => this.home.level(u.id) > 0)
+      .map((u) => u.name + " " + this.home.level(u.id))
+      .join(", ");
+    return "Your house (deed: " + (this.home.ownerName || "yours") + "). "
+      + (upgrades === "" ? "No upgrades yet. " : "Upgrades: " + upgrades + ". ")
+      + "Chest " + this.home.storage.length + "/"
+      + this.home.storageCapacity() + ". Garden "
+      + this.home.garden.length + "/" + this.home.capacity("garden")
+      + " planted, orchard " + this.home.orchard.length + "/"
+      + this.home.capacity("orchard") + " planted. "
+      + this.home.statusLine(this.clock.ticks);
+  }
+
+  // ------------------------------------------------------------------
   // History
   // ------------------------------------------------------------------
 
@@ -1463,6 +2155,7 @@ export class Town {
 
   noteDeath(name: string): void {
     this.deaths++;
+    this.clock.advance(6); // a phase passes while the next face is rolled
     this.lastDeathName = name;
     // Time passes while the next character is rolled up: wounds close.
     for (const npc of TownNpc.values()) {
@@ -1484,6 +2177,7 @@ export class Town {
    */
   noteRunEnded(): boolean {
     this.runsSinceRestock++;
+    this.clock.advance(12); // half a day below: crops grow, phases turn
     // Time passed below: the town's animals rotate too.
     this.rotateAnimals();
     const restocked = this.maybeRestock();
@@ -1551,6 +2245,7 @@ export class Town {
         case TownNpc.MOUSEY: record.coins = this.churchTill.copy(); break;
         case TownNpc.LAMP: record.coins = this.lampCoins.copy(); break;
         case TownNpc.SKYE: record.coins = this.skyeTill.copy(); break;
+        case TownNpc.LIEFLING: record.coins = this.mayorTill.copy(); break;
       }
       const existing = NpcRegistry.byId(record.id);
       if (existing != null) {
@@ -1637,12 +2332,27 @@ export class Town {
     for (const [key, serial] of this.animalAffectionSerial) {
       affectionSerial[key] = serial;
     }
+    const feedSerial: JsonObject = {};
+    for (const [key, serial] of this.animalFeedSerial) {
+      feedSerial[key] = serial;
+    }
+    const feedOpinion: JsonObject = {};
+    for (const [name, total] of this.animalFeedOpinion) {
+      feedOpinion[name] = total;
+    }
+    const feedOpinionSerial: JsonObject = {};
+    for (const [name, serial] of this.animalFeedOpinionSerial) {
+      feedOpinionSerial[name] = serial;
+    }
     json["animals"] = {
       serial: this.animalSerial,
       steps: this.animalSteps,
       active: this.activeAnimals.map((a) => ({ id: a.id, tile: a.tileId })),
       affection,
       affection_serial: affectionSerial,
+      feed_serial: feedSerial,
+      feed_opinion: feedOpinion,
+      feed_opinion_serial: feedOpinionSerial,
       pending_notice: this.pendingAnimalNotice,
       last_guest: this.lastAnimalGuestId,
     };
@@ -1706,6 +2416,28 @@ export class Town {
       stoneJson["memorial"] = stone.memorial;
       return stoneJson;
     });
+    // v8: layout, feature-update stamp, mayor, home, soft time.
+    json["features_updated"] = this.featuresUpdated;
+    const positions: JsonObject = {};
+    for (const id of LAYOUT_TILE_IDS) {
+      const pos = this.layout.positions[id];
+      if (pos != null) {
+        positions[id] = { x: pos.x, y: pos.y };
+      }
+    }
+    json["layout"] = {
+      seed: this.layout.seed,
+      move_count: this.layout.moveCount,
+      legacy: this.layout.legacy,
+      positions,
+      flavor: { ...this.layout.flavor },
+    };
+    json["mayor"] = {
+      ...mayorToJson(this.mayorProfile),
+      till: Town.coinsJson(this.mayorTill),
+    };
+    json["home"] = this.home.toJson();
+    json["time"] = { ticks: this.clock.ticks };
     return JSON.stringify(json, null, 2);
   }
 
@@ -1870,6 +2602,17 @@ export class Town {
             Town.asInt(serial, "animals.affection_serial"));
         }
       }
+      const loadSerialMap = (key: string, into: Map<string, number>): void => {
+        const raw = animals[key];
+        if (raw != null && typeof raw === "object" && !Array.isArray(raw)) {
+          for (const [name, value] of Object.entries(raw as JsonObject)) {
+            into.set(name, Town.asInt(value, "animals." + key));
+          }
+        }
+      };
+      loadSerialMap("feed_serial", town.animalFeedSerial);
+      loadSerialMap("feed_opinion", town.animalFeedOpinion);
+      loadSerialMap("feed_opinion_serial", town.animalFeedOpinionSerial);
       town.pendingAnimalNotice = typeof animals["pending_notice"] === "string"
         ? animals["pending_notice"] : "";
       town.lastAnimalGuestId = typeof animals["last_guest"] === "string"
@@ -2011,6 +2754,34 @@ export class Town {
       // (accepting a posting leaves three up until turn-in).
       Quests.ensureBoard(town);
     }
+    // v8 migration (opt-in): pre-0.5.0 saves (no features_updated
+    // stamp) load with the LEGACY layout and new tiles unreachable;
+    // the main menu offers the one-time update. Nothing else about
+    // the town changes here -- stock, bank, storage, graveyard,
+    // NPC memory/opinion, quests, and home load exactly as saved.
+    town.featuresUpdated = json["features_updated"] === true;
+    const savedLayout = sanitizeLayout(json["layout"]);
+    if (town.featuresUpdated) {
+      town.layout = savedLayout != null && !savedLayout.legacy
+        ? savedLayout
+        : generateLayout(foundingSeed(town.name), 0);
+    } else {
+      town.layout = legacyLayout();
+    }
+    const mayorJson = Town.optObject(json, "mayor");
+    town.mayorProfile = mayorFromJson(mayorJson)
+      ?? dealMayor(town.name + "|" + town.layout.moveCount);
+    if (mayorJson != null && "till" in mayorJson) {
+      town.mayorTill = Town.coinsFromJson(
+        Town.optObject(mayorJson, "till"));
+    }
+    town.home = HomeState.fromJson(json["home"]);
+    const timeJson = Town.optObject(json, "time");
+    town.clock = new TownClock(
+      timeJson != null && typeof timeJson["ticks"] === "number"
+        ? timeJson["ticks"] : 0);
+    town.applyLayoutAndMayor();
+    town.ensureAnimals();
     return town;
   }
 

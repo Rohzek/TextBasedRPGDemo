@@ -330,6 +330,9 @@ test("save/load round trip preserves fields", () =>
 	character.featureUses = 1;
 	character.arcaneRecoveryUsed = true;
 	character.mageArmor = true;
+	character.knownRecipes = ["campfire-roast", "special-sauce"];
+	character.dishBuff = { recipeId: "special-sauce", dish: "Special Sauce",
+		tempHp: 4, attackBonus: 1, acBonus: 0, stepsLeft: 12 };
 	character.stats.core.initiative = 14;
 	character.stats.abilities.firstAid = 2;
 	character.inventory.setCoins(new Coins(11, 4, 3, 25, 1));
@@ -349,6 +352,7 @@ test("save/load round trip preserves fields", () =>
 		"greater_smite_uses", "known_spells", "spell_slots_remaining",
 		"feature_uses", "arcane_recovery_used", "mage_armor",
 		"poisoned", "poison_guard", "poisoned_weapon",
+		"known_recipes", "dish_buff",
 	]);
 
 	const loaded = Load.fromJson(json);
@@ -384,6 +388,10 @@ test("save/load round trip preserves fields", () =>
 	assert.equal(loaded.featureUses, 1);
 	assert.equal(loaded.arcaneRecoveryUsed, true);
 	assert.equal(loaded.mageArmor, true);
+	assert.deepEqual(loaded.knownRecipes, ["campfire-roast", "special-sauce"]);
+	assert.deepEqual(loaded.dishBuff, { recipeId: "special-sauce",
+		dish: "Special Sauce", tempHp: 4, attackBonus: 1, acBonus: 0,
+		stepsLeft: 12 });
 	assert.equal(loaded.inventory.copper, 11);
 	assert.equal(loaded.inventory.silver, 4);
 	assert.equal(loaded.inventory.electrum, 3);

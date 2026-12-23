@@ -109,11 +109,17 @@ export class CommandParser {
           CommandParser.stripLeading(rest, "up "),
           null,
         );
+      case "hit":
+      case "strike":
+        // "hit chest" attacks the chest (0.5.0); it must not route
+        // through USE, where a bare feature name opens it.
+        if (rest.replace(/^the /, "") === "chest") {
+          return new CommandParser.Command(CommandParser.Type.FIGHT, "chest", null);
+        }
+        return CommandParser.parseUse(verb, rest);
       case "use":
       case "drink":
       case "eat":
-      case "hit":
-      case "strike":
       case "open":
         return CommandParser.parseUse(verb, rest);
       case "light":

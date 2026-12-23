@@ -119,6 +119,14 @@ export class Room {
   marked = false;
   /** Chest feature with a lock (thieves' tools/crowbar/Strength). */
   featureLocked = false;
+  /**
+   * Player attacked this chest and it was only a chest (0.5.0):
+   * dented, no benefit, loot/lock untouched. Save-compat: defaults
+   * false for old run saves; RunSave may persist it as an optional
+   * field (see INTEGRATION-C.md) -- losing it on reload only loses
+   * the dent flavor, never loot or state that matters.
+   */
+  chestDented = false;
   /** Scattered hazard waiting for a fight: "ball bearings" etc. */
   hazard: string | null = null;
   /** Herbalism forage already gathered here this run. */
