@@ -6,8 +6,8 @@
 	<meta name="description" content="TextBasedRPGDemo in the browser: a text RPG with a persistent town, a randomly generated dungeon, and permadeath.">
 	<meta name="theme-color" content="#05070f">
 	<title>RPG</title>
-	<link rel="stylesheet" href="rpg.css">
-	<script src="rpg.js" defer></script>
+	<link rel="stylesheet" href="rpg.css?v=__BUILD__">
+	<script src="rpg.js?v=__BUILD__" defer></script>
 </head>
 <body data-screen="title">
 	<header id="toolbar">
@@ -40,16 +40,16 @@
 	<div id="stage">
 		<main id="terminal" role="log" aria-live="polite" aria-label="Game output"></main>
 		<aside id="map-panel" aria-label="Map" hidden></aside>
+		<!-- Direction pad (ui/TerminalIO.ts + ui/ActionLayout.ts):
+		     fixed under the map in the right column (under the map
+		     strip on phones), greyed when movement is not valid;
+		     it never moves. -->
+		<nav id="direction-pad" aria-label="Directions"></nav>
 	</div>
 
 	<section id="clickable-panel" aria-label="Choose an item" hidden></section>
 
 	<nav id="actions" aria-label="Suggested actions"></nav>
-
-	<!-- Direction pad (ui/TerminalIO.ts + ui/ActionLayout.ts): always
-	     present in the right rail (bottom-right on phones), greyed
-	     when movement is not valid; it never moves. -->
-	<nav id="direction-pad" aria-label="Directions"></nav>
 
 	<form id="input-form" autocomplete="off">
 		<label class="visually-hidden" for="command-input">Type a command</label>

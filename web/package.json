@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild dist-js/src/main.js --bundle --minify --format=iife --outfile=dist/rpg.js && cp index.html dist/index.html && cp src/ui/rpg.css dist/rpg.css && cp src/ui/ErikasHandwriting.woff2 dist/ErikasHandwriting.woff2",
+    "build": "tsc -p tsconfig.json && esbuild dist-js/src/main.js --bundle --minify --format=iife --outfile=dist/rpg.js && cp index.html dist/index.html && cp src/ui/rpg.css dist/rpg.css && cp src/ui/ErikasHandwriting.woff2 dist/ErikasHandwriting.woff2 && node tools/stamp-build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsc -p tsconfig.json && node --test \"dist-js/tests/*.test.js\""
   },

@@ -9,12 +9,15 @@ account. Saves live in the browser's `localStorage` under `rpg:` keys.
 
 ```sh
 npm install
-npm run build   # typechecks, bundles to dist/rpg.js, copies index.html + rpg.css + font
+npm run build   # typechecks, bundles to dist/rpg.js, copies index.html + rpg.css + font,
+                # stamps ?v=<hash> cache-busting URLs into dist/index.html + rpg.css
 npm test        # node:test suite (engine parity + UI pure logic)
 ```
 
 Serve the four files in `dist/` (`index.html`, `rpg.js`, `rpg.css`,
-`ErikasHandwriting.woff2`)
+`ErikasHandwriting.woff2`) together, always from the same build:
+the stamped `?v=` URLs in `index.html`/`rpg.css` are what stop a
+browser pairing a fresh page with a stale cached `rpg.js`
 from any static host or subfolder. Paths are relative, so
 `example.com/rpg/` works as-is. There are no inline scripts or styles,
 so a strict CSP such as the following works:

@@ -11,7 +11,7 @@
    symbols use .sheet-symbol's fallback stack below. */
 @font-face {
 	font-family: "Erikas Handwriting";
-	src: url("ErikasHandwriting.woff2") format("woff2");
+	src: url("ErikasHandwriting.woff2?v=__BUILD__") format("woff2");
 	font-weight: 400;
 	font-style: normal;
 	font-display: swap;
@@ -50,16 +50,16 @@ body {
 	font-family: ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas,
 		"Liberation Mono", monospace;
 	display: grid;
-	/* Right rail is reserved for the direction pad, so it never
-	   overlays terminal text or the input. */
-	grid-template-columns: minmax(0, 1fr) 10rem;
+	/* One column; the right-hand map + direction pad column lives
+	   inside #stage, so neither overlays terminal text or input. */
+	grid-template-columns: minmax(0, 1fr);
 	grid-template-rows: auto minmax(0, 1fr) auto auto auto;
 	grid-template-areas:
-		"toolbar toolbar"
-		"stage pad"
-		"clickable pad"
-		"actions pad"
-		"input input";
+		"toolbar"
+		"stage"
+		"clickable"
+		"actions"
+		"input";
 	height: 100dvh;
 	max-width: 74rem;
 	margin-inline: auto;
@@ -268,12 +268,20 @@ body {
 #stage {
 	grid-area: stage;
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
+	/* Terminal left; right column is map over direction pad. The
+	   column width is fixed whether the map is shown, collapsed,
+	   or hidden, so the pad never moves or resizes. */
+	grid-template-columns: minmax(0, 1fr) min(19rem, 38vw);
+	grid-template-rows: minmax(0, 1fr) auto;
+	grid-template-areas:
+		"terminal map"
+		"terminal pad";
 	gap: 0.5rem;
 	min-height: 0;
 }
 
 #stage > #terminal {
+	grid-area: terminal;
 	min-width: 0;
 	min-height: 0;
 }
@@ -363,9 +371,9 @@ body {
 .core-button {
 	appearance: none;
 	min-width: 0;
-	min-height: 2.75rem;
+	min-height: 2.55rem;
 	overflow-wrap: anywhere;
-	padding: 0.45rem 0.35rem;
+	padding: 0.4rem 0.35rem;
 	background: rgba(0, 229, 255, 0.06);
 	border: 1px solid rgba(0, 229, 255, 0.55);
 	border-radius: var(--radius);
@@ -413,9 +421,9 @@ body {
 	flex: 1 0 auto;
 	min-width: 6.5rem;
 	max-width: 14rem;
-	min-height: 2.75rem;
+	min-height: 2.55rem;
 	overflow-wrap: anywhere;
-	padding: 0.6rem 1rem;
+	padding: 0.5rem 0.9rem;
 	background: rgba(0, 229, 255, 0.06);
 	border: 1px solid rgba(0, 229, 255, 0.55);
 	border-radius: var(--radius);
@@ -669,8 +677,9 @@ body {
 /* -- Visual map panel --------------------------------------------------- */
 
 #map-panel {
-	width: 19rem;
-	max-width: 38vw;
+	grid-area: map;
+	align-self: stretch;
+	min-height: 0;
 	background:
 		repeating-linear-gradient(
 			to bottom,
@@ -696,7 +705,7 @@ body {
 }
 
 #map-panel.map-collapsed {
-	width: auto;
+	align-self: start;
 }
 
 .map-header {
@@ -832,13 +841,15 @@ body {
 @media (max-width: 48rem) {
 	#stage {
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: minmax(0, 1fr) auto;
+		grid-template-rows: minmax(0, 1fr) auto auto;
+		grid-template-areas:
+			"terminal"
+			"map"
+			"pad";
 	}
 
 	#map-panel {
-		width: auto;
-		max-width: none;
-		max-height: 30dvh;
+		max-height: 22dvh;
 	}
 
 	.map-cell {
@@ -1356,10 +1367,9 @@ body {
 .sheet-figure .fig-lute { fill: rgba(190, 140, 90, 0.65); stroke: #4a3826; stroke-width: 2; }
 
 /* -- Direction pad + context popups ----------------------------------- */
-/* The pad lives in its own reserved grid rail: right side on
-   desktop, compact bottom-right beside the action grid on phones.
-   It is always present (greyed when movement is invalid) and never
-   overlays terminal text or the command input. */
+/* The pad sits under the map in the stage's right column (under
+   the map strip on phones). Always present, greyed when movement
+   is invalid, fixed position, never overlays terminal or input. */
 
 #direction-pad {
 	grid-area: pad;
@@ -1378,8 +1388,8 @@ body {
 .pad-button {
 	appearance: none;
 	min-width: 0;
-	min-height: 3rem;
-	padding: 0.35rem 0.15rem;
+	min-height: 2.6rem;
+	padding: 0.3rem 0.15rem;
 	background: rgba(57, 255, 136, 0.07);
 	border: 1px solid rgba(57, 255, 136, 0.55);
 	border-radius: var(--radius);
@@ -1576,28 +1586,17 @@ body {
 	color: var(--cyan);
 }
 
-/* Phones (incl. 390px): terminal keeps the full width; the pad
-   shrinks into the bottom-right beside the action grid, above the
-   input, covering neither. Top-bar trio stays on the first row. */
+/* Phones (incl. 390px): terminal full width, map strip under it,
+   compact pad directly under the map (under the collapsed strip
+   when collapsed), then actions and input. Nothing overlays. */
 @media (max-width: 48rem) {
-	body {
-		grid-template-columns: minmax(0, 1fr) 7.4rem;
-		grid-template-areas:
-			"toolbar toolbar"
-			"stage stage"
-			"clickable clickable"
-			"actions pad"
-			"input input";
-	}
-
 	#direction-pad {
-		align-self: end;
 		gap: 0.3rem;
 		padding: 0.4rem;
 	}
 
 	.pad-button {
-		min-height: 2.45rem;
+		min-height: 2.2rem;
 		font-size: 0.85rem;
 		padding: 0.25rem 0.05rem;
 	}

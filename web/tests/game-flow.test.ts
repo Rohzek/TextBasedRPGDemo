@@ -68,7 +68,8 @@ test("create character (seeded, classic) -> town -> save and quit -> farewell", 
 		"quit",
 	]);
 	RPGGame.setIO(io);
-	await RPGGame.main({ seed: "42" });
+	assert.equal(await RPGGame.main({ seed: "42" }), true,
+		"quit at title: web navigates home");
 
 	const text = io.transcript();
 	assert.match(text, /Hello, and welcome to RPG/);
@@ -103,6 +104,7 @@ test("empty seed is a friendly error, not a crash", async () =>
 	Storage.current = new MemorySaveStorage();
 	const io = new FakeIO([]);
 	RPGGame.setIO(io);
-	await RPGGame.main({ seed: "   " });
+	assert.equal(await RPGGame.main({ seed: "   " }), false,
+		"empty seed: game never started, web stays put");
 	assert.match(io.transcript(), /seed is empty/);
 });
