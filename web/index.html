@@ -2,7 +2,18 @@
 <html lang="en">
 <head>
 	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+	<!-- Installable /rpg/ app (ui/PwaUI.ts): its own manifest + scope
+	     so it installs beside, never instead of, rohzek.com itself.
+	     iOS has no install prompt: Add to Home Screen is the path,
+	     and standalone launch is its fullscreen. -->
+	<link rel="manifest" href="manifest.webmanifest">
+	<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+	<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+	<meta name="mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-title" content="RPG">
+	<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 	<meta name="description" content="TextBasedRPGDemo in the browser: a text RPG with a persistent town, a randomly generated dungeon, and permadeath.">
 	<meta name="theme-color" content="#05070f">
 	<title>RPG</title>
@@ -25,6 +36,17 @@
 		</span>
 		<!-- Tiny in-game sync failure dot (ui/SyncUI.ts): hidden
 		     unless sync is failing; full text shows at the title. -->
+		<button type="button" class="toolbar-button" id="fullscreen-button"
+			aria-label="Toggle fullscreen" title="Fullscreen">⛶</button>
+		<!-- Mobile-only install offer (ui/PwaUI.ts): Android fires
+		     beforeinstallprompt; iOS opens the step sheet below.
+		     Hidden when standalone/installed, on desktop, in game,
+		     or after dismissal (remembered). -->
+		<span id="install-wrap" hidden>
+			<button type="button" class="toolbar-button" id="install-button">Add to Home Screen</button>
+			<button type="button" class="toolbar-button" id="install-dismiss"
+				aria-label="Dismiss install offer" title="Dismiss">×</button>
+		</span>
 		<span id="sync-error-dot" role="status" hidden></span>
 		<span id="seed-display" hidden>seed: <span class="seed-value" id="seed-value"></span></span>
 		<button type="button" class="toolbar-button" id="copy-seed-link" hidden>Copy seed link</button>
@@ -63,6 +85,22 @@
 			placeholder="Type a command...">
 		<button type="submit" id="send-button">Send</button>
 	</form>
+
+	<!-- iOS / no-prompt install steps (ui/PwaUI.ts toggles the list). -->
+	<dialog id="install-sheet" aria-labelledby="install-sheet-title">
+		<h2 id="install-sheet-title">Add RPG to your Home Screen</h2>
+		<ol id="install-steps-ios">
+			<li>Tap <strong>Share</strong> <span aria-hidden="true">(box with ↑)</span> in Safari's toolbar.</li>
+			<li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+			<li>Tap <strong>Add</strong> — RPG then launches fullscreen, like an app.</li>
+		</ol>
+		<ol id="install-steps-other" hidden>
+			<li>Open your browser menu <span aria-hidden="true">⋮</span>.</li>
+			<li>Tap <strong>Install app</strong> or <strong>Add to Home Screen</strong>.</li>
+			<li>Confirm — RPG then launches fullscreen, like an app.</li>
+		</ol>
+		<button type="button" class="toolbar-button" id="install-sheet-close">Close</button>
+	</dialog>
 
 	<div id="sheet-modal-root"></div>
 	<div id="popup-root"></div>

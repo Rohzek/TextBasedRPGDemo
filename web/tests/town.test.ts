@@ -253,7 +253,9 @@ test("graveyard stones and map shape", () => {
     town.gravestones.map((s) => [s.name, s.epitaph, s.memorial]));
   assert.equal(roundTrip.newestMemorial()?.name, "Fallen One");
 
-  assert.ok(TownMap.TILES.length >= 9 && TownMap.TILES.length <= 15);
+  // 14 walkable tiles + 5 rooftops (church roof unclimbable).
+  assert.equal(TownMap.TILES.length, 19);
+  assert.equal(TownMap.ROOFS.length, 5);
   assert.equal(TownMap.allReachable(), true);
   // Graveyard only through the church side gate.
   assert.equal(TownMap.exits(TownMap.GRAVEYARD).size, 1);
@@ -266,7 +268,9 @@ test("graveyard stones and map shape", () => {
     }
     assert.ok((tile.describe(town) ?? "").trim().length > 0, tile.name);
     assert.ok((tile.describeLook(town) ?? "").trim().length > 0, tile.name);
-    assert.ok(TownMap.exits(tile).size > 0, tile.name);
+    assert.ok(TownMap.isRoof(tile)
+      ? TownMap.exits(tile).size === 0
+      : TownMap.exits(tile).size > 0, tile.name);
   }
   assert.equal(TownMap.GATE.dungeonEntrance, true);
   const north = TownMap.exits(TownMap.GATE).get(Direction.NORTH);

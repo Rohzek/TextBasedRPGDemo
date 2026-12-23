@@ -308,6 +308,7 @@ function isUnlisted(action: string): boolean {
 const SECONDARY_ORDER: readonly string[] = [
 	"shop", "bank", "inn", "spells", "church",
 	"enter dungeon", "enter room", "rent room", "descend",
+	"climb up", "climb down", "search",
 	"stay and explore", "open chest", "drink",
 	"open account", "deposit all", "withdraw all", "convert all",
 	"donate", "tip", "buyback",
@@ -394,9 +395,16 @@ function splitList(text: string): string[] {
 			part.toLowerCase() !== "nothing yet");
 }
 
-/** Strip a leading count ("2x dagger" -> "dagger"). */
+/**
+ * Strip counts/charges for commands, keeping labels readable:
+ * "2x dagger", "Dagger x2", "Healer's Kit (4 charges) x2"
+ * all command as the bare item name.
+ */
 function stripCount(name: string): string {
-	return name.replace(/^\d+x\s+/i, "").trim();
+	return name.replace(/^\d+x\s+/i, "")
+		.replace(/\s+x\d+$/i, "")
+		.replace(/\s+\(\d+ charges?\)$/i, "")
+		.trim();
 }
 
 /**
@@ -429,7 +437,7 @@ export function parseScreenContext(lines: readonly string[]): ScreenContext {
 				if (/in coins$/i.test(part)) {
 					screen.lootCoins = true;
 				} else {
-					screen.loot.push(stripCount(part));
+					screen.loot.push(part);
 				}
 			}
 		} else if ((match = line.match(/^You can see: (.+)$/)) !== null) {
@@ -437,7 +445,7 @@ export function parseScreenContext(lines: readonly string[]): ScreenContext {
 				if (/in loose coins$/i.test(part)) {
 					screen.lootCoins = true;
 				} else {
-					screen.loot.push(stripCount(part));
+					screen.loot.push(part);
 				}
 			}
 		} else if ((match = line.match(/^Stored in the chest: (.+)$/)) !== null) {
@@ -514,7 +522,7 @@ function nameChoices(
 			? `talk to ${name.toLowerCase()}`
 			: verb === "ask"
 				? name.toLowerCase()
-				: `${verb} ${name.toLowerCase()}`,
+				: `${verb} ${stripCount(name).toLowerCase()}`,
 	}));
 }
 
@@ -594,13 +602,13 @@ export function deriveChoices(input: PlanInput, scene: SceneKind): Record<Contex
 				(item.kind === "potion" && item.potionType == null &&
 					/health|healing/i.test(item.name))) {
 				const entry = counts.get(item.name) ?? { detail: item.detail, count: 0 };
-				entry.count++;
+				entry.count += item.count ?? 1;
 				counts.set(item.name, entry);
 			}
 		}
 		for (const [name, entry] of counts) {
 			derived.heal.push({
-				label: entry.count > 1 ? `${name} \u00d7${entry.count}` : name,
+				label: entry.count > 1 ? `${name} x${entry.count}` : name,
 				detail: entry.detail,
 				command: `heal ${name.toLowerCase()}`,
 			});
@@ -682,19 +690,19 @@ export function deriveChoices(input: PlanInput, scene: SceneKind): Record<Contex
 		for (const item of ordered) {
 			if (item.kind === "potion") {
 				choices.push({
-					label: item.name,
+					label: item.displayName ?? item.name,
 					detail: item.detail === "" ? "drink" : item.detail,
 					command: `use ${item.name.toLowerCase()}`,
 				});
 			} else if (feature !== null && feature !== "chest") {
 				choices.push({
-					label: `${item.name} on ${feature}`,
+					label: `${item.displayName ?? item.name} on ${feature}`,
 					detail: item.detail === "" ? undefined : item.detail,
 					command: `use ${item.name.toLowerCase()} on ${feature}`,
 				});
 			} else {
 				choices.push({
-					label: item.name,
+					label: item.displayName ?? item.name,
 					detail: item.detail === "" ? undefined : item.detail,
 					command: `use ${item.name.toLowerCase()}`,
 				});
@@ -742,7 +750,7 @@ export function deriveChoices(input: PlanInput, scene: SceneKind): Record<Contex
 			}
 			for (const potion of potions) {
 				choices.push({
-					label: potion.name,
+					label: potion.displayName ?? potion.name,
 					detail: potion.detail === "" ? undefined : potion.detail,
 					// The engine gives the weakest health potion for
 					// any "give ..." argument; keep the exact verb.
@@ -757,7 +765,7 @@ export function deriveChoices(input: PlanInput, scene: SceneKind): Record<Contex
 	// snapshot/screen fallbacks cover a bare verb with no rows.
 	derived.store = clickableChoices("store", clickable);
 	if (derived.store.length === 0 && actions.includes("store")) {
-		derived.store = nameChoices("store", (snapshot?.pack ?? []).map((i) => i.name));
+		derived.store = nameChoices("store", (snapshot?.pack ?? []).map((i) => i.displayName ?? i.name));
 	}
 	derived.retrieve = clickableChoices("retrieve", clickable);
 	if (derived.retrieve.length === 0 && actions.includes("retrieve")) {
@@ -769,7 +777,7 @@ export function deriveChoices(input: PlanInput, scene: SceneKind): Record<Contex
 	}
 	derived.sell = clickableChoices("sell", clickable);
 	if (derived.sell.length === 0 && actions.includes("sell")) {
-		derived.sell = nameChoices("sell", (snapshot?.pack ?? []).map((i) => i.name));
+		derived.sell = nameChoices("sell", (snapshot?.pack ?? []).map((i) => i.displayName ?? i.name));
 	}
 
 	// Engine context wins per verb when present. Clickable rows

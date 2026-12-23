@@ -37,13 +37,27 @@ export class MapView {
     }
   }
 
-  /** Town map: visited tiles only, landmarks labeled. */
+  /**
+   * Town map: visited tiles only, landmarks labeled. Rooftops
+   * share their building's cell: a visited roof adds an "up"
+   * exit and a ^ to the building icon, and standing on a roof
+   * makes that cell current, labeled "<building> -- Rooftop".
+   */
   static town(townName: string, visitedTileIds: string[],
     currentTileId: string): MapState {
     const cells: MapCell[] = [];
+    const currentTile = TownMap.byId(currentTileId);
+    const currentBuilding = TownMap.buildingFor(currentTile);
     for (const tile of TownMap.TILES) {
-      const current = tile.id === currentTileId;
-      if (!current && !visitedTileIds.includes(tile.id)) {
+      if (TownMap.isRoof(tile)) {
+        continue; // folded into the building cell below
+      }
+      const roof = TownMap.roofFor(tile);
+      const onRoof = currentBuilding === tile;
+      const roofKnown = roof != null
+        && (visitedTileIds.includes(roof.id) || onRoof);
+      const current = tile.id === currentTileId || onRoof;
+      if (!current && !visitedTileIds.includes(tile.id) && !roofKnown) {
         continue;
       }
       const exits: string[] = [];
@@ -55,9 +69,14 @@ export class MapView {
       if (tile === TownMap.INN && visitedTileIds.includes(TownMap.INN_ROOM.id)) {
         exits.unshift(Direction.NORTH.label);
       }
+      if (roofKnown) {
+        exits.push(onRoof ? "down" : "up");
+      }
       cells.push({
-        x: tile.x, y: tile.y, label: tile.name,
-        icon: MapView.townIcon(tile.id), current, kind: tile.id, exits,
+        x: tile.x, y: tile.y,
+        label: onRoof && roof != null ? roof.name : tile.name,
+        icon: MapView.townIcon(tile.id) + (roofKnown ? "^" : ""),
+        current, kind: onRoof ? "rooftop" : tile.id, exits,
       });
     }
     return { kind: "town", title: townName, cells };
@@ -151,6 +170,9 @@ export class MapView {
       out += "\n  " + row.join("").replace(/\s+$/, "");
     }
     const legend: string[] = ["@ you"];
+    if (state.cells.some((cell) => (cell.icon ?? "").includes("^"))) {
+      legend.push("^ rooftop (climb up)");
+    }
     for (const cell of state.cells) {
       if (cell.label != null && cell.icon != null && cell.icon !== ".") {
         const entry = cell.icon + " " + cell.label;

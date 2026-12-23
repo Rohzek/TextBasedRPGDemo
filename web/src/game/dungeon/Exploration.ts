@@ -26,6 +26,7 @@ import { Gear } from "../items/Gear.js";
 import { Item } from "../items/Item.js";
 import { ItemPotion } from "../items/ItemPotion.js";
 import { Items } from "../items/Items.js";
+import { groupItems, groupNames, itemListText, nameListText } from "../items/ItemGroups.js";
 import { Weapon } from "../items/Weapon.js";
 import { Spells } from "../magic/Spells.js";
 import { Dialogue, Topic, Tone } from "../npc/Dialogue.js";
@@ -67,6 +68,14 @@ export class Exploration {
   /** Direction the player entered the current room from (way back). */
   private enteredFromField: Direction | null;
   /**
+   * The run is committed once you leave the floor-1 entrance
+   * room for the dungeon proper: the door slams then, and only
+   * then. Before that, back/leave in the entrance room returns
+   * to town and discards the run. Returning to the entrance
+   * mid-run (Skye's blanket) never un-commits it.
+   */
+  private committedField: boolean;
+  /**
    * The persistent town, for quests and Skye at the entrance.
    * Null in isolated tests: quest/Skye hooks simply stay quiet.
    */
@@ -80,6 +89,7 @@ export class Exploration {
     previousRoomId: number = dungeon.startId,
     bossDefeated = false,
     enteredFrom: Direction | null = null,
+    committed = false,
   ) {
     this.io = io;
     this.character = character;
@@ -88,6 +98,18 @@ export class Exploration {
     this.previousRoomId = previousRoomId;
     this.bossDefeatedField = bossDefeated;
     this.enteredFromField = enteredFrom;
+    // Deeper floors are committed by definition.
+    this.committedField = committed || dungeon.floor > 1;
+  }
+
+  committed(): boolean {
+    return this.committedField;
+  }
+
+  /** Floor-1 entrance, not yet committed: back/leave exits to town. */
+  private canBackOut(room: Room): boolean {
+    return !this.committedField && this.dungeonField.floor === 1
+      && room.kind === Room.Kind.START;
   }
 
   enteredFrom(): Direction | null {
@@ -169,6 +191,7 @@ export class Exploration {
       this.previousRoomId,
       this.bossDefeatedField,
       this.enteredFromField,
+      this.committedField,
     ).write();
   }
 
@@ -188,7 +211,10 @@ export class Exploration {
         actions.push(direction.label);
       }
     }
-    if (this.enteredFromField != null && room.exits.has(this.enteredFromField)) {
+    if (this.canBackOut(room)) {
+      actions.push("back");
+      actions.push("leave");
+    } else if (this.enteredFromField != null && room.exits.has(this.enteredFromField)) {
       actions.push("back");
     }
     actions.push("look around");
@@ -429,9 +455,13 @@ export class Exploration {
         return this.goBack(room);
       case CommandParser.Type.LEAVE:
         // "leave" banks loot only in the defeated boss's chamber
-        // (and at the descend/leave prompt). In free exploration
+        // (and at the descend/leave prompt). In the uncommitted
+        // entrance room it backs out to town. In free exploration
         // it is a back shortcut -- including leaving a wounded
         // NPC be, which is just walking back the way you came.
+        if (this.canBackOut(room)) {
+          return this.backOut();
+        }
         if (this.bossDefeatedField && room.kind === Room.Kind.BOSS) {
           return this.leave(room);
         }
@@ -494,9 +524,10 @@ export class Exploration {
       choices.push({ kind: "npc", label: room.npcName as string,
         command: "talk", detail: room.npcKind ?? undefined });
     }
-    for (const item of room.lootItems) {
-      choices.push({ kind: "item", label: item,
-        command: "take " + item.toLowerCase(), detail: "lying in the open" });
+    for (const group of groupNames(room.lootItems)) {
+      choices.push({ kind: "item", label: group.label,
+        command: "take " + group.name.toLowerCase(),
+        detail: "lying in the open" });
     }
     if (!room.lootCoins.isEmpty()) {
       choices.push({ kind: "item", label: "coins", command: "take coins",
@@ -506,44 +537,40 @@ export class Exploration {
       choices.push({ kind: "spell", label: spell,
         command: "cast " + spell.toLowerCase() });
     }
-    // Clickable use rows for carried gear (typed: use <item>).
-    const seenGear = new Set<string>();
-    for (const item of this.character.inventory.items) {
+    // Clickable use rows for carried gear (typed: use <item>),
+    // one row per identical stack (charges distinct).
+    for (const group of groupItems(this.character.inventory.items)) {
+      const item = group.item;
       const def = Gear.def(item.name);
-      if (def == null || def.kind === "weapon" || seenGear.has(item.name)) {
+      if (item instanceof ItemPotion) {
+        choices.push({ kind: "item", label: "Use " + group.label,
+          command: "use " + item.name.toLowerCase(),
+          detail: (item.type === ItemPotion.PotionType.HEALTH_POTION
+            ? "heals " : "restores ") + item.level.getValue() });
         continue;
       }
-      seenGear.add(item.name);
-      const count = this.character.inventory.items
-        .filter((other) => other.name === item.name).length;
+      if (def == null || def.kind === "weapon") {
+        continue;
+      }
       choices.push({ kind: "item",
-        label: "Use " + Gear.displayName(item)
-          + (count > 1 ? " \u00d7" + count : ""),
+        label: "Use " + group.label,
         command: Gear.isThrowable(item) && room.hasLiveEnemy()
           ? "throw " + item.name.toLowerCase()
           : "use " + item.name.toLowerCase(),
         detail: def.detail });
     }
-    for (const item of this.character.inventory.items) {
-      if (item instanceof ItemPotion) {
-        choices.push({ kind: "item", label: "Use " + item.name,
-          command: "use " + item.name.toLowerCase(),
-          detail: (item.type === ItemPotion.PotionType.HEALTH_POTION
-            ? "heals " : "restores ") + item.level.getValue() });
-        break;
-      }
-    }
     if (this.skyeHere(room) && this.townField != null) {
       choices.push({ kind: "npc", label: TownNpc.SKYE.fullName(),
         command: "talk to skye",
         detail: Town.opinionLabel(this.townField.opinion(TownNpc.SKYE)) });
-      for (const name of this.townField.skyeStock) {
+      for (const [name, count] of this.townField.skyeStockGrouped()) {
         const item = Items.byName(name);
         if (item != null) {
           const price = this.townField.skyeEffectivePriceCopper(item);
           const afford =
             this.character.inventory.coins().totalCopper() >= price;
-          choices.push({ kind: "buyback", label: item.name,
+          choices.push({ kind: "buyback",
+            label: item.name + (count > 1 ? " x" + count : ""),
             command: "buy " + item.name.toLowerCase(),
             detail: (price === 0 ? "FREE" : Money.describeCopper(price)),
             disabled: !afford,
@@ -650,9 +677,18 @@ export class Exploration {
     if (this.skyeHere(room) && this.townField != null) {
       await Typewriter.Type("Skye the Recovery Broker is here by the stairs, blanket "
         + "spread" + (this.townField.skyeStock.length === 0 ? " and bare."
-            : ": " + this.townField.skyeStock.join(", ") + ".")
+            : ": " + this.townField.skyeStockSummary() + ".")
         + " Returning here to talk or buy does not end the run. "
         + "('talk to Skye', 'buy <item>')", Style.NPC);
+    }
+    if (room.kind === Room.Kind.START && this.dungeonField.floor === 1) {
+      await Typewriter.Type(this.canBackOut(room)
+        ? "The stairs up are still open behind you. 'back' or 'leave' "
+          + "returns to town and discards this run; step deeper and the "
+          + "entrance door slams shut -- then only the boss lets you out."
+        : "The entrance door is sealed behind you. Skye keeps this room; "
+          + "leaving the dungeon still means beating the boss.",
+        Style.WARNING);
     }
     if (room.lit) {
       await Typewriter.Type("Your light fills this room; every corner is accounted for.",
@@ -670,7 +706,8 @@ export class Exploration {
         + "or Mousey can cure it.", Style.WARNING);
     }
     if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()) {
-      const visible: string[] = [...room.lootItems];
+      const visible: string[] = groupNames(room.lootItems)
+        .map((group) => group.label);
       if (!room.lootCoins.isEmpty()) {
         visible.push(room.lootCoins.describe() + " in loose coins");
       }
@@ -845,12 +882,13 @@ export class Exploration {
         ),
       );
     }
-    for (const item of room.lootItems) {
+    for (const group of groupNames(room.lootItems)) {
       targets.push(
         new Examine.Target(
-          item,
+          group.name,
           ["loot"],
-          item + ", lying in the open. 'take " + item.toLowerCase() + "'.",
+          group.label + ", lying in the open. 'take "
+            + group.name.toLowerCase() + "' for one.",
         ),
       );
     }
@@ -966,7 +1004,10 @@ export class Exploration {
       }
     }
     actions.push("walk " + exits.join("/"));
-    if (this.enteredFromField != null && room.exits.has(this.enteredFromField)) {
+    if (this.canBackOut(room)) {
+      actions.push("back (to town)");
+      actions.push("leave (to town)");
+    } else if (this.enteredFromField != null && room.exits.has(this.enteredFromField)) {
       actions.push("back");
     }
     if (this.bossDefeatedField && room.kind === Room.Kind.BOSS) {
@@ -1050,7 +1091,9 @@ export class Exploration {
     await Typewriter.Type("  search                 hunt for hidden loot or secrets");
     await Typewriter.Type("  walk north (or n)      move; go/move and bare directions work too");
     await Typewriter.Type("  back / go back         return the way you came (leave works too,");
-    await Typewriter.Type("                         except in the boss chamber, where it banks loot)");
+    await Typewriter.Type("                         except in the boss chamber, where it banks loot;");
+    await Typewriter.Type("                         in the entrance room before you commit,");
+    await Typewriter.Type("                         back/leave returns to town instead)");
     await Typewriter.Type("  take <item>            pick up visible loot (take all works)");
     await Typewriter.Type("  use <item>             drink a potion, eat food, light a torch, etc.");
     await Typewriter.Type("  rest / mark / throw <item>  bedroll rest (once per run), chalk-mark, throw a vial");
@@ -1068,11 +1111,12 @@ export class Exploration {
     await Typewriter.Type("  descend / leave        after the boss: go deeper, or bank your loot");
     await Typewriter.Type("  quests / journal       bounty-board quest log (accept at the town gate)");
     await Typewriter.Type("  buy <item>             at the entrance room, buy back from Skye");
-    await Typewriter.Type("  map                    discovered rooms only ('map off' hides the panel)");
+    await Typewriter.Type("  map                    discovered rooms only ('map off' swaps in your paper sheet)");
     await Typewriter.Type("  save / quit            save the run and stop; resume later");
     await Typewriter.Type("  settings               text speed, dynamic text, units, color");
     await Typewriter.Type("                         (known rooms describe faster; 'dynamic off' stops that)");
-    await Typewriter.Type("\nDeath is permanent. Leaving is only possible after the boss.");
+    await Typewriter.Type("\nDeath is permanent. Once you leave the entrance room,");
+    await Typewriter.Type("the door slams and leaving means beating the boss.");
   }
 
   // ------------------------------------------------------------------
@@ -1093,9 +1137,20 @@ export class Exploration {
       await Typewriter.Type("There's no exit to the " + direction.label + ".", Style.WARNING);
       return null;
     }
+    const committing = this.canBackOut(this.current());
     this.previousRoomId = this.currentRoomId;
     this.currentRoomId = next.id;
     this.enteredFromField = direction.opposite();
+    if (committing) {
+      // Leaving the entrance room commits the run: only now
+      // does the door slam.
+      this.committedField = true;
+      await Typewriter.Type(
+        "Behind you, the entrance door slams shut and seals. "
+        + "The only way out now is through the boss. Death is permanent.",
+        Style.WARNING,
+      );
+    }
     const firstVisit = !next.visited;
     next.visited = true;
     if (this.character.poisoned) {
@@ -1125,20 +1180,42 @@ export class Exploration {
    * way back. Counts as a normal move.
    */
   private async goBack(room: Room): Promise<Exploration.Result | null> {
+    if (this.canBackOut(room)) {
+      return this.backOut();
+    }
     if (
       this.enteredFromField == null ||
       !room.exits.has(this.enteredFromField) ||
       this.dungeonField.neighbor(room, this.enteredFromField) == null
     ) {
       await Typewriter.Type(
-        "There's no way back from here -- this is where you came in. Exits: " +
-          this.exitLabels(room) +
-          ".",
+        room.kind === Room.Kind.START && this.committedField
+          ? "The entrance door is sealed. Skye's blanket is here, but "
+            + "the way out is through the boss."
+          : "There's no way back from here -- this is where you came in. Exits: " +
+            this.exitLabels(room) +
+            ".",
         Style.WARNING,
       );
       return null;
     }
     return this.walk(this.enteredFromField.label);
+  }
+
+  /**
+   * Back out of the uncommitted entrance room: return to town,
+   * run discarded by the caller (no restock tick, no loot
+   * banking -- nothing was risked yet). Once committed, this
+   * is unreachable: returning to the entrance mid-run finds
+   * Skye, and leaving again means the boss.
+   */
+  private async backOut(): Promise<Exploration.Result> {
+    await Typewriter.Type(
+      "You climb back up the stairs into daylight, uncommitted. "
+      + "The dungeon keeps its secrets; the town keeps you.",
+      Style.EXIT,
+    );
+    return Exploration.Result.BACKED_OUT;
   }
 
   private exitLabels(room: Room): string {
@@ -1360,6 +1437,7 @@ export class Exploration {
     this.previousRoomId = this.dungeonField.startId;
     this.enteredFromField = null;
     this.bossDefeatedField = false;
+    this.committedField = true;
     this.character.deepestFloor = Math.max(this.character.deepestFloor, nextFloor);
     this.current().visited = true;
     if (this.townField != null) {
@@ -1437,7 +1515,9 @@ export class Exploration {
       await Typewriter.Type(
         "You search the room but find nothing. (Something might still be here...)",
       );
-    } else if (Rng.nextInt(100) < 15) {
+    } else if (!this.canBackOut(room) && Rng.nextInt(100) < 15) {
+      // (No coin finds in the uncommitted entrance: backing out
+      // and re-entering must not farm the cracks.)
       const foundCoins = new Coins(
         10 + Rng.nextInt(40),
         Rng.nextInt(5 * this.dungeonField.floor),
@@ -1457,7 +1537,8 @@ export class Exploration {
   }
 
   private async revealHidden(room: Room, intro: string): Promise<void> {
-    const found: string[] = [...room.hiddenItems];
+    const found: string[] = groupNames(room.hiddenItems)
+      .map((group) => group.label);
     room.lootItems.push(...room.hiddenItems);
     room.hiddenItems.length = 0;
     if (!room.hiddenCoins.isEmpty()) {
@@ -1479,8 +1560,10 @@ export class Exploration {
         const item = Items.byName(itemName);
         if (item != null) {
           this.character.inventory.items.push(item.copy());
-          await Typewriter.Type("Taken: " + item.name, Style.ITEM);
         }
+      }
+      for (const group of groupNames(room.lootItems)) {
+        await Typewriter.Type("Taken: " + group.label, Style.ITEM);
       }
       room.lootItems.length = 0;
       if (!room.lootCoins.isEmpty()) {
@@ -1519,7 +1602,7 @@ export class Exploration {
         );
       } else {
         await Typewriter.Type(
-          'You don\'t see "' + argument + '" here. Visible: ' + room.lootItems.join(", ") + ".",
+          'You don\'t see "' + argument + '" here. Visible: ' + nameListText(room.lootItems) + ".",
           Style.WARNING,
         );
       }
@@ -3395,7 +3478,8 @@ export class Exploration {
   private async buySkyeItem(wanted: string): Promise<void> {
     const town = this.townField as Town;
     const stock: Item[] = [];
-    for (const name of town.skyeStock) {
+    // Numbered as the grouped blanket listing shows them.
+    for (const name of town.skyeStockGrouped().keys()) {
       const item = Items.byName(name);
       if (item != null) {
         stock.push(item);
@@ -3443,11 +3527,14 @@ export class Exploration {
           + "somebody delves again, " + this.character.name + ".\"",
           Style.WARNING);
       } else {
-        for (let i = 0; i < town.skyeStock.length; i++) {
-          const item = Items.byName(town.skyeStock[i]);
+        let listing = 0;
+        for (const [name, count] of town.skyeStockGrouped()) {
+          const item = Items.byName(name);
           if (item != null) {
-            await Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name + " -- "
-              + (town.skyeEffectivePriceCopper(item) === 0 ? "FREE" : Money.describeCopper(town.skyePriceCopper(item))), Style.PRICE);
+            listing++;
+            await Typewriter.TypeInstant("  " + listing + ". " + item.name
+              + (count > 1 ? " x" + count : "") + " -- "
+              + (town.skyeEffectivePriceCopper(item) === 0 ? "FREE" : Money.describeCopper(town.skyePriceCopper(item)) + " each"), Style.PRICE);
           }
         }
       }
@@ -3456,14 +3543,15 @@ export class Exploration {
       }
       this.io.setActions?.(["talk", "leave"]);
       const purseCopper = this.character.inventory.coins().totalCopper();
-      const buyItems = town.skyeStock
-        .map((name) => Items.byName(name))
-        .filter((item): item is Item => item != null)
-        .map((item) => {
+      const buyItems = [...town.skyeStockGrouped().entries()]
+        .map(([name, count]) => ({ item: Items.byName(name), count }))
+        .filter((entry): entry is { item: Item; count: number } =>
+          entry.item != null)
+        .map(({ item, count }) => {
           const price = town.skyeEffectivePriceCopper(item);
           return {
-            label: "Buy " + item.name,
-            detail: (price === 0 ? "FREE" : Money.describeCopper(price)),
+            label: "Buy " + item.name + (count > 1 ? " x" + count : ""),
+            detail: (price === 0 ? "FREE" : Money.describeCopper(price) + " each"),
             command: "buy " + item.name.toLowerCase(),
             disabled: purseCopper < price,
             disabledReason: purseCopper < price
@@ -3833,7 +3921,7 @@ export class Exploration {
       "Pack: " +
         (character.inventory.items.length === 0
           ? "empty"
-          : character.inventory.items.map((item) => Gear.displayName(item)).join(", ")),
+          : itemListText(character.inventory.items)),
       Style.ITEM,
     );
   }
@@ -3854,11 +3942,7 @@ export class Exploration {
   }
 
   private static joinNames(items: Item[]): string {
-    const names: string[] = [];
-    for (const item of items) {
-      names.push(item.name);
-    }
-    return names.join(", ");
+    return itemListText(items);
   }
 
   /**
@@ -3880,12 +3964,23 @@ export class Exploration {
         }
         this.io.setActions?.(["back"]);
         const gearItems: { label: string; detail: string; command: string }[] = [];
-        for (const item of this.character.inventory.items) {
-          gearItems.push({
-            label: "Equip " + item.name,
-            detail: "in your pack",
-            command: "equip " + item.name.toLowerCase(),
-          });
+        for (const group of groupItems(this.character.inventory.items)) {
+          const item = group.item;
+          const def = Gear.def(item.name);
+          if (def != null || item instanceof ItemPotion) {
+            gearItems.push({
+              label: (def != null && def.kind === "food" ? "Eat " : "Use ")
+                + group.label,
+              detail: def == null ? "potion" : def.detail,
+              command: "use " + item.name.toLowerCase(),
+            });
+          } else {
+            gearItems.push({
+              label: "Equip " + group.label,
+              detail: "in your pack",
+              command: "equip " + item.name.toLowerCase(),
+            });
+          }
         }
         for (const item of this.character.inventory.equipped()) {
           gearItems.push({
@@ -3905,7 +4000,14 @@ export class Exploration {
           this.autosave();
           return;
         }
-        if (text.startsWith("equip ")) {
+        if (text.startsWith("use ") || text.startsWith("eat")
+            || text.startsWith("drink ")) {
+          const result = await this.use(this.current(),
+            CommandParser.parse(text));
+          if (result != null) {
+            return;
+          }
+        } else if (text.startsWith("equip ")) {
           await this.equip(text.substring(6).trim());
         } else if (text.startsWith("unequip ")) {
           await Typewriter.Type(
@@ -3966,5 +4068,10 @@ export namespace Exploration {
     DIED = "DIED",
     /** Save-and-quit (or EOF); run save is current. */
     QUIT_SAVED = "QUIT_SAVED",
+    /**
+     * Backed out of the uncommitted floor-1 entrance room:
+     * caller discards the run, no restock tick, back to town.
+     */
+    BACKED_OUT = "BACKED_OUT",
   }
 }

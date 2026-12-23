@@ -7,6 +7,7 @@ import type { Item } from "./items/Item.js";
 import { ItemPotion } from "./items/ItemPotion.js";
 import { Shield } from "./items/Shield.js";
 import { Weapon } from "./items/Weapon.js";
+import { groupItems } from "./items/ItemGroups.js";
 import { Spells } from "./magic/Spells.js";
 
 /**
@@ -104,7 +105,11 @@ export interface CharacterSnapshot
 		/** Worn armor pieces; each carries its slot. */
 		armor: ItemSnapshot[];
 	};
-	/** Backpack contents, in pack order. Equipped gear is not repeated here. */
+	/**
+	 * Backpack contents condensed into identical stacks
+	 * ("Name x#", charges distinct), first-seen order.
+	 * Equipped gear is not repeated here.
+	 */
 	pack: ItemSnapshot[];
 	knownSpells: SpellSnapshot[];
 	/** One-line proficiency/feature summary, as on the typed sheet. */
@@ -137,6 +142,12 @@ export interface AbilitySnapshot
 export interface ItemSnapshot
 {
 	name: string;
+	/** Stack size in the pack (1 for equipped / singletons). */
+	count: number;
+	/** Remaining charges, or null for non-charge items. */
+	charges: number | null;
+	/** Display label: "Name", "Name x3", "Name (4 charges) x2". */
+	displayName: string;
 	kind: "weapon" | "armor" | "shield" | "potion" | "item";
 	/** Armor slot ("HEAD".."FEET") for armor; null otherwise. */
 	slot: string | null;
@@ -269,9 +280,10 @@ export function characterSnapshot(character: Character): CharacterSnapshot
 		equipped: {
 			mainHand: handSnapshot(character.inventory.main_hand),
 			offHand: handSnapshot(character.inventory.off_hand),
-			armor: character.inventory.armor.map(itemSnapshot),
+			armor: character.inventory.armor.map((piece) => itemSnapshot(piece)),
 		},
-		pack: character.inventory.items.map(itemSnapshot),
+		pack: groupItems(character.inventory.items).map((group) =>
+			itemSnapshot(group.item, group.count, group.label)),
 		knownSpells: character.knownSpells.map(spellSnapshot),
 		classInfo: Proficiencies.describe(character.className()),
 		classDescription: characterClass == null ? ""
@@ -296,10 +308,13 @@ function handSnapshot(item: Item): ItemSnapshot | null
 	return item.name.length === 0 ? null : itemSnapshot(item);
 }
 
-function itemSnapshot(item: Item): ItemSnapshot
+function itemSnapshot(item: Item, count = 1, label?: string): ItemSnapshot
 {
 	const snapshot: ItemSnapshot = {
 		name: item.name,
+		count,
+		charges: item.charges ?? null,
+		displayName: label ?? item.name,
 		kind: "item",
 		slot: null,
 		valueGold: item.value,

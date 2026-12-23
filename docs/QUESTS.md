@@ -130,9 +130,16 @@ shows pronouns).
 - The town gate tile, blanket stall by the stairs.
 - **The dungeon entrance/start room of every floor.** Returning
   there mid-run to talk, buy, or turn in Skye's quest does **not**
-  end the run. (Chosen over making the gate reachable from the
-  start room: the run's "only way out is through the boss" rule
-  stays intact.)
+  end the run. The floor-1 entrance starts **uncommitted**:
+  `back`/`leave` there returns to town and discards the run (no
+  restock tick; anything bought from Skye stays bought). The
+  door-slams text plays only when you leave the entrance room
+  into the dungeon proper -- that step commits the run. Coming
+  back to the entrance mid-run, Skye is still there, but the
+  door is sealed: `back`/`leave` no longer exits, and leaving
+  again means beating the boss, as before. The committed flag
+  persists in the run save; older run saves infer it (committed
+  unless still standing in the untouched entrance).
 - Full conversation in both places (same topics/follow-ups/capped
   opinion as town), `buyback` / `buy <item>` / `buy <number>`,
   `examine Skye` sheet, steal/attack/defuse/flee with persistent
@@ -273,3 +280,27 @@ returns the posting, cat un-carried, for the next character.
 Canonical pronouns, for every writer after us: Rose, Ali, Mousey,
 and Erika are she/her; Elior and Lamp are he/him; Skye is
 they/them. They live as fields on the NPC definitions.
+
+### Cat clues and rooftops
+
+The missing cat can hide on, and flee to, any of the five
+climbable rooftops (never the church). Three clue sources
+narrow the quest journal (`last sign: ...`) from region, to
+area, to exact tile; each source narrows once, and a failed
+coax that sends the cat fleeing caps knowledge back to region
+level and lets every source be asked/searched again:
+
+- `search` for pawprints: fresh (area-level) on or beside the
+  hiding tile, faint (region-level) in the right region. In
+  the alley, far-trail prints are Major's -- the named decoy,
+  not the quest cat.
+- Asking any NPC (`ask Rose about the cat`, `talk to Lamp
+  about the cat`, ...): whoever is near the hiding place knows
+  area-level; Lamp knows area-level for a rooftop cat from
+  street level; anyone else gives region-level. Naming someone
+  who is not here says so rather than ventriloquizing a
+  bystander. When Major and the quest cat share a tile, the
+  tile text says they are pointedly not the same cat.
+
+Clue level/sources/last clue persist with the quest in the
+town save (v7 fields, defaulted on migration).

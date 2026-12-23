@@ -96,6 +96,11 @@ export class Descriptions {
 		"inn": ["The inn's porch boards are worn smooth in the exact shape of people deciding whether to stay another night.", "A row of hooks by the inn door holds cloaks, hats, and one sword nobody has claimed in years.", "The guest book's ribbon marker has been moved so often its silk is worn to thread.", "Stew steam fogs the inn windows from inside, writing and erasing the common room all evening."],
 		"spell-shop": ["The spell shop's upper windows glow at odd hours in colors that have no business being candlelight.", "Runes are chalked on the spell shop step, refreshed often enough that the chalk never quite fades.", "Scroll tubes in the window are labeled by school and, in smaller script, by trouble.", "A smell of ozone and old paper leaks under the door like the shop is thinking aloud."],
 		"church": ["The church bell rope is frayed where hands have pulled it for weddings, warnings, and one memorable flood.", "Stained glass throws colored light across the church steps, moving slow as the day.", "The donation box is worn bright at the slot, generosity's small, repeated friction.", "Candle stubs in the window niche stand at heights that measure a hundred private hopes."],
+		"shop-roof": ["Pigeons hold parliament on Rose's ridge, adjourning only for thrown crumbs and approaching boots.", "A weather vane over the shop points at the dungeon more often than chance allows."],
+		"inn-roof": ["Chimney smoke rises past the inn roof in a column you could follow home from anywhere.", "Smooth pebbles line the inn ridge smallest to largest, a tiny staircase for birds."],
+		"bank-roof": ["Every bank roof slab is numbered in faded paint, because Elior accounts for roofs too.", "A pigeon nest in the one unnumbered corner is lined with ledger ribbon."],
+		"spell-shop-roof": ["Chalk runes ring Ali's chimney, refreshed often enough that the chalk never fades.", "The book-shaped weather vane turns pages in the wind, reading the sky."],
+		"market-roof": ["Canvas awnings drum underfoot, holding rainwater in bright pockets between market days.", "Price tags from seasons past flutter from the stall frames, still advertising peaches."],
 		"inn-room": ["The room's floorboards creak in a pattern you could learn like a song, if you stayed long enough.", "Someone has scratched a tiny map of the town into the windowsill, gate and all.", "The chest's lid bears ring-marks from cups set down by travelers planning tomorrow.", "Through the floor comes the common room's murmur, muffled into something almost like weather."]
 	};
 	/** Short place-specific detail for the concise tier. */
@@ -113,6 +118,11 @@ export class Descriptions {
 		"inn": ["Warmth and stew-smell spill from the inn door in equal measure.", "The inn sign says INN, as if daring the street to argue."],
 		"spell-shop": ["The spell shop hums at a pitch you feel in your teeth.", "Ozone and old paper: learning has a smell, and this is it."],
 		"church": ["Candlelight and sweeping: the church keeps its own hours.", "The church steps are worn by weddings, warnings, and worry."],
+		"shop-roof": ["Warm shingles, chimney smoke, and the whole street below.", "The pigeons own this ridge and are letting you visit."],
+		"inn-roof": ["The common room murmurs through the shingles below you.", "North Street unrolls below, flower boxes and all."],
+		"bank-roof": ["Flat stone, iron railings, and a view of the dungeon stairs.", "Birds do not respect ledgers, whatever Elior says."],
+		"spell-shop-roof": ["The roof hums faintly, and ozone tickles your nose.", "Runes ring the chimney in Ali's precise hand."],
+		"market-roof": ["Canvas drum-tight under your boots, square laid out below.", "Between market days, the awnings dream of crowds."],
 		"inn-room": ["Your room holds its quiet the way the chest holds your things.", "Downstairs murmurs; up here, the lock clicks and the day lets go."]
 	};
 	private static readonly TOWN_CLOSING: string[] = [

@@ -73,7 +73,10 @@ export type { ClickableItem, MapCell, MapState };
  *   lines, and typewriter underneath are untouched, and closing
  *   (X / Esc / backdrop) returns to exactly that prompt. On the
  *   equip screen the engine's setInventoryPanel swaps the map panel
- *   for the paper cut-out panel; the map returns on leaving.
+ *   for the paper cut-out panel; the map returns on leaving. Hiding
+ *   the map (Hide map toggle / "map off", persisted show_map) puts
+ *   that same tiny paper sheet in the map's slot full-time, with a
+ *   Show map toggle to swap back instantly; typed "map" peeks.
  * - Button/clickable taps are accepted only while a read is pending
  *   and only once per prompt: after a submit, further taps are
  *   ignored until the next readLine(), so a double-tap cannot buy
@@ -244,7 +247,12 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	private sheetOverlay: HTMLElement | null = null;
 	/** Element to refocus when the sheet modal closes. */
 	private sheetReturnFocus: HTMLElement | null = null;
-	private mapCollapsed: boolean;
+	/**
+	 * One-off map peek: the engine emitted a map while show_map
+	 * is off (typed "map"), so show it until the next scene
+	 * re-emits per the setting and the paper sheet returns.
+	 */
+	private mapPeek = false;
 	/** Resolver for the readLine() currently waiting, if any. */
 	private pendingRead: ((line: string | null) => void) | null = null;
 	/** Whether the pending read is a "Press Enter" pause. */
@@ -272,7 +280,6 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 			ensurePanel("clickable-panel", this.actionsRow, "before");
 		this.mapPanel =
 			elements.mapPanel ?? ensurePanel("map-panel", this.terminal, "after");
-		this.mapCollapsed = initialMapCollapsed();
 		this.sheetButton =
 			elements.sheetButton ?? ensureTopButton("sheet-button", "Sheet", "sheet-button");
 		this.questsButton =
@@ -443,7 +450,20 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	 * away, exactly like it owns when it appears.
 	 */
 	setMap(state: MapState | null): void {
-		this.mapState = state;
+		if (state !== null) {
+			this.mapState = state;
+			// A map emitted while hidden is the typed "map" peek.
+			this.mapPeek = !Settings.showMap;
+		} else if (Settings.showMap) {
+			// Genuine no-map scene (title/creation).
+			this.mapState = null;
+			this.mapPeek = false;
+		} else {
+			// Map hidden by setting: keep the last state so the
+			// Show-map toggle restores it instantly, and end any
+			// one-off peek so the paper sheet takes the slot.
+			this.mapPeek = false;
+		}
 		this.renderMap();
 	}
 
@@ -463,9 +483,9 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		} else if (this.sheetOverlay !== null) {
 			this.renderSheetModal();
 		}
-		if (this.inventoryPanelActive) {
-			this.renderMap();
-		}
+		// Live HP/AC/gear: the paper panel (equip screen, or
+		// full-time while the map is hidden) re-renders in place.
+		this.renderMap();
 	}
 
 	/**
@@ -1343,22 +1363,30 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	private renderMap(): void {
 		const panel = this.mapPanel;
 		panel.textContent = "";
-		if (this.inventoryPanelActive && this.snapshot !== null) {
-			// Equip screen: paper cut-out instead of the map. The
-			// map state/collapsed preference are left alone, so the
-			// map returns untouched when the screen closes.
+		panel.classList.remove("map-collapsed");
+		const sheetInstead = rightPanelMode(Settings.showMap, this.mapPeek,
+			this.inventoryPanelActive, this.snapshot !== null) === "sheet";
+		if (sheetInstead && this.snapshot !== null) {
+			// Paper cut-out instead of the map: on the equip screen,
+			// and full-time in the right column while the player
+			// hides the map (show_map off). Same slot, so desktop
+			// rail / mobile strip / landscape rail layout is the
+			// map's own; the direction pad below never moves.
 			panel.hidden = false;
 			delete panel.dataset.kind;
-			panel.classList.remove("map-collapsed");
 			panel.classList.add("inventory-panel");
+			panel.classList.toggle("sheet-panel", !this.inventoryPanelActive);
 			panel.setAttribute(
 				"aria-label",
 				`Your gear: ${this.snapshot.name}`,
 			);
+			if (!this.inventoryPanelActive) {
+				panel.appendChild(this.mapToggleHeader("Show map", true));
+			}
 			panel.appendChild(buildInventoryPaper(this.snapshot));
 			return;
 		}
-		panel.classList.remove("inventory-panel");
+		panel.classList.remove("inventory-panel", "sheet-panel");
 		const state = this.mapState;
 		if (state === null) {
 			panel.hidden = true;
@@ -1366,34 +1394,8 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		}
 		panel.hidden = false;
 		panel.dataset.kind = state.kind;
-		panel.classList.toggle("map-collapsed", this.mapCollapsed);
 		panel.setAttribute("aria-label", `Map: ${state.title}`);
-
-		const header = document.createElement("div");
-		header.className = "map-header";
-		const title = document.createElement("span");
-		title.className = "map-title";
-		title.textContent = state.title;
-		const toggle = document.createElement("button");
-		toggle.type = "button";
-		toggle.className = "map-toggle";
-		toggle.textContent = this.mapCollapsed ? "Show map" : "Hide map";
-		toggle.setAttribute("aria-expanded", String(!this.mapCollapsed));
-		toggle.setAttribute(
-			"aria-label",
-			`${this.mapCollapsed ? "Show" : "Hide"} map: ${state.title}`,
-		);
-		toggle.addEventListener("click", () => {
-			this.mapCollapsed = !this.mapCollapsed;
-			saveMapCollapsed(this.mapCollapsed);
-			this.renderMap();
-		});
-		header.append(title, toggle);
-		panel.appendChild(header);
-		if (this.mapCollapsed) {
-			return;
-		}
-
+		panel.appendChild(this.mapToggleHeader(state.title, false));
 		panel.appendChild(buildMapGrid(state));
 
 		const current = state.cells.find((cell) => cell.current === true);
@@ -1405,6 +1407,41 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		}
 	}
 
+	/**
+	 * Header row for the right-column panel: map title + Hide map,
+	 * or (paper sheet showing) just Show map. The toggle flips the
+	 * persisted show_map setting and swaps panels instantly; the
+	 * stored map state is kept, so showing restores it as-was.
+	 */
+	private mapToggleHeader(title: string, showingSheet: boolean): HTMLElement {
+		const header = document.createElement("div");
+		header.className = "map-header";
+		if (!showingSheet) {
+			const label = document.createElement("span");
+			label.className = "map-title";
+			label.textContent = title;
+			header.appendChild(label);
+		}
+		const toggle = document.createElement("button");
+		toggle.type = "button";
+		toggle.className = "map-toggle";
+		toggle.textContent = showingSheet ? "Show map" : "Hide map";
+		toggle.setAttribute("aria-expanded", String(!showingSheet));
+		toggle.setAttribute(
+			"aria-label",
+			showingSheet
+				? "Show map instead of character sheet"
+				: `Hide map: ${title} (shows character sheet)`,
+		);
+		toggle.addEventListener("click", () => {
+			Settings.setShowMap(showingSheet ? "on" : "off");
+			this.mapPeek = false;
+			saveMapCollapsed(false);
+			this.renderMap();
+		});
+		header.appendChild(toggle);
+		return header;
+	}
 
 	private focusInput(): void {
 		// On touch devices, focusing pops the keyboard over the buttons;
@@ -1533,23 +1570,19 @@ function ensurePanel(
 	return panel;
 }
 
-function initialMapCollapsed(): boolean {
-	try {
-		const saved = window.localStorage.getItem(MAP_COLLAPSED_PREF_KEY);
-		if (saved === "1") {
-			return true;
-		}
-		if (saved === "0") {
-			return false;
-		}
-	} catch {
-		// Private mode etc.: fall through to the width default.
-	}
-	// No saved choice: open beside the terminal on desktop, a
-	// collapsed strip on phones so it never crowds the text.
-	return window.matchMedia("(max-width: 48rem)").matches;
+/**
+ * What occupies the right column: the map, or the tiny paper
+ * sheet (equip screen always; full-time while the map is hidden,
+ * except a typed-"map" peek). No snapshot = no sheet to show.
+ * Exported for tests.
+ */
+export function rightPanelMode(showMap: boolean, mapPeek: boolean,
+	inventoryPanelActive: boolean, hasSnapshot: boolean): "map" | "sheet" {
+	return hasSnapshot && (inventoryPanelActive || (!showMap && !mapPeek))
+		? "sheet" : "map";
 }
 
+/** Clear the legacy collapsed-map preference (superseded by show_map). */
 function saveMapCollapsed(collapsed: boolean): void {
 	try {
 		window.localStorage.setItem(MAP_COLLAPSED_PREF_KEY, collapsed ? "1" : "0");

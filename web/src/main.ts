@@ -11,6 +11,7 @@ import {
 	shareLinkForSeed,
 } from "./ui/TerminalIO.js";
 import { setSyncStatus, showSyncConflict } from "./ui/SyncUI.js";
+import { initPwaChrome } from "./ui/PwaUI.js";
 import type { SyncStatusTone } from "./ui/SyncUI.js";
 import { AccountSync, wrapSaveStorage } from "./sync/index.js";
 import type { SaveSummary, SyncConflict, SyncState } from "./sync/index.js";
@@ -45,6 +46,7 @@ async function start(): Promise<void> {
 	const io = new TerminalIO();
 	RPGGame.setIO(io);
 
+	initPwaChrome();
 	wireToolbar(seed, sync);
 	window.addEventListener("storage", (event) => {
 		if (event.key === "rohzek.apiKey" || event.key === "rohzek.username") {

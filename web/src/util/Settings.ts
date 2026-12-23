@@ -34,7 +34,8 @@ export class Settings
 	static dynamicText = true;
 	/**
 	 * Discovered-places map panel. On by default -- the map only
-	 * ever shows places already visited. "map off" hides it.
+	 * ever shows places already visited. "map off" swaps the panel for the tiny paper
+   * character sheet, full-time, until shown again.
 	 */
 	static showMap = true;
 

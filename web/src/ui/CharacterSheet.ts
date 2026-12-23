@@ -353,7 +353,7 @@ export function buildSheetPaper(snapshot: CharacterSnapshot): HTMLElement {
 		textLine(
 			snapshot.pack.length === 0
 				? "Pack: empty"
-				: `Pack: ${snapshot.pack.map((item) => item.name).join(", ")}`,
+				: `Pack: ${snapshot.pack.map((item) => item.displayName ?? item.name).join(", ")}`,
 		),
 	);
 	paper.appendChild(purse);

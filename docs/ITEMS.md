@@ -137,7 +137,7 @@ a deliberate, documented default.
 
 ## Rose's restock and the inn menu
 
-- Counters persist in the town save (v6): completed runs and
+- Counters persist in the town save (v7): completed runs and
   genuinely new characters since the last restock. A death counts
   as a completed run; the first-ever character counts as the
   first new face.
@@ -157,3 +157,18 @@ a deliberate, documented default.
 - Loot pools mirror the tiers: floor-tier chest/hidden loot and
   a 30% enemy gear drop (tier 1–2 non-weapons) include the new
   items, so gear is findable as well as buyable.
+
+## Condensed duplicate stacks
+
+Everywhere items are listed -- pack, equip/use rows, Rose's
+sell list, inn storage and pack, loot/take lists, Skye's
+blanket, combat heal/throw rows, the character sheet -- exact
+duplicates condense into one row/button labeled `Name x#`.
+Stacks only merge when all state matches (charges, value,
+weapon/armor/shield/potion stats): a 4-charge and a 2-charge
+Healer's Kit stay separate rows (`Healer's Kit (4 charges) x2`
+vs `Healer's Kit (2 charges)`), and equipped gear is never
+merged into a pack stack. This is presentation only: saves
+still store one entry per physical item, and typed commands
+(`take candle`, `sell dagger`, `store dagger`) still act on
+exactly one.

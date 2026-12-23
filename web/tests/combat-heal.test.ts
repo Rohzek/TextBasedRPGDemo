@@ -69,7 +69,7 @@ test("combat heal context: potions, Lay on Hands, healing spells with slots", as
 	const byCommand = new Map(first.map(c => [c.command, c]));
 	// Potions grouped with heal dice + count; mana potion excluded.
 	assert.equal(byCommand.get("heal lesser potion of healing")?.label,
-		"Lesser Potion of Healing \u00d72");
+		"Lesser Potion of Healing x2");
 	assert.match(byCommand.get("heal lesser potion of healing")?.detail ?? "",
 		/heals 1d4\+1 HP \u00b7 2 owned/);
 	assert.match(byCommand.get("heal greater potion of healing")?.detail ?? "",

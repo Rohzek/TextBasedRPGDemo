@@ -5,6 +5,7 @@ import { Gear } from "./items/Gear.js";
 import type { Item } from "./items/Item.js";
 import { ItemPotion } from "./items/ItemPotion.js";
 import { Items } from "./items/Items.js";
+import { groupItems } from "./items/ItemGroups.js";
 import type { Weapon } from "./items/Weapon.js";
 import { Spells } from "./magic/Spells.js";
 import type { ContextChoice, GameIO } from "../util/GameIO.js";
@@ -348,16 +349,19 @@ export class Combat
 				const named = playerInput.replace(/^(throw|scatter)\s+/, "").trim();
 				if (named === "" || named === "throw")
 				{
-					const options = this.throwableItems()
-						.map(item => item.name.toLowerCase());
+					const throwGroups = groupItems(this.character.inventory.items
+						.filter(item => Gear.isThrowable(item)));
+					const options = throwGroups
+						.map(group => group.label.toLowerCase());
 					await Typewriter.Type(options.length === 0
 						? "\nNothing throwable in your pack."
 						: "\nThrow what? (" + options.join(", ") + ")",
 						Style.COMMAND);
 					if (options.length > 0)
 					{
-						this.io.setActions?.([...options.map(
-							name => "throw " + name), "cancel"]);
+						this.io.setActions?.([...throwGroups.map(
+							group => "throw " + group.item.name.toLowerCase()),
+							"cancel"]);
 						this.io.setClickableItems?.("", null);
 						const pick = await this.io.readLine();
 						if (pick !== null && pick.trim().toLowerCase() !== "cancel"
@@ -776,7 +780,7 @@ export class Combat
 			for (const { potion, count } of owned.values())
 			{
 				choices.push({ kind: "item",
-					label: count > 1 ? potion.name + " \u00d7" + count : potion.name,
+					label: count > 1 ? potion.name + " x" + count : potion.name,
 					command: "heal " + potion.name.toLowerCase(),
 					detail: "heals " + potion.level.getValue() + " HP \u00b7 "
 						+ count + " owned" });
@@ -784,43 +788,41 @@ export class Combat
 			// Food and drink heal less than potions but belong in
 			// the same popup -- eating is a heal choice too.
 			const foodBonus = Gear.foodBonus(this.character.inventory.items);
-			const foods = new Map<string, { item: Item; count: number }>();
-			for (const item of this.character.inventory.items)
+			for (const group of groupItems(this.character.inventory.items))
 			{
-				if (Gear.isFood(item))
+				const item = group.item;
+				const count = group.count;
+				if (!Gear.isFood(item))
 				{
-					const entry = foods.get(item.name) ?? { item, count: 0 };
-					entry.count++;
-					foods.set(item.name, entry);
+					continue;
 				}
-			}
-			for (const { item, count } of foods.values())
-			{
 				const def = Gear.def(item.name) as Gear.Def;
 				choices.push({ kind: "item",
-					label: count > 1 ? item.name + " \u00d7" + count : item.name,
+					label: group.label,
 					command: "heal " + item.name.toLowerCase(),
 					detail: "heals " + def.heal
 						+ (foodBonus > 0 && def.kind === "food"
 							? "+" + foodBonus : "")
 						+ " HP \u00b7 " + count + " owned" });
 			}
-			for (const item of this.character.inventory.items)
+			for (const group of groupItems(this.character.inventory.items))
 			{
-				if (item.name === "Healer's Kit")
+				if (group.item.name === "Healer's Kit")
 				{
 					choices.push({ kind: "item",
-						label: Gear.displayName(item),
+						label: group.label,
 						command: "heal healer's kit",
-						detail: "heals 1d4+1 HP \u00b7 " + (item.charges ?? 0)
-							+ " charges" });
-					break;
+						detail: "heals 1d4+1 HP \u00b7 "
+							+ (group.item.charges ?? 0) + " charges each" });
 				}
 			}
 			if (this.character.poisoned
 				&& Gear.has(this.character.inventory.items, "Antitoxin"))
 			{
-				choices.push({ kind: "item", label: "Antitoxin",
+				const antitoxin = groupItems(this.character.inventory.items)
+					.find((group) => group.item.name === "Antitoxin");
+				choices.push({ kind: "item",
+					label: antitoxin?.label ?? "Antitoxin",
 					command: "heal antitoxin",
 					detail: "cures your poison" });
 			}

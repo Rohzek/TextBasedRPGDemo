@@ -10,7 +10,7 @@ browser on [rohzek.com/rpg/](https://rohzek.com/rpg/).
 > `main` is web-only going forward; new features land in the TypeScript
 > version.
 
-As of 0.4.0-alpha the dungeon is playable: character generation (race, age,
+As of 0.4.1-alpha the dungeon is playable: character generation (race, age,
 gender including Non-Binary, any of the twelve 5e classes, god, alignment,
 languages, and ability scores you place yourself), a persistent town with
 its own generated name that you walk around tile by tile (Rose the Merchant,
