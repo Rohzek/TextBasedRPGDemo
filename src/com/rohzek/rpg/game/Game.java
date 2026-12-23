@@ -96,6 +96,11 @@ public class Game
 	{
 		Typewriter.Type("Hello, and welcome to " + RPGGame.GAME_NAME);
 		Typewriter.Type(RPGGame.GAME_NAME + " is a fantasy RPG dungeon crawler.");
+		// The title screen clears immediately; let the welcome be read.
+		if (!pauseAndClear())
+		{
+			return;
+		}
 		while (true)
 		{
 			if (!titleScreen())
@@ -469,6 +474,8 @@ public class Game
 				}
 				this.character.loadNotices.clear();
 				this.character.recalculateAC();
+				// Welcome-back + notices stay readable before town clears.
+				pauseAndClear();
 				return true;
 			}
 		}
@@ -510,6 +517,7 @@ public class Game
 		{
 			Typewriter.Type("Your saved run could not be read and has been cleared.");
 			RunSave.deleteRun(this.character.name);
+			pauseAndClear();
 			return true;
 		}
 		Typewriter.Type("\n" + this.character.name + " is mid-run on floor " + run.floor
@@ -529,7 +537,12 @@ public class Game
 				{
 					Typewriter.Type(notice, Style.WARNING);
 				}
+				boolean hadNotices = !this.character.loadNotices.isEmpty();
 				this.character.loadNotices.clear();
+				if (hadNotices)
+				{
+					pauseAndClear();
+				}
 				Exploration.Result result = new Exploration(io, this.character, run.dungeon,
 						run.currentRoomId, run.previousRoomId, run.bossDefeated, run.enteredFrom).run();
 				return afterRun(result);
@@ -574,6 +587,8 @@ public class Game
 				Typewriter.Type("A shipment has arrived at Rose's shop -- new stock on the shelves.",
 						Style.ITEM);
 			}
+			// Emerge text stays readable before the town tile clears it.
+			pauseAndClear();
 			return true;
 		case DIED:
 			permadeath(" has died in the dungeon.");
@@ -755,13 +770,18 @@ public class Game
 				// Erika is Lawful Good. She can tell, and it costs you.
 				town().adjustOpinion(TownNpc.ERIKA, -5);
 			}
-			if (town().noteBossesBeaten(this.character.bossesBeaten)
-					&& town().alive(TownNpc.ROSE))
+			boolean shipmentNote = town().noteBossesBeaten(this.character.bossesBeaten)
+					&& town().alive(TownNpc.ROSE);
+			if (shipmentNote)
 			{
 				Typewriter.Type("A shipment has arrived at Rose's shop since the last boss fell.",
 						Style.ITEM);
 			}
 			town().save();
+			if (shipmentNote)
+			{
+				pauseAndClear();
+			}
 		}
 		com.rohzek.rpg.game.dungeon.Direction enteredFrom = null;
 		while (true)
@@ -2718,6 +2738,8 @@ public class Game
 				Typewriter.Type("\n" + loadout);
 				Typewriter.Type("Rose the Merchant waits in town if you'd like to spend it first. Elior the Banker and Erika the Innkeeper are there too.");
 				saveCharacter();
+				// Intro stays readable before arriving in town clears it.
+				pauseAndClear();
 				return true;
 			}
 		}
