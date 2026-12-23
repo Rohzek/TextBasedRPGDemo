@@ -227,7 +227,8 @@ class TownNpcGearTest
 		assertEquals(40, town.state(TownNpc.ELIOR).currentHp);
 		assertEquals("Paladin", TownNpc.ERIKA.characterClass);
 		// Round-trips as v2.
-		assertTrue(town.toJson().contains("\"version\": 3"), town.toJson());
+		assertTrue(town.toJson().contains("\"version\": 4"), town.toJson());
+		assertTrue(town.toJson().contains("\"dialogue_visits\": 0"), town.toJson());
 	}
 
 	// ------------------------------------------------------------------

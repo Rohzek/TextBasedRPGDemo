@@ -33,11 +33,17 @@ seeds in both. Java is the reference implementation.
 - Town: 13 tiles, Rose/Ali finite stock + shipments, Elior bank,
   Erika inn storage/rest, Mousey healing (no insta-heal), Lamp
   wandering/gifts/hints, opinion/markup, steal/attack/defuse,
+  NPC conversations (greeting by visits/opinion/wounds/gear/level/
+  race/class/alignment/fallen; topics + deeper/kind/neutral/rude
+  follow-ups; capped anti-farm opinion; ask-popup topic buttons;
+  service shortcuts; dialogue state persisted + migrated),
   kill = permanent + tile loot pool + gravestone, church graveyard
   with memorials, examine scenery, back shortcut, notice board.
 - Dungeon: seeded winding generation, dead ends, weighted contents,
-  features, NPC encounters (talk/heal/steal/defuse, registry
-  returning), combat (enemy d20 model, armor stacking), boss,
+  features, NPC encounters (conversation topics: why/seen/home/
+  warning/self/memory, generated traits, returning helped/robbed/
+  attacked memory, heal/steal/defuse), combat (enemy d20 model,
+  armor stacking), boss,
   descend (25% rest) or leave, permadeath deletes character+run,
   run save/resume/abandon.
 - Settings: text speed presets/custom, color, imperial/metric,

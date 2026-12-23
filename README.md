@@ -94,8 +94,15 @@ In town you walk tile to tile (`walk north`, `n`, `look around`; `back`/
 `go back`/`return`/`leave` returns to the last tile); each
 tile lists its actions. Services live on their tiles: `shop` at Rose's,
 `bank` at Elior's, `inn` at Erika's, `enter dungeon` at the gate.
-`talk` (or `talk to Rose`, `speak with Lamp`, ...) shows an NPC's
-character sheet. `map` shows a discovered-places-only map of the town
+`talk` (or `talk to Rose`, `speak with Lamp`, ...) opens a
+conversation: topics by number or keyword (`ask Rose about
+dungeon`, `talk to Elior about bank`) -- themselves, trade, gossip,
+dungeon rumors with true hints, the other NPCs, recent events --
+each with ask-deeper / kind / neutral / rude follow-ups. Kind and
+rude answers move opinion a little, once per topic per character,
+within caps. Services (`shop`/`bank`/`inn`/`spells`/`church`) work
+from inside the conversation and from their menus as before;
+`examine` shows an NPC's character sheet. `map` shows a discovered-places-only map of the town
 or dungeon floor -- it never reveals anywhere you haven't been. There may be other things you can
 try typing near an NPC. The game won't list them.
 
@@ -151,7 +158,7 @@ take <item>            pick up visible loot (take all works)
 use <item>             drink a potion, etc.
 use <item> on <thing>  interact with a room feature (outcomes vary!)
 open chest             ...carefully. Some chests bite.
-talk                   speak with whoever is here
+talk                   converse with whoever is here (ask <name> about home/seen/warning)
 fight                  start combat with the room's enemy
 inventory / character  your pack, purse, and stats
 equip <item>           wield/wear something from your pack

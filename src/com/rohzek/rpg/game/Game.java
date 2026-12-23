@@ -24,6 +24,8 @@ import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.game.character.Coins;
 import com.rohzek.rpg.game.town.Town;
 import com.rohzek.rpg.game.town.TownMap;
+import com.rohzek.rpg.game.npc.Dialogue;
+import com.rohzek.rpg.game.town.TownConversation;
 import com.rohzek.rpg.game.town.TownDialogue;
 import com.rohzek.rpg.game.town.TownNpc;
 import com.rohzek.rpg.util.DynamicText;
@@ -1597,9 +1599,30 @@ public class Game
 				}
 				continue;
 			}
+			Dialogue.Ask ask = Dialogue.parseAsk(choice, TownConversation.npcNames());
+			if (ask != null)
+			{
+				String service = askTown(tile, ask);
+				if (service != null)
+				{
+					openTownService(service, tile);
+				}
+				saveCharacter();
+				town().save();
+				if (!pauseAndClear())
+				{
+					saveCharacter();
+					return;
+				}
+				continue;
+			}
 			if (isTalkCommand(choice) && !choice.equals("talk"))
 			{
-				talkByName(tile, talkTarget(choice));
+				String service = talkByName(tile, talkTarget(choice), null, null, null);
+				if (service != null)
+				{
+					openTownService(service, tile);
+				}
 				saveCharacter();
 				town().save();
 				if (!pauseAndClear())
@@ -1612,7 +1635,11 @@ public class Game
 			{
 				if (town().lampHere(tile.id))
 				{
-					talkToNpc(TownNpc.LAMP);
+					String service = talkToNpc(TownNpc.LAMP);
+					if (service != null)
+					{
+						openTownService(service, tile);
+					}
 				} else
 				{
 					Typewriter.Type("Lamp isn't here. He wanders -- try the inn, "
@@ -1782,14 +1809,20 @@ public class Game
 				}
 				break;
 			case "talk":
-			case "examine":
-			case "sheet":
 				if (tile.npc != null && town().alive(tile.npc))
 				{
-					talkToNpc(tile.npc);
+					String service = talkToNpc(tile.npc);
+					if (service != null)
+					{
+						openTownService(service, tile);
+					}
 				} else if (town().lampHere(tile.id))
 				{
-					talkToNpc(TownNpc.LAMP);
+					String service = talkToNpc(TownNpc.LAMP);
+					if (service != null)
+					{
+						openTownService(service, tile);
+					}
 				} else if (tile.npc != null)
 				{
 					Typewriter.Type(TownDialogue.line(tile.npc,
@@ -1798,6 +1831,24 @@ public class Game
 				} else
 				{
 					Typewriter.Type("No one here to talk to.", Style.WARNING);
+				}
+				break;
+			case "examine":
+			case "sheet":
+				if (tile.npc != null && town().alive(tile.npc))
+				{
+					printNpcSheet(tile.npc);
+				} else if (town().lampHere(tile.id))
+				{
+					printNpcSheet(TownNpc.LAMP);
+				} else if (tile.npc != null)
+				{
+					Typewriter.Type(TownDialogue.line(tile.npc,
+							TownDialogue.Situation.DEAD_PLACE, town(), this.character.name),
+							Style.NPC);
+				} else
+				{
+					Typewriter.Type("No one here to look over.", Style.WARNING);
 				}
 				break;
 			case "read":
@@ -1896,7 +1947,8 @@ public class Game
 						+ "the alley, Mousey's church east of the market. Dungeon: the gate. "
 						+ "HP does not refill by leaving -- Mousey heals for a sum; inn rest "
 						+ "restores slots/pool, not HP. 'enter room' at the inn goes "
-						+ "upstairs to your storage; 'map' shows discovered places "
+						+ "upstairs to your storage; 'talk' opens a conversation "
+						+ "('ask Rose about dungeon' jumps to a topic); 'map' shows discovered places "
 						+ "('map off' hides it).",
 						Style.COMMAND);
 				Typewriter.Type(com.rohzek.rpg.game.character.classes.Proficiencies
@@ -2110,7 +2162,8 @@ public class Game
 	 * if he's here. Naming someone elsewhere says where they are
 	 * instead of silently refreshing the scene.
 	 */
-	private void talkByName(TownMap.Tile tile, String target)
+	private String talkByName(TownMap.Tile tile, String target,
+			Dialogue.Topic topic, String other, String rawTopic)
 	{
 		TownNpc named = null;
 		for (TownNpc npc : TownNpc.values())
@@ -2129,32 +2182,30 @@ public class Game
 									? "Lamp is here -- just 'talk'."
 									: "No one here to talk to."),
 					Style.WARNING);
-			return;
+			return null;
 		}
 		if (named == TownNpc.LAMP)
 		{
 			if (town().lampHere(tile.id))
 			{
-				talkToNpc(TownNpc.LAMP);
-			} else
-			{
-				Typewriter.Type("Lamp isn't here. He wanders -- try the inn, "
-						+ "the square, the alley, the well.", Style.WARNING);
+				return talkToNpc(TownNpc.LAMP, topic, other, rawTopic);
 			}
-			return;
+			Typewriter.Type("Lamp isn't here. He wanders -- try the inn, "
+					+ "the square, the alley, the well.", Style.WARNING);
+			return null;
 		}
 		if (tile.npc == named)
 		{
 			if (town().alive(named))
 			{
-				talkToNpc(named);
+				return talkToNpc(named, topic, other, rawTopic);
 			} else
 			{
 				Typewriter.Type(TownDialogue.line(named,
 						TownDialogue.Situation.DEAD_PLACE, town(),
 						this.character.name), Style.NPC);
 			}
-			return;
+			return null;
 		}
 		String where = switch (named)
 		{
@@ -2167,35 +2218,408 @@ public class Game
 		};
 		Typewriter.Type(named.name + " isn't here. " + where + " Walk there first.",
 				Style.WARNING);
+		return null;
 	}
 
-	private void talkToNpc(TownNpc npc)
+	/** 'ask Rose about dungeon' on a tile: named, or whoever is here. */
+	private String askTown(TownMap.Tile tile, Dialogue.Ask ask)
 	{
-		TownDialogue.Situation situation = npc == TownNpc.ERIKA
-				&& this.character.isFallenPaladin() ? TownDialogue.Situation.FALLEN_PALADIN
-						: TownDialogue.Situation.TALK;
-		Typewriter.Type(TownDialogue.line(npc, situation, town(), this.character.name),
-				Style.NPC);
-		Typewriter.Type("\n" + npc.sheet(town().state(npc).currentHp, town().opinion(npc)),
-				Style.NPC);
-		if (npc == TownNpc.LAMP && Rng.nextInt(100) < 45)
+		if (!ask.target().isEmpty())
 		{
-			String[] hints = {
-					"\"Psst. {name}. The wounded ones down there -- heal 'em and they "
-							+ "remember. Rob 'em and they remember louder.\"",
-					"\"Rose's stock is all there is, {name}. When the longsword's "
-							+ "gone, it's gone. Buy before you need it.\"",
-					"\"Mousey patches you for silver, {name}. Cheaper than dying. "
-							+ "I should know, I owe her for both.\"",
-					"\"Search the dead ends, {name}. Best loot hides where the "
-							+ "path gives up. Drunk's honor.\"",
-					"\"Ali teaches spells for coin, {name}, but only ones your "
-							+ "class can hold. He checked mine once. Rude.\"",
-					"\"Leave only through a dead boss, {name}. The stairs have "
-							+ "opinions about cowards. So do I, and I'm one.\"" };
-			Typewriter.Type(hints[Rng.nextInt(hints.length)]
-					.replace("{name}", this.character.name), Style.NPC);
+			return talkByName(tile, ask.target(), ask.topic(), ask.other(),
+					ask.rawTopic());
 		}
+		if (tile.npc != null && town().alive(tile.npc))
+		{
+			return talkToNpc(tile.npc, ask.topic(), ask.other(), ask.rawTopic());
+		}
+		if (town().lampHere(tile.id))
+		{
+			return talkToNpc(TownNpc.LAMP, ask.topic(), ask.other(), ask.rawTopic());
+		}
+		if (tile.npc != null)
+		{
+			Typewriter.Type(TownDialogue.line(tile.npc,
+					TownDialogue.Situation.DEAD_PLACE, town(), this.character.name),
+					Style.NPC);
+		} else
+		{
+			Typewriter.Type("No one here to ask.", Style.WARNING);
+		}
+		return null;
+	}
+
+	/** Talk/ask inside a service menu; naming someone else points there. */
+	private void talkInService(TownNpc npc, String text)
+	{
+		Dialogue.Ask ask = Dialogue.parseAsk(text, TownConversation.npcNames());
+		if (ask != null && !ask.target().isEmpty()
+				&& !ask.target().equalsIgnoreCase(npc.name))
+		{
+			TownNpc named = TownConversation.byName(ask.target());
+			if (named == TownNpc.LAMP)
+			{
+				Typewriter.Type("Lamp isn't in here. He wanders -- try the inn, "
+						+ "the square, the alley, the well.", Style.WARNING);
+			} else if (named != null)
+			{
+				Typewriter.Type(named.name + " isn't here. Finish here, then "
+						+ "walk over and ask in person.", Style.WARNING);
+			}
+			return;
+		}
+		if (ask != null)
+		{
+			talkToNpc(npc, ask.topic(), ask.other(), ask.rawTopic());
+		} else
+		{
+			String target = talkTarget(text);
+			if (!target.isEmpty() && !target.equalsIgnoreCase(npc.name)
+					&& TownConversation.byName(target) != null)
+			{
+				Typewriter.Type(TownConversation.byName(target).name
+						+ " isn't here. " + npc.name + " is.", Style.WARNING);
+				return;
+			}
+			talkToNpc(npc);
+		}
+	}
+
+	/** Open the service a conversation shortcut asked for, on this tile. */
+	private void openTownService(String service, TownMap.Tile tile)
+	{
+		switch (service)
+		{
+		case "shop" -> merchantScreen();
+		case "bank" -> bankScreen();
+		case "inn" -> innScreen();
+		case "spells" -> spellShopScreen();
+		case "church" -> churchScreen();
+		case "give coin" -> giveLampCoin(tile);
+		default -> { }
+		}
+	}
+
+	private void printNpcSheet(TownNpc npc)
+	{
+		Typewriter.Type("\n" + npc.sheet(town().state(npc).currentHp,
+				town().opinion(npc)), Style.NPC);
+	}
+
+	/**
+	 * A real conversation: greeting that knows the visit count,
+	 * opinion, wounds, gear, level, race, class, alignment and a
+	 * fallen paladin; numbered topics (or typed keywords / 'ask
+	 * about ...'); follow-ups to ask deeper or answer kind, neutral
+	 * or rude (small, capped, once-per-topic opinion effects -- see
+	 * Dialogue). Returns the service command chosen from inside the
+	 * conversation ("shop", "bank", ..., "give coin" for Lamp), or
+	 * null when it simply ends. Dead NPCs never talk. EOF ends it
+	 * cleanly; the caller's next read sees EOF and saves/quits.
+	 */
+	private String talkToNpc(TownNpc npc)
+	{
+		return talkToNpc(npc, null, null, null);
+	}
+
+	private String talkToNpc(TownNpc npc, Dialogue.Topic initialTopic,
+			String initialOther, String rawTopic)
+	{
+		if (!town().alive(npc))
+		{
+			Typewriter.Type(TownDialogue.line(npc,
+					TownDialogue.Situation.DEAD_PLACE, town(),
+					this.character.name), Style.NPC);
+			return null;
+		}
+		int visits = town().noteDialogueVisit(npc, this.character.name);
+		town().save();
+		sayNpc(npc, TownConversation.greeting(npc, town(), this.character,
+				visits, this.knownFace));
+		Dialogue.Topic pending = initialTopic;
+		String pendingOther = initialOther;
+		if (pending == null && rawTopic != null && !rawTopic.isEmpty())
+		{
+			Typewriter.Type(npc.name + " considers that. \"Ask me about "
+					+ "myself, trade, gossip, the dungeon, the others, or "
+					+ "recent events, " + this.character.name + ".\"",
+					Style.WARNING);
+		}
+		while (true)
+		{
+			if (pending != null)
+			{
+				Dialogue.Topic topic = pending;
+				String other = pendingOther;
+				pending = null;
+				pendingOther = null;
+				if (topic == Dialogue.Topic.GOODBYE)
+				{
+					sayNpc(npc, TownConversation.goodbyeLine(npc, town(),
+							this.character));
+					return null;
+				}
+				if (topic == Dialogue.Topic.SHEET)
+				{
+					printNpcSheet(npc);
+					continue;
+				}
+				String outcome = discussTownTopic(npc, topic, other);
+				if (outcome == null)
+				{
+					continue;
+				}
+				if (outcome.startsWith("topic:"))
+				{
+					pending = Dialogue.Topic.valueOf(outcome.substring(6));
+					continue;
+				}
+				if (outcome.equals("goodbye"))
+				{
+					sayNpc(npc, TownConversation.goodbyeLine(npc, town(),
+							this.character));
+					return null;
+				}
+				return outcome.isEmpty() ? null : outcome;
+			}
+			printTownTopicMenu(npc);
+			String input = readLine();
+			if (input == null)
+			{
+				saveCharacter();
+				town().save();
+				return null;
+			}
+			String text = input.trim().toLowerCase(Locale.ROOT);
+			if (text.isEmpty())
+			{
+				continue;
+			}
+			if (Dialogue.isGoodbye(text))
+			{
+				sayNpc(npc, TownConversation.goodbyeLine(npc, town(),
+						this.character));
+				return null;
+			}
+			String service = conversationService(npc, text);
+			if (service != null && !service.isEmpty())
+			{
+				return service;
+			}
+			if (service != null)
+			{
+				continue;
+			}
+			Dialogue.Ask ask = Dialogue.parseAsk(text,
+					TownConversation.npcNames());
+			if (ask != null && !ask.target().isEmpty()
+					&& !ask.target().equalsIgnoreCase(npc.name))
+			{
+				Typewriter.Type("That is a question for " + ask.target()
+						+ ", not " + npc.name + ".", Style.WARNING);
+				continue;
+			}
+			Dialogue.Topic topic = Dialogue.parseTopicChoice(text,
+					TownConversation.MENU, TownConversation.npcNames());
+			if (topic == null)
+			{
+				Typewriter.Type("Pick a number, or ask about: yourself, "
+						+ "trade, gossip, dungeon, others, recent events. "
+						+ "'" + TownConversation.serviceCommand(npc)
+						+ "' for service, 'goodbye' to leave.",
+						Style.WARNING);
+				continue;
+			}
+			pending = topic;
+			pendingOther = ask != null ? ask.other()
+					: Dialogue.otherNamed(text, TownConversation.npcNames());
+		}
+	}
+
+	/** One topic plus its follow-up branch; outcome codes as above. */
+	private String discussTownTopic(TownNpc npc, Dialogue.Topic topic,
+			String other)
+	{
+		Town.NpcState state = town().state(npc);
+		Dialogue.noteTopic(state.dialogueTopicsDone, this.character.name, topic);
+		TownNpc otherNpc = other == null ? null
+				: TownConversation.byName(other);
+		sayNpc(npc, TownConversation.topicLine(npc, topic, town(),
+				this.character, otherNpc));
+		town().save();
+		while (true)
+		{
+			printFollowUpMenu(npc);
+			String input = readLine();
+			if (input == null)
+			{
+				saveCharacter();
+				town().save();
+				return "";
+			}
+			String text = input.trim().toLowerCase(Locale.ROOT);
+			if (text.isEmpty())
+			{
+				continue;
+			}
+			if (Dialogue.isGoodbye(text) || text.equals("6"))
+			{
+				return "goodbye";
+			}
+			if (text.equals("5") || text.equals("topics")
+					|| text.equals("back to topics") || text.equals("menu"))
+			{
+				return null;
+			}
+			String service = conversationService(npc, text);
+			if (service != null && !service.isEmpty())
+			{
+				return service;
+			}
+			if (service != null)
+			{
+				continue;
+			}
+			Dialogue.Tone tone = Dialogue.parseTone(text);
+			if (tone == Dialogue.Tone.DEEPER)
+			{
+				sayNpc(npc, TownConversation.deeperLine(npc, topic, town(),
+						this.character));
+				continue;
+			}
+			if (tone != null)
+			{
+				boolean repeat = (tone == Dialogue.Tone.KIND
+						|| tone == Dialogue.Tone.RUDE)
+						&& Dialogue.toneAlreadyUsed(state.dialogueOpinionSeen,
+								this.character.name, topic, tone);
+				sayNpc(npc, TownConversation.toneLine(npc, tone, town(),
+						this.character));
+				int delta = Dialogue.applyToneOpinion(
+						state.dialogueOpinionSeen, this.character.name, topic,
+						tone, town().opinion(npc));
+				if (delta != 0)
+				{
+					town().adjustOpinion(npc, delta);
+					Typewriter.Type("(" + npc.name + "'s opinion of "
+							+ this.character.name + ": "
+							+ Town.opinionLabel(town().opinion(npc)) + ".)",
+							Style.ITEM);
+				} else if (repeat)
+				{
+					Typewriter.Type("(" + npc.name + " has heard that from "
+							+ this.character.name
+							+ " before; opinion unchanged.)", Style.ITEM);
+				}
+				town().save();
+				return null;
+			}
+			Dialogue.Topic next = Dialogue.parseTopicChoice(text,
+					TownConversation.MENU, TownConversation.npcNames());
+			if (next != null && next != Dialogue.Topic.GOODBYE)
+			{
+				return "topic:" + next.name();
+			}
+			Typewriter.Type("1 ask deeper, 2 kind, 3 neutral, 4 rude, "
+					+ "5 back to topics, 6 goodbye -- or type a topic.",
+					Style.WARNING);
+		}
+	}
+
+	/** Colored speaker name, quoted line: NPCs address the character. */
+	private void sayNpc(TownNpc npc, String line)
+	{
+		Typewriter.Type("\n" + npc.name + ": \"" + line + "\"", Style.NPC);
+	}
+
+	private void printTownTopicMenu(TownNpc npc)
+	{
+		StringBuilder menu = new StringBuilder("\nTalking with ")
+				.append(npc.fullName()).append(" (")
+				.append(Town.opinionLabel(town().opinion(npc))).append("):");
+		List<GameIO.ContextChoice> choices = new ArrayList<>();
+		for (int i = 0; i < TownConversation.MENU.size(); i++)
+		{
+			Dialogue.Topic topic = TownConversation.MENU.get(i);
+			menu.append("\n  ").append(i + 1).append(". ")
+					.append(TownConversation.topicLabel(npc, topic));
+			choices.add(new GameIO.ContextChoice("topic",
+					TownConversation.topicLabel(npc, topic),
+					TownConversation.topicCommand(topic), null));
+		}
+		menu.append("\n  ").append(TownConversation.serviceLabel(npc))
+				.append(" ('").append(TownConversation.serviceCommand(npc))
+				.append("')");
+		choices.add(new GameIO.ContextChoice("service",
+				TownConversation.serviceLabel(npc),
+				TownConversation.serviceCommand(npc), null));
+		io.setContextChoices(choices);
+		Typewriter.TypeInstant(menu.toString(), Style.COMMAND);
+		printActionOptions("[number or keyword / ask about <topic> / "
+				+ TownConversation.serviceCommand(npc) + " / goodbye]");
+	}
+
+	private void printFollowUpMenu(TownNpc npc)
+	{
+		List<GameIO.ContextChoice> choices = new ArrayList<>();
+		choices.add(new GameIO.ContextChoice("response", "Ask deeper",
+				"ask deeper", null));
+		choices.add(new GameIO.ContextChoice("response",
+				"Say something kind", "kind", null));
+		choices.add(new GameIO.ContextChoice("response",
+				"Keep it neutral", "neutral", null));
+		choices.add(new GameIO.ContextChoice("response",
+				"Say something rude", "rude", null));
+		choices.add(new GameIO.ContextChoice("response",
+				"Back to topics", "topics", null));
+		choices.add(new GameIO.ContextChoice("response", "Say goodbye",
+				"goodbye", null));
+		choices.add(new GameIO.ContextChoice("service",
+				TownConversation.serviceLabel(npc),
+				TownConversation.serviceCommand(npc), null));
+		io.setContextChoices(choices);
+		Typewriter.TypeInstant("\n  1. Ask deeper\n  2. Say something kind"
+				+ "\n  3. Keep it neutral\n  4. Say something rude"
+				+ "\n  5. Back to topics\n  6. Say goodbye",
+				Style.COMMAND);
+		printActionOptions("[1-6 / deeper / kind / neutral / rude / "
+				+ TownConversation.serviceCommand(npc) + " / goodbye]");
+	}
+
+	/**
+	 * The service shortcut typed inside a conversation, or null.
+	 * Another NPC's service is pointed out, not silently opened.
+	 */
+	private String conversationService(TownNpc npc, String text)
+	{
+		String own = TownConversation.serviceCommand(npc);
+		if (text.equals(own))
+		{
+			return own;
+		}
+		String wanted = switch (text)
+		{
+		case "merchant", "buy", "sell" -> "shop";
+		case "banker" -> "bank";
+		case "innkeeper", "room", "rest" -> "inn";
+		case "learn", "spell shop" -> "spells";
+		case "heal", "healing" -> "church";
+		case "coin", "give lamp coin", "give lamp a coin" -> "give coin";
+		case "shop", "bank", "inn", "spells", "church", "give coin" -> text;
+		default -> null;
+		};
+		if (wanted == null)
+		{
+			return null;
+		}
+		if (wanted.equals(own))
+		{
+			return own;
+		}
+		Typewriter.Type(npc.name + " cannot do that here, "
+				+ this.character.name + ". That is another door in town.",
+				Style.WARNING);
+		return "";
 	}
 
 	/** Give Lamp a coin: opinion up, sometimes a rumor or a saved potion. */
@@ -2679,9 +3103,13 @@ public class Game
 			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ROSE)))
 			{
 				// Steal/attack resolved (or combat happened).
-			} else if (isTalkCommand(text) || text.equals("examine") || text.equals("sheet"))
+			} else if (isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) != null)
 			{
-				talkToNpc(TownNpc.ROSE);
+				talkInService(TownNpc.ROSE, text);
+			} else if (text.equals("examine") || text.equals("sheet"))
+			{
+				printNpcSheet(TownNpc.ROSE);
 			} else if (text.startsWith("buy "))
 			{
 				String wanted = text.substring(4).replaceFirst("^the ", "").trim();
@@ -2838,9 +3266,13 @@ public class Game
 			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ELIOR)))
 			{
 				// Resolved.
-			} else if (isTalkCommand(text) || text.equals("examine") || text.equals("sheet"))
+			} else if (isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) != null)
 			{
-				talkToNpc(TownNpc.ELIOR);
+				talkInService(TownNpc.ELIOR, text);
+			} else if (text.equals("examine") || text.equals("sheet"))
+			{
+				printNpcSheet(TownNpc.ELIOR);
 			} else if (text.equals("open account") || text.equals("account")
 					|| text.equals("open"))
 			{
@@ -3122,9 +3554,13 @@ public class Game
 			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ERIKA)))
 			{
 				// Resolved.
-			} else if (isTalkCommand(text) || text.equals("examine") || text.equals("sheet"))
+			} else if (isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) != null)
 			{
-				talkToNpc(TownNpc.ERIKA);
+				talkInService(TownNpc.ERIKA, text);
+			} else if (text.equals("examine") || text.equals("sheet"))
+			{
+				printNpcSheet(TownNpc.ERIKA);
 			} else if (text.equals("rest") || text.equals("long rest") || text.equals("sleep"))
 			{
 				restAtInn();
@@ -3316,7 +3752,9 @@ public class Game
 			pauseAndClear();
 			return 2;
 		}
-		if (isTalkCommand(choice) || choice.equals("give coin")
+		if (isTalkCommand(choice)
+				|| Dialogue.parseAsk(choice, TownConversation.npcNames()) != null
+				|| choice.equals("give coin")
 				|| choice.equals("coin"))
 		{
 			Typewriter.Type("No one up here but you. Erika -- and Lamp, when "
@@ -3538,9 +3976,13 @@ public class Game
 			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.ALI)))
 			{
 				// Resolved.
-			} else if (isTalkCommand(text) || text.equals("examine") || text.equals("sheet"))
+			} else if (isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) != null)
 			{
-				talkToNpc(TownNpc.ALI);
+				talkInService(TownNpc.ALI, text);
+			} else if (text.equals("examine") || text.equals("sheet"))
+			{
+				printNpcSheet(TownNpc.ALI);
 			} else if (text.startsWith("learn ") || text.startsWith("buy "))
 			{
 				learnSpell(text.replaceFirst("^(learn|buy)\\s+", "").trim());
@@ -3656,9 +4098,13 @@ public class Game
 			if (handleTownNpcCommand(text, TownMap.tileForNpc(TownNpc.MOUSEY)))
 			{
 				// Resolved.
-			} else if (isTalkCommand(text) || text.equals("examine") || text.equals("sheet"))
+			} else if (isTalkCommand(text)
+					|| Dialogue.parseAsk(text, TownConversation.npcNames()) != null)
 			{
-				talkToNpc(TownNpc.MOUSEY);
+				talkInService(TownNpc.MOUSEY, text);
+			} else if (text.equals("examine") || text.equals("sheet"))
+			{
+				printNpcSheet(TownNpc.MOUSEY);
 			} else if (text.equals("heal") || text.startsWith("heal "))
 			{
 				int amount = missing;

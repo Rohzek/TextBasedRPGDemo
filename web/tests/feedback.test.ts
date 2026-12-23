@@ -100,7 +100,8 @@ test("staircase wording at the gate", async () =>
 test("typed talk variants: named, in bank menu, elsewhere", async () =>
 {
 	const io = await run([...CREATE,
-		"east", "talk to Elior", "bank", "speak with Elior", "leave",
+		"east", "talk to Elior", "goodbye", "bank",
+		"speak with Elior", "goodbye", "leave",
 		"talk Rose", "save and quit", "quit"]);
 	assert.match(io.transcript(), /Elior/);
 	assert.match(io.transcript(), /Rose's shop is on South Street/);
@@ -110,7 +111,7 @@ test("bank buttons re-set after every bank action", async () =>
 {
 	const io = await run([...CREATE,
 		"east", "bank", "open account", "deposit all", "withdraw all",
-		"convert all", "talk", "bogus", "leave", "save and quit", "quit"]);
+		"convert all", "talk", "goodbye", "bogus", "leave", "save and quit", "quit"]);
 	const bankSets = io.actionsSeen.filter(a => a.includes("convert all")
 		&& a.includes("leave"));
 	assert.ok(bankSets.length >= 6,

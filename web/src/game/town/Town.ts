@@ -82,6 +82,16 @@ export class NpcState {
   layOnHandsPool = -1;
   smiteUses = -1;
   greaterSmiteUses = -1;
+  /**
+   * Conversation state (v4): total talks, talks per character
+   * name, topics discussed ("character|TOPIC") and kind/rude
+   * follow-ups already used ("character|TOPIC|TONE", the
+   * anti-farm record). Absent in older towns; defaults empty.
+   */
+  dialogueVisits = 0;
+  dialogueVisitsBy: Map<string, number> = new Map();
+  dialogueTopicsDone: string[] = [];
+  dialogueOpinionSeen: string[] = [];
 
   constructor(maxHp: number) {
     this.currentHp = maxHp;
@@ -99,7 +109,7 @@ export class Town {
    * dead, and living NPCs pick up the new sheet (current HP clamped
    * to the new maximum).
    */
-  static readonly VERSION = 3;
+  static readonly VERSION = 4;
   static readonly BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp, once ever
   static readonly INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
 
@@ -315,6 +325,20 @@ export class Town {
 
   opinion(npc: TownNpc): number {
     return this.state(npc).opinion;
+  }
+
+  /** Record a conversation opening; returns this character's visit count. */
+  noteDialogueVisit(npc: TownNpc, characterName: string): number {
+    const state = this.state(npc);
+    state.dialogueVisits++;
+    const visits = (state.dialogueVisitsBy.get(characterName) ?? 0) + 1;
+    state.dialogueVisitsBy.set(characterName, visits);
+    return visits;
+  }
+
+  /** Conversations this character has had with this NPC. */
+  dialogueVisitsFor(npc: TownNpc, characterName: string): number {
+    return this.state(npc).dialogueVisitsBy.get(characterName) ?? 0;
   }
 
   adjustOpinion(npc: TownNpc, delta: number): void {
@@ -712,6 +736,10 @@ export class Town {
       record.currentHp = state.currentHp;
       record.opinion = state.opinion;
       record.alive = state.alive;
+      record.dialogueVisits = state.dialogueVisits;
+      record.dialogueVisitsBy = new Map(state.dialogueVisitsBy);
+      record.dialogueTopicsDone = [...state.dialogueTopicsDone];
+      record.dialogueOpinionSeen = [...state.dialogueOpinionSeen];
       switch (npc) {
         case TownNpc.ROSE: record.coins = this.roseTill.copy(); break;
         case TownNpc.ELIOR: record.coins = this.bankReserve.copy(); break;
@@ -787,6 +815,14 @@ export class Town {
       npcJson["lay_on_hands_pool"] = state.layOnHandsPool;
       npcJson["smite_uses"] = state.smiteUses;
       npcJson["greater_smite_uses"] = state.greaterSmiteUses;
+      npcJson["dialogue_visits"] = state.dialogueVisits;
+      const visitsBy: JsonObject = {};
+      for (const [name, count] of state.dialogueVisitsBy) {
+        visitsBy[name] = count;
+      }
+      npcJson["dialogue_visits_by"] = visitsBy;
+      npcJson["dialogue_topics_done"] = [...state.dialogueTopicsDone];
+      npcJson["dialogue_opinion_seen"] = [...state.dialogueOpinionSeen];
       npcsJson[npc.name] = npcJson;
     }
     json["npcs"] = npcsJson;
@@ -906,6 +942,25 @@ export class Town {
       state.layOnHandsPool = Town.getOrMinusOne(npcJson, "lay_on_hands_pool");
       state.smiteUses = Town.getOrMinusOne(npcJson, "smite_uses");
       state.greaterSmiteUses = Town.getOrMinusOne(npcJson, "greater_smite_uses");
+      // v4 dialogue state; absent in older towns (migration).
+      state.dialogueVisits = "dialogue_visits" in npcJson
+        ? Town.asInt(npcJson["dialogue_visits"], "dialogue_visits") : 0;
+      if ("dialogue_visits_by" in npcJson
+          && typeof npcJson["dialogue_visits_by"] === "object"
+          && npcJson["dialogue_visits_by"] !== null) {
+        for (const [name, count] of Object.entries(
+            npcJson["dialogue_visits_by"] as JsonObject)) {
+          state.dialogueVisitsBy.set(name, Town.asInt(count, "dialogue_visits_by"));
+        }
+      }
+      if (Array.isArray(npcJson["dialogue_topics_done"])) {
+        state.dialogueTopicsDone = (npcJson["dialogue_topics_done"] as unknown[])
+          .map((v) => Town.asString(v, "dialogue_topics_done"));
+      }
+      if (Array.isArray(npcJson["dialogue_opinion_seen"])) {
+        state.dialogueOpinionSeen = (npcJson["dialogue_opinion_seen"] as unknown[])
+          .map((v) => Town.asString(v, "dialogue_opinion_seen"));
+      }
     }
     town.lootPools.clear();
     if ("loot_pools" in json) {

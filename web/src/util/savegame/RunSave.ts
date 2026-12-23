@@ -254,6 +254,11 @@ export class RunSave
 			npc_smites: room.npcSmites,
 			npc_greater_smites: room.npcGreaterSmites,
 			npc_second_wind_used: room.npcSecondWindUsed,
+			npc_personality: stringArray(room.npcPersonality),
+			npc_dialogue_visits: room.npcDialogueVisits,
+			npc_dialogue_visits_by: Object.fromEntries(room.npcDialogueVisitsBy),
+			npc_dialogue_topics_done: stringArray(room.npcDialogueTopicsDone),
+			npc_dialogue_opinion_seen: stringArray(room.npcDialogueOpinionSeen),
 		};
 	}
 
@@ -354,6 +359,28 @@ export class RunSave
 			? getInt(json, "npc_greater_smites") : -1;
 		room.npcSecondWindUsed = has(json, "npc_second_wind_used")
 			&& asBoolean(json["npc_second_wind_used"]);
+		// Conversation state; absent in older run saves (migration).
+		if (has(json, "npc_personality") && Array.isArray(json["npc_personality"])) {
+			room.npcPersonality = stringList(asArray(json["npc_personality"]));
+		}
+		room.npcDialogueVisits = has(json, "npc_dialogue_visits")
+			? getInt(json, "npc_dialogue_visits") : 0;
+		if (has(json, "npc_dialogue_visits_by")
+				&& typeof json["npc_dialogue_visits_by"] === "object"
+				&& json["npc_dialogue_visits_by"] !== null) {
+			for (const [name, count] of Object.entries(
+					json["npc_dialogue_visits_by"] as JsonObject)) {
+				room.npcDialogueVisitsBy.set(name, asInt(count));
+			}
+		}
+		if (has(json, "npc_dialogue_topics_done")
+				&& Array.isArray(json["npc_dialogue_topics_done"])) {
+			room.npcDialogueTopicsDone = stringList(asArray(json["npc_dialogue_topics_done"]));
+		}
+		if (has(json, "npc_dialogue_opinion_seen")
+				&& Array.isArray(json["npc_dialogue_opinion_seen"])) {
+			room.npcDialogueOpinionSeen = stringList(asArray(json["npc_dialogue_opinion_seen"]));
+		}
 		if (room.npcKind != null && room.npcClass == null)
 		{
 			// Run save from before dungeon NPC sheets: give them one,

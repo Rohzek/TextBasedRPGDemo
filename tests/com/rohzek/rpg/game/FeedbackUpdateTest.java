@@ -53,7 +53,8 @@ class FeedbackUpdateTest
 		// bare talk inside the bank menu, then a named talk for
 		// someone elsewhere (directions, not a silent refresh).
 		FakeIO io = run(home, concat(CREATE, List.of(
-				"east", "talk to Elior", "bank", "speak with Elior",
+				"east", "talk to Elior", "goodbye", "bank",
+				"speak with Elior", "goodbye",
 				"leave", "talk Rose", "talk Nobody",
 				"save and quit", "quit")));
 		String out = io.output();

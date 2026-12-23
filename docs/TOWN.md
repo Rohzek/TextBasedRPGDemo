@@ -105,7 +105,8 @@ who rents the room inherits whatever the last one left.
 
 ## The NPCs
 
-Each has a real character sheet (`talk` / `examine` shows it), wears
+Each has a real character sheet (`examine` / `sheet` shows it; `talk`
+opens a conversation, below), wears
 decent gear, and fights like it -- major challenge, major reward
 (gear lands in the tile loot pool on death). AC/attack/damage derive
 from gear + stats + level, player formulas. One weapon each.
@@ -126,6 +127,44 @@ gets specific dialogue from Erika and -5 opinion on first sight.
 Town saves migrate: v1 (0.2.0) town.json loads without reset --
 stock/opinions/deaths/loot pools untouched, dead stay dead, living
 NPCs get the new sheet/gear, current HP clamped to the new max.
+Dialogue state (v4: per-NPC visits, topics discussed, and the
+kind/rude anti-farm record) defaults empty on older towns; registry
+sheets and run saves likewise default it, and older dungeon sheets
+derive their personality traits from their stable ID.
+
+## Conversations
+
+`talk` (or `talk to Rose`, `speak with Lamp`, ...) opens a real
+conversation instead of a one-liner. The greeting knows the visit
+count for this character, the opinion tier, whether the face is new
+after a death, and reacts to wounds, gear, level, race/class
+kinship, alignment, and a fallen paladin. Topics, by number or
+keyword (`ask Rose about dungeon`, `talk to Elior about bank`,
+`ask about gossip`): themselves, their service/trade, town gossip,
+dungeon rumors (with a true, state-tied hint -- next shipment,
+wounds, potions, gear), opinions of the other NPCs (`ask about
+Elior`), recent events (memorials, deaths, bosses, shipments, Lamp
+gifts, opinion), their sheet, and goodbye. Every topic branches:
+ask deeper, answer kind, keep it neutral, or answer rude. Kind is
++1 opinion and rude is -2, each only once per character per NPC per
+topic and bounded (kind stops at +10, rude at -20), so conversation
+warms or sours but cannot farm fond/furious -- deeds do that.
+Services stay reachable from inside the conversation (`shop`,
+`bank`, `inn`, `spells`, `church`, `give coin` for Lamp) and from
+their menus unchanged; `talk` inside a service menu converses and
+returns there. On the web, topics and responses are the talk
+button's ask popup; in Java they are numbered. Dead NPCs never
+talk. Unlisted `steal`/`attack`/defuse are unchanged and get no
+buttons.
+
+Dungeon NPCs converse too: generated personality traits (temperament,
+habit, values, shown on their sheet) and a home town, topics for why
+they are down here, what they have seen (the true boss hint), home,
+a warning, themselves, and what they remember. Returning NPCs greet
+and answer from remembered helped/healed, robbed, or attacked
+history. First-talk benefits (prisoner potion, pilgrim water, ghost
+XP, rival coins, wounded heal/give-potion options) fire exactly
+once on opening, as before; hostile NPCs still refuse.
 
 ## NPC registry (npcs/)
 
@@ -151,7 +190,8 @@ one weapon, purse, opinion, and class abilities in combat:
 Barbarian rage at half HP (+2 damage, weapon damage halved),
 Fighter Second Wind, Monk Flurry of Blows, Paladin Lay on Hands/
 Divine Smite parity (fallen = necrotic), Rogue sneak attack scaling
-with level. `talk`/`look around` shows the sheet. Unlisted `steal`
+with level. `talk` opens a conversation (above); its sheet topic
+shows the sheet. Unlisted `steal`
 and `attack` work exactly as in town; defuse in combat costs
 opinion; opinion gates their help/rewards/dialogue. Death puts gear
 + purse (+ wounded reward) in the room loot pool, never auto-taken,
@@ -166,7 +206,8 @@ State persists in the .run during the run and writes back to the
 sheet file as it changes.
 
 **Wounded adventurers** are a weighted NPC-room variant (never
-start/boss): talk reveals the injury; `heal` (paladin Lay on Hands,
+start/boss): talk reveals the injury and its options; `heal`
+(paladin Lay on Hands,
 choose amount; fallen flavor differs), `give potion` (weakest
 healing potion), or leave them and return later in the run. Full
 heal: seeded reward (individual coins, often an item, boss hint),

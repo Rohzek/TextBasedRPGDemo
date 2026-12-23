@@ -28,6 +28,9 @@ import type {
  * Context popups: examine / use / cast / take / give / store /
  * retrieve / buy / sell (and talk, when more than one person is
  * present) open a popup of tappable choices plus a free-text
+ * Inside an NPC conversation the core talk button
+ * opens the ask popup instead: the engine's topic / response /
+ * service choices, each submitting its exact typed command.
  * fallback. Choices come, in order of authority, from:
  *
  * 1. The engine's `setContextChoices` hook (util/GameIO.ts):
@@ -59,6 +62,7 @@ export type ContextVerb =
 	| "heal"
 	| "examine"
 	| "talk"
+	| "ask"
 	| "use"
 	| "cast"
 	| "take"
@@ -97,6 +101,8 @@ export interface ActionContext {
 	buyable?: readonly string[];
 	sellable?: readonly string[];
 	healing?: readonly string[];
+	/** Conversation topic/response commands for the ask popup. */
+	topics?: readonly string[];
 }
 
 /**
@@ -109,7 +115,7 @@ export interface ActionContextGameIO {
 }
 
 const CONTEXT_VERBS: readonly ContextVerb[] = [
-	"heal", "examine", "talk", "use", "cast", "take",
+	"heal", "examine", "talk", "ask", "use", "cast", "take",
 	"give", "store", "retrieve", "buy", "sell",
 ];
 
@@ -146,11 +152,17 @@ export function actionContextFromEngineChoices(
 	for (const choice of choices) {
 		const command = choice.command.trim();
 		const firstWord = command.split(/\s+/)[0]?.toLowerCase() ?? "";
+		// Conversation choices (topics, follow-up responses, and the
+		// service shortcut) all land in the ask popup, whatever their
+		// exact command starts with ("ask about ...", "kind", "shop").
 		const verb: ContextVerb =
-			firstWord === "drink" || command.toLowerCase() === "lay on hands" ||
-				(firstWord === "cast" && /^heals?\b/i.test(choice.detail ?? ""))
-				? "heal"
-				: firstWord as ContextVerb;
+			choice.kind === "topic" || choice.kind === "response" ||
+				choice.kind === "service"
+				? "ask"
+				: firstWord === "drink" || command.toLowerCase() === "lay on hands" ||
+					(firstWord === "cast" && /^heals?\b/i.test(choice.detail ?? ""))
+					? "heal"
+					: firstWord as ContextVerb;
 		if (!CONTEXT_VERBS.includes(verb)) {
 			continue;
 		}
@@ -163,8 +175,9 @@ export function actionContextFromEngineChoices(
 		}
 		// Service rows arrive labelled "Buy dagger" / "Store rope";
 		// the popup already says the verb, so strip the prefix.
-		const label = choice.label
-			.replace(new RegExp(`^${verb}\\s+`, "i"), "").trim();
+		const label = verb === "ask"
+			? choice.label
+			: choice.label.replace(new RegExp(`^${verb}\\s+`, "i"), "").trim();
 		(byVerb[verb] ??= []).push({
 			label: label === "" ? choice.label : label,
 			detail: choice.detail,
@@ -478,7 +491,9 @@ function nameChoices(
 		label: name,
 		command: verb === "talk"
 			? `talk to ${name.toLowerCase()}`
-			: `${verb} ${name.toLowerCase()}`,
+			: verb === "ask"
+				? name.toLowerCase()
+				: `${verb} ${name.toLowerCase()}`,
 	}));
 }
 
@@ -509,6 +524,7 @@ const CONTEXT_NAME_LISTS: Record<ContextVerb, keyof ActionContext> = {
 	heal: "healing",
 	examine: "examinables",
 	talk: "npcs",
+	ask: "topics",
 	use: "usableItems",
 	cast: "spells",
 	take: "takeables",
@@ -531,7 +547,7 @@ export function deriveChoices(input: PlanInput, scene: SceneKind): Record<Contex
 	const context = input.context ?? null;
 
 	const derived: Record<ContextVerb, ContextChoice[]> = {
-		heal: [], examine: [], talk: [], use: [], cast: [], take: [],
+		heal: [], examine: [], talk: [], ask: [], use: [], cast: [], take: [],
 		give: [], store: [], retrieve: [], buy: [], sell: [],
 	};
 
@@ -844,9 +860,11 @@ export function planActions(input: PlanInput): ActionPlan {
 		}),
 		coreButton("examine", "examine", examineValid, { popup: "examine" }),
 		coreButton("search", "search", has("search"), { command: "search" }),
-		choices.talk.length > 1
-			? coreButton("talk", "talk", talkValid, { popup: "talk" })
-			: coreButton("talk", "talk", talkValid, {
+		choices.ask.length > 0
+			? coreButton("talk", "talk", true, { popup: "ask" })
+			: choices.talk.length > 1
+				? coreButton("talk", "talk", talkValid, { popup: "talk" })
+				: coreButton("talk", "talk", talkValid, {
 				command: choices.talk.length === 1 && !has("talk")
 					? choices.talk[0].command
 					: "talk",
@@ -875,6 +893,8 @@ export function planActions(input: PlanInput): ActionPlan {
 		"inventory", "equip", "character", "examine", "examine feature",
 		// Lay on Hands lives in the combat heal popup, not the strip.
 		...(scene === "combat" ? ["lay on hands"] : []),
+		// Conversation topics/responses live in the ask popup.
+		...choices.ask.map((choice) => choice.command.trim().toLowerCase()),
 	]);
 	if (saveQuitCommand !== null) {
 		consumed.add("save and quit");

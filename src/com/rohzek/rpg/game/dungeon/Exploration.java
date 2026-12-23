@@ -18,6 +18,8 @@ import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.ItemPotion;
 import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.game.items.Weapon;
+import com.rohzek.rpg.game.npc.Dialogue;
+import com.rohzek.rpg.game.npc.DungeonDialogue;
 import com.rohzek.rpg.game.npc.NpcRegistry;
 import com.rohzek.rpg.game.npc.NpcSheet;
 import com.rohzek.rpg.util.DynamicText;
@@ -196,7 +198,7 @@ public class Exploration
 		case USE:
 			return use(room, command);
 		case TALK:
-			talk(room);
+			talk(room, command.argument);
 			autosave();
 			return null;
 		case FIGHT:
@@ -741,7 +743,7 @@ public class Exploration
 		Typewriter.Type("  use <item>             drink a potion, etc.");
 		Typewriter.Type("  use <item> on <thing>  interact with a room feature");
 		Typewriter.Type("  open chest             ...carefully. Some chests bite.");
-		Typewriter.Type("  talk                   speak with whoever is here (shows their sheet)");
+		Typewriter.Type("  talk                   converse with whoever is here (ask <name> about home/seen/warning)");
 		Typewriter.Type("  heal / give potion     help a wounded adventurer");
 		Typewriter.Type("  fight                  start combat with the room's enemy");
 		Typewriter.Type("  inventory / character  your pack, purse, and stats");
@@ -1494,95 +1496,81 @@ public class Exploration
 		}
 	}
 
-	private void talk(Room room)
+	/**
+	 * A real conversation with whoever is here: generated traits and
+	 * a home town, returning memory (helped/healed, robbed,
+	 * attacked) in the greeting and the memory topic, numbered or
+	 * typed topics (why / seen / home / warning / themselves /
+	 * memory / sheet / goodbye), and deeper/kind/neutral/rude
+	 * follow-ups with the same capped anti-farm opinion rules as
+	 * town (see Dialogue). First-talk benefits (prisoner potion,
+	 * pilgrim water, ghost XP, rival coins, wounded options) fire
+	 * exactly once, on opening, as before; hostile NPCs still
+	 * refuse. Dead or resolved NPCs never talk.
+	 */
+	private void talk(Room room, String argument)
 	{
 		if (!room.npcPresent())
 		{
-			Typewriter.Type("There's no one here to talk to.");
+			if (room.npcDead && room.npcPersonalName != null)
+			{
+				Typewriter.Type(room.npcPersonalName
+						+ " is gone. The dead do not converse.", Style.WARNING);
+			} else
+			{
+				Typewriter.Type("There's no one here to talk to.");
+			}
 			return;
 		}
 		String name = room.npcPersonalName;
-		String hint = bossHint(room, this.dungeon.bossRoom());
 		boolean hostile = room.npcOpinion <= -30;
 		boolean cold = room.npcOpinion < -10;
-		if (room.npcReturning && !room.npcTalked)
+		boolean firstTalk = !room.npcTalked;
+		room.npcDialogueVisits++;
+		int visits = room.npcDialogueVisitsBy
+				.getOrDefault(this.character.name, 0) + 1;
+		room.npcDialogueVisitsBy.put(this.character.name, visits);
+		if (room.npcPersonality.isEmpty())
 		{
-			// Fourth-wall aware, like the town: they know the player,
-			// address only the character by name.
-			if (room.npcHealedFlag || room.npcHelped)
-			{
-				Typewriter.Type(name + " lights up. \"You again -- well, " + this.character.name
-						+ ", this time. You helped me once. I don't forget that.\"", Style.NPC);
-			} else if (room.npcRobbed || room.npcAttacked || room.npcHarmed)
-			{
-				Typewriter.Type(name + " steps back, hand near their " + room.npcWeapon
-						+ ". \"I remember you, whatever name you're wearing, "
-						+ this.character.name + ". Keep your hands where I can see them.\"",
-						Style.NPC);
-			} else
-			{
-				Typewriter.Type(name + " nods. \"We keep meeting down here, "
-						+ this.character.name + ". Funny, that.\"", Style.NPC);
-			}
+			room.npcPersonality = Dialogue.traitsFor(npcDialogueKey(room));
 		}
 		if (hostile)
 		{
 			Typewriter.Type(name + " wants nothing to do with you. \"Walk away, "
 					+ this.character.name + ".\"", Style.NPC);
-		} else
+			room.npcTalked = true;
+			NpcRegistry.updateFromRoom(room, this.character.name);
+			return;
+		}
+		sayDungeonNpc(room, DungeonDialogue.greeting(dungeonContext(room, visits)));
+		if (firstTalk && !cold)
 		{
 			switch (room.npcKind)
 			{
-			case "wounded":
-				Typewriter.Type(name + " is clutching a wound (" + room.npcHp + "/"
-						+ room.npcMaxHp + " HP). \""
-						+ ("Paladin".equals(room.npcClass)
-								? "An oath doesn't stop bleeding, apparently. My own hands are "
-										+ "spent -- yours aren't."
-								: "Bit off more than I could chew. Heal me, spare a potion, "
-										+ "or leave me -- I'll still be here if you come back.")
-						+ " " + hint + "\"", Style.NPC);
-				Typewriter.Type("Options: heal (paladin Lay on Hands), give potion, "
-						+ "or walk away and return later.", Style.COMMAND);
-				break;
-			case "prisoner":
-				Typewriter.Type(name + " rattles their chains. \"Please... the boss keeps "
-						+ "the keys. " + hint + " Take this, I hid it from them.\"", Style.NPC);
-				if (!room.npcTalked && !cold)
-				{
-					this.character.inventory.items.add(Items.LESSER_POTION_OF_HEALING.copy());
-					Typewriter.Type("Received: Lesser Potion of Healing.");
-					markHelped(room);
-				}
-				break;
-			case "pilgrim":
-				Typewriter.Type(name + " bows. \"The deep places test us all. " + hint + "\"",
-						Style.NPC);
-				if (!room.npcTalked && !cold)
-				{
-					int before = this.character.health.current;
-					this.character.health.Restore(Rng.roll("1d6+2"));
-					Typewriter.Type("They share blessed water; you recover "
-							+ (this.character.health.current - before) + " HP.");
-					markHelped(room);
-				}
-				break;
-			case "ghost":
-				Typewriter.Type(name + "'s ghost drifts closer. \"I died down here, you know. "
-						+ hint + " Don't make my mistake: potions, friend. Always potions.\"",
-						Style.NPC);
-				if (!room.npcTalked && !cold)
-				{
-					this.character.GainEXP(10 * this.dungeon.floor);
-					Typewriter.Type("Their story teaches you something. (+"
-							+ (10 * this.dungeon.floor) + " XP)");
-					markHelped(room);
-				}
-				break;
-			case "rival":
-				Typewriter.Type(name + " grins. \"Race you to the boss. " + hint
-						+ " Here, for luck.\"", Style.NPC);
-				if (!room.npcTalked && !cold && !room.npcCoins.isEmpty())
+			case "wounded" -> Typewriter.Type(
+					"Options: heal (paladin Lay on Hands), give potion, "
+							+ "or walk away and return later.", Style.COMMAND);
+			case "prisoner" -> {
+				this.character.inventory.items
+						.add(Items.LESSER_POTION_OF_HEALING.copy());
+				Typewriter.Type("Received: Lesser Potion of Healing.");
+				markHelped(room);
+			}
+			case "pilgrim" -> {
+				int before = this.character.health.current;
+				this.character.health.Restore(Rng.roll("1d6+2"));
+				Typewriter.Type("They share blessed water; you recover "
+						+ (this.character.health.current - before) + " HP.");
+				markHelped(room);
+			}
+			case "ghost" -> {
+				this.character.GainEXP(10 * this.dungeon.floor);
+				Typewriter.Type("Their story teaches you something. (+"
+						+ (10 * this.dungeon.floor) + " XP)");
+				markHelped(room);
+			}
+			case "rival" -> {
+				if (!room.npcCoins.isEmpty())
 				{
 					com.rohzek.rpg.game.character.Coins gift = room.npcCoins.copy();
 					room.npcCoins.clear();
@@ -1590,20 +1578,315 @@ public class Exploration
 					Typewriter.Type("Received: " + gift.describe() + ".");
 					markHelped(room);
 				}
-				break;
-			default:
-				Typewriter.Type(name + " nods at you. \"" + hint + "\"", Style.NPC);
-				break;
 			}
-			if (cold && !room.npcTalked)
-			{
-				Typewriter.Type(name + " helps no further. Opinion matters, even down here.",
-						Style.WARNING);
+			default -> { }
 			}
+		} else if (firstTalk && cold)
+		{
+			Typewriter.Type(name + " helps no further. Opinion matters, even down here.",
+					Style.WARNING);
 		}
 		room.npcTalked = true;
-		Typewriter.Type("\n" + room.npcSheet().sheet(room.npcHp, room.npcOpinion), Style.NPC);
 		NpcRegistry.updateFromRoom(room, this.character.name);
+		autosave();
+
+		Dialogue.Ask ask = Dialogue.parseAsk(argument == null ? "" : argument,
+				List.of(name, room.npcKind));
+		Dialogue.Topic pending = ask == null ? null
+				: mapDungeonTopic(ask.topic());
+		if (pending == null && ask != null && ask.rawTopic() != null
+				&& !ask.rawTopic().isEmpty())
+		{
+			Typewriter.Type(name + " shakes their head. \"Ask why I'm here, "
+					+ "what I've seen, about home, for a warning, or what I "
+					+ "remember, " + this.character.name + ".\"", Style.WARNING);
+		}
+		while (true)
+		{
+			if (!room.npcPresent())
+			{
+				return;
+			}
+			if (pending != null)
+			{
+				Dialogue.Topic topic = pending;
+				pending = null;
+				if (topic == Dialogue.Topic.GOODBYE)
+				{
+					sayDungeonNpc(room, DungeonDialogue.goodbyeLine(
+							dungeonContext(room, visits)));
+					return;
+				}
+				if (topic == Dialogue.Topic.SHEET)
+				{
+					Typewriter.Type("\n" + room.npcSheet().sheet(room.npcHp,
+							room.npcOpinion), Style.NPC);
+					continue;
+				}
+				String outcome = discussDungeonTopic(room, topic, visits);
+				if (outcome == null)
+				{
+					continue;
+				}
+				if (outcome.startsWith("topic:"))
+				{
+					pending = Dialogue.Topic.valueOf(outcome.substring(6));
+					continue;
+				}
+				if (outcome.equals("goodbye"))
+				{
+					sayDungeonNpc(room, DungeonDialogue.goodbyeLine(
+							dungeonContext(room, visits)));
+				}
+				return;
+			}
+			printDungeonTopicMenu(room);
+			String input = io.readLine();
+			if (input == null)
+			{
+				autosave();
+				return;
+			}
+			String text = input.trim().toLowerCase(Locale.ROOT);
+			if (text.isEmpty())
+			{
+				continue;
+			}
+			if (Dialogue.isGoodbye(text))
+			{
+				sayDungeonNpc(room, DungeonDialogue.goodbyeLine(
+						dungeonContext(room, visits)));
+				return;
+			}
+			if ("wounded".equals(room.npcKind)
+					&& (text.equals("heal") || text.startsWith("heal ")))
+			{
+				healWounded(room, text.substring(4).trim());
+				autosave();
+				return;
+			}
+			if ("wounded".equals(room.npcKind) && text.startsWith("give"))
+			{
+				givePotion(room, text.substring(4).trim());
+				autosave();
+				return;
+			}
+			Dialogue.Topic topic = Dialogue.parseTopicChoice(text,
+					DungeonDialogue.MENU, List.of(name, room.npcKind));
+			if (topic == null)
+			{
+				Typewriter.Type("Pick a number, or ask about: why, seen, "
+						+ "home, warning, yourself, memory. 'goodbye' to "
+						+ "leave.", Style.WARNING);
+				continue;
+			}
+			pending = topic;
+		}
+	}
+
+	/** One dungeon topic plus follow-ups; outcome codes as in town. */
+	private String discussDungeonTopic(Room room, Dialogue.Topic topic,
+			int visits)
+	{
+		Dialogue.noteTopic(room.npcDialogueTopicsDone, this.character.name,
+				topic);
+		sayDungeonNpc(room, DungeonDialogue.topicLine(topic,
+				dungeonContext(room, visits)));
+		NpcRegistry.updateFromRoom(room, this.character.name);
+		autosave();
+		while (true)
+		{
+			printDungeonFollowUpMenu(room);
+			String input = io.readLine();
+			if (input == null)
+			{
+				autosave();
+				return "";
+			}
+			String text = input.trim().toLowerCase(Locale.ROOT);
+			if (text.isEmpty())
+			{
+				continue;
+			}
+			if (Dialogue.isGoodbye(text) || text.equals("6"))
+			{
+				return "goodbye";
+			}
+			if (text.equals("5") || text.equals("topics")
+					|| text.equals("back to topics") || text.equals("menu"))
+			{
+				return null;
+			}
+			if ("wounded".equals(room.npcKind)
+					&& (text.equals("heal") || text.startsWith("heal ")))
+			{
+				healWounded(room, text.substring(4).trim());
+				autosave();
+				return "";
+			}
+			if ("wounded".equals(room.npcKind) && text.startsWith("give"))
+			{
+				givePotion(room, text.substring(4).trim());
+				autosave();
+				return "";
+			}
+			Dialogue.Tone tone = Dialogue.parseTone(text);
+			if (tone == Dialogue.Tone.DEEPER)
+			{
+				sayDungeonNpc(room, DungeonDialogue.deeperLine(topic,
+						dungeonContext(room, visits)));
+				continue;
+			}
+			if (tone != null)
+			{
+				boolean repeat = (tone == Dialogue.Tone.KIND
+						|| tone == Dialogue.Tone.RUDE)
+						&& Dialogue.toneAlreadyUsed(
+								room.npcDialogueOpinionSeen,
+								this.character.name, topic, tone);
+				sayDungeonNpc(room, DungeonDialogue.toneLine(tone,
+						dungeonContext(room, visits)));
+				int delta = Dialogue.applyToneOpinion(
+						room.npcDialogueOpinionSeen, this.character.name,
+						topic, tone, room.npcOpinion);
+				if (delta != 0)
+				{
+					room.npcOpinion = Math.max(-100,
+							Math.min(100, room.npcOpinion + delta));
+					Typewriter.Type("(" + room.npcPersonalName
+							+ "'s opinion of " + this.character.name + ": "
+							+ com.rohzek.rpg.game.town.Town
+									.opinionLabel(room.npcOpinion) + ".)",
+							Style.ITEM);
+				} else if (repeat)
+				{
+					Typewriter.Type("(" + room.npcPersonalName
+							+ " has heard that from " + this.character.name
+							+ " before; opinion unchanged.)", Style.ITEM);
+				}
+				NpcRegistry.updateFromRoom(room, this.character.name);
+				autosave();
+				return null;
+			}
+			Dialogue.Topic next = Dialogue.parseTopicChoice(text,
+					DungeonDialogue.MENU,
+					List.of(room.npcPersonalName, room.npcKind));
+			if (next != null && next != Dialogue.Topic.GOODBYE)
+			{
+				return "topic:" + next.name();
+			}
+			Typewriter.Type("1 ask deeper, 2 kind, 3 neutral, 4 rude, "
+					+ "5 back to topics, 6 goodbye -- or type a topic.",
+					Style.WARNING);
+		}
+	}
+
+	private String npcDialogueKey(Room room)
+	{
+		return room.npcId != null ? room.npcId
+				: room.npcPersonalName + "|" + room.npcKind;
+	}
+
+	private DungeonDialogue.Context dungeonContext(Room room, int visits)
+	{
+		String alignment = this.character.character_class == null
+				|| this.character.character_class.getAlignment() == null ? ""
+						: this.character.character_class.getAlignment().name;
+		return new DungeonDialogue.Context(this.character.name, room.npcKind,
+				room.npcPersonalName, room.npcRace, room.npcClass,
+				room.npcAlignment, room.npcLevel, room.npcWeapon,
+				this.dungeon.floor, bossHint(room, this.dungeon.bossRoom()),
+				room.npcPersonality, Dialogue.homeFor(npcDialogueKey(room)),
+				room.npcOpinion, room.npcReturning, room.npcHelped,
+				room.npcHealedFlag, room.npcRobbed, room.npcAttacked,
+				room.npcHarmed, room.npcTimesMet, visits,
+				this.character.race == null ? "" : this.character.race.name,
+				this.character.className(), alignment,
+				this.character.isFallenPaladin(),
+				this.character.health.current, this.character.health.max,
+				this.character.level);
+	}
+
+	/** Town topic words heard down here map to dungeon topics. */
+	private static Dialogue.Topic mapDungeonTopic(Dialogue.Topic topic)
+	{
+		if (topic == null)
+		{
+			return null;
+		}
+		return switch (topic)
+		{
+		case SERVICE -> Dialogue.Topic.WARNING;
+		case GOSSIP, EVENTS, OTHERS -> Dialogue.Topic.MEMORY;
+		case DUNGEON -> Dialogue.Topic.SEEN;
+		default -> topic;
+		};
+	}
+
+	private void sayDungeonNpc(Room room, String line)
+	{
+		Typewriter.Type("\n" + room.npcPersonalName + ": \"" + line + "\"",
+				Style.NPC);
+	}
+
+	private void printDungeonTopicMenu(Room room)
+	{
+		StringBuilder menu = new StringBuilder("\nTalking with ")
+				.append(room.npcPersonalName).append(" (")
+				.append(room.npcKind).append("):");
+		List<GameIO.ContextChoice> choices = new ArrayList<>();
+		for (int i = 0; i < DungeonDialogue.MENU.size(); i++)
+		{
+			Dialogue.Topic topic = DungeonDialogue.MENU.get(i);
+			menu.append("\n  ").append(i + 1).append(". ")
+					.append(DungeonDialogue.topicLabel(topic,
+							room.npcPersonalName));
+			choices.add(new GameIO.ContextChoice("topic",
+					DungeonDialogue.topicLabel(topic, room.npcPersonalName),
+					DungeonDialogue.topicCommand(topic), null));
+		}
+		if ("wounded".equals(room.npcKind))
+		{
+			menu.append("\n  heal / give potion -- help them, then step back");
+			choices.add(new GameIO.ContextChoice("service", "Heal them",
+					"heal", null));
+			choices.add(new GameIO.ContextChoice("service",
+					"Give a potion", "give potion", null));
+		}
+		io.setContextChoices(choices);
+		Typewriter.TypeInstant(menu.toString(), Style.COMMAND);
+		if (io.printsActionOptions())
+		{
+			Typewriter.TypeInstant("[number or keyword / ask about <topic>"
+					+ " / goodbye]", Style.COMMAND);
+		}
+	}
+
+	private void printDungeonFollowUpMenu(Room room)
+	{
+		List<GameIO.ContextChoice> choices = new ArrayList<>();
+		choices.add(new GameIO.ContextChoice("response", "Ask deeper",
+				"ask deeper", null));
+		choices.add(new GameIO.ContextChoice("response",
+				"Say something kind", "kind", null));
+		choices.add(new GameIO.ContextChoice("response",
+				"Keep it neutral", "neutral", null));
+		choices.add(new GameIO.ContextChoice("response",
+				"Say something rude", "rude", null));
+		choices.add(new GameIO.ContextChoice("response",
+				"Back to topics", "topics", null));
+		choices.add(new GameIO.ContextChoice("response", "Say goodbye",
+				"goodbye", null));
+		io.setContextChoices(choices);
+		Typewriter.TypeInstant("\n  1. Ask deeper\n  2. Say something kind"
+				+ "\n  3. Keep it neutral\n  4. Say something rude"
+				+ "\n  5. Back to topics\n  6. Say goodbye",
+				Style.COMMAND);
+		if (io.printsActionOptions())
+		{
+			Typewriter.TypeInstant("[1-6 / deeper / kind / neutral / rude"
+					+ " / goodbye]", Style.COMMAND);
+		}
 	}
 
 	private void markHelped(Room room)

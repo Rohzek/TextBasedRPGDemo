@@ -4,6 +4,7 @@ import type { Room } from "../dungeon/Room.js";
 import { Spells } from "../magic/Spells.js";
 import { Storage } from "../../util/savegame/SaveStorage.js";
 import type { JavaRandom } from "../../util/JavaRandom.js";
+import { Dialogue } from "./Dialogue.js";
 import { NpcSheet } from "./NpcSheet.js";
 
 /**
@@ -142,6 +143,8 @@ export class NpcRegistry
 				const record = room.toNpcRecord();
 				record.id = NpcRegistry.newId();
 				record.origin = "dungeon";
+				record.personality = Dialogue.traitsFor(record.id);
+				room.npcPersonality = [...record.personality];
 				record.timesMet = 1;
 				record.lastCharacter = characterName;
 				room.npcId = record.id;
@@ -208,6 +211,24 @@ export class NpcRegistry
 			record.attacked = record.attacked || existing.attacked;
 			record.harmed = record.harmed || existing.harmed;
 			record.timesMet = Math.max(existing.timesMet, record.timesMet);
+			if (record.personality.length === 0) {
+				record.personality = [...existing.personality];
+			}
+			record.dialogueVisits = Math.max(existing.dialogueVisits, record.dialogueVisits);
+			for (const [name, count] of existing.dialogueVisitsBy) {
+				record.dialogueVisitsBy.set(name,
+					Math.max(count, record.dialogueVisitsBy.get(name) ?? 0));
+			}
+			for (const key of existing.dialogueTopicsDone) {
+				if (!record.dialogueTopicsDone.includes(key)) {
+					record.dialogueTopicsDone.push(key);
+				}
+			}
+			for (const key of existing.dialogueOpinionSeen) {
+				if (!record.dialogueOpinionSeen.includes(key)) {
+					record.dialogueOpinionSeen.push(key);
+				}
+			}
 			record.alive = (record.alive && existing.alive) || !room.npcDead;
 			if (room.npcDead)
 			{
@@ -267,6 +288,17 @@ export class NpcRegistry
 			harmed: record.harmed,
 			times_met: record.timesMet,
 		};
+		json["personality"] = [...record.personality];
+		const dialogueVisitsBy: Record<string, number> = {};
+		for (const [name, count] of record.dialogueVisitsBy) {
+			dialogueVisitsBy[name] = count;
+		}
+		json["dialogue"] = {
+			visits: record.dialogueVisits,
+			visits_by: dialogueVisitsBy,
+			topics_done: [...record.dialogueTopicsDone],
+			opinion_seen: [...record.dialogueOpinionSeen],
+		};
 		json["last_seen"] = record.lastSeen;
 		json["last_character"] = record.lastCharacter;
 		json["steal_dc"] = sheet.stealDc;
@@ -317,6 +349,24 @@ export class NpcRegistry
 				record.attacked = NpcRegistry.bool(history, "attacked");
 				record.harmed = NpcRegistry.bool(history, "harmed");
 				record.timesMet = NpcRegistry.integer(history, "times_met", 0);
+			}
+			record.personality = NpcRegistry.stringList(json, "personality");
+			if (typeof json["dialogue"] === "object" && json["dialogue"] !== null) {
+				const dialogue = json["dialogue"] as Record<string, unknown>;
+				record.dialogueVisits = NpcRegistry.integer(dialogue, "visits", 0);
+				if (typeof dialogue["visits_by"] === "object"
+						&& dialogue["visits_by"] !== null) {
+					for (const [name, count] of Object.entries(
+							dialogue["visits_by"] as Record<string, unknown>)) {
+						record.dialogueVisitsBy.set(name, Math.trunc(Number(count)));
+					}
+				}
+				record.dialogueTopicsDone = NpcRegistry.stringList(dialogue, "topics_done");
+				record.dialogueOpinionSeen = NpcRegistry.stringList(dialogue, "opinion_seen");
+			}
+			if (record.personality.length === 0 && record.origin === "dungeon"
+					&& record.id !== null) {
+				record.personality = Dialogue.traitsFor(record.id);
 			}
 			record.lastSeen = NpcRegistry.str(json, "last_seen") as string;
 			record.lastCharacter = NpcRegistry.str(json, "last_character") as string;
@@ -406,6 +456,11 @@ export namespace NpcRegistry
 		public attacked = false;
 		public harmed = false;
 		public timesMet = 0;
+		public personality: string[] = [];
+		public dialogueVisits = 0;
+		public dialogueVisitsBy: Map<string, number> = new Map();
+		public dialogueTopicsDone: string[] = [];
+		public dialogueOpinionSeen: string[] = [];
 		public lastSeen = "";
 		public lastCharacter = "";
 	}
