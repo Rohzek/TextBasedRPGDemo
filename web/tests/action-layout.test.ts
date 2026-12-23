@@ -601,24 +601,49 @@ describe("guest sync prompt", () => {
 	});
 });
 
-describe("map zoom-out fit (fixed cells, never stretched)", () => {
-	test("few tiles natural size; many tiles uniform scale to fit", async () => {
+describe("map camera (fixed cells, readable floor, player-centered)", () => {
+	test("few tiles natural size; town bounds uniform scale to fit", async () => {
 		const { mapFit, MAP_CELL_PX } = await import("../src/ui/TerminalIO.js");
-		// One discovered tile: natural size, full labels.
 		let fit = mapFit(1, 1, 280, 400);
 		assert.equal(fit.scale, 1);
 		assert.equal(fit.width, MAP_CELL_PX);
 		assert.equal(fit.labels, "full");
-		// Full town bounds in a desktop rail: zooms out, aspect kept.
 		fit = mapFit(7, 7, 280, 400);
 		assert.ok(fit.scale < 1 && fit.width <= 280 && fit.height <= 400);
 		assert.ok(Math.abs(fit.width - fit.height) < 0.001, "square stays square");
-		// Wide dungeon in a phone strip: width-bound, labels collapse.
-		fit = mapFit(10, 3, 360, 150);
-		assert.ok(fit.width <= 360 && fit.height <= 150);
-		assert.notEqual(fit.labels, "full");
-		// Tall bounds height-bound; scale never exceeds 1 (no stretch).
-		fit = mapFit(2, 10, 280, 300);
-		assert.ok(fit.height <= 300 && fit.scale <= 1);
+	});
+	test("big floor: zoom stops at readable floor, player centered, pan clamped", async () => {
+		const { mapCamera, MAP_MIN_SCALE, MAP_CELL_PX, MAP_GAP_PX } =
+			await import("../src/ui/TerminalIO.js");
+		// 10x10 dungeon in a desktop rail: would fit at ~0.49,
+		// floor holds 0.58 and the view centers the player.
+		const cam = mapCamera(10, 10, 9, 5, 280, 400);
+		assert.equal(cam.scale, MAP_MIN_SCALE);
+		assert.ok(MAP_CELL_PX * cam.scale >= 31, "cells stay readable");
+		assert.equal(cam.pannable, true);
+		// Player tile (col 9) center lands mid-viewport, clamped
+		// so no blank gutter past the right edge.
+		const cell = (MAP_CELL_PX + MAP_GAP_PX) * cam.scale;
+		const playerCx = 9 * cell + MAP_CELL_PX * cam.scale / 2 + cam.x;
+		assert.ok(playerCx <= 280 && playerCx > 140, "player visible, right side");
+		assert.ok(cam.x + cam.width >= 280 - 0.001, "no right gutter");
+		assert.ok(cam.x <= 0, "no left gutter");
+		// Dragging far past edges clamps to the same bounds.
+		const dragged = mapCamera(10, 10, 9, 5, 280, 400, { x: 9999, y: -9999 });
+		assert.equal(dragged.x, 0);
+		assert.equal(dragged.y, cam.viewHeight - dragged.height);
+		// Player at origin corner: clamped to top-left, visible.
+		const corner = mapCamera(10, 10, 0, 0, 280, 400);
+		assert.equal(corner.x, 0);
+		assert.equal(corner.y, 0);
+		// Phone strip: height caps, still floor scale + pannable.
+		const phone = mapCamera(10, 10, 5, 5, 360, 150);
+		assert.equal(phone.scale, MAP_MIN_SCALE);
+		assert.equal(phone.viewHeight, 150);
+		assert.equal(phone.pannable, true);
+		// Small map that fits: centered, not pannable, pan ignored.
+		const small = mapCamera(3, 3, 0, 0, 280, 400, { x: 999, y: 999 });
+		assert.equal(small.pannable, false);
+		assert.ok(Math.abs(small.x - (280 - small.width) / 2) < 0.001);
 	});
 });
