@@ -50,9 +50,18 @@ body {
 	font-family: ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas,
 		"Liberation Mono", monospace;
 	display: grid;
+	/* Right rail is reserved for the direction pad, so it never
+	   overlays terminal text or the input. */
+	grid-template-columns: minmax(0, 1fr) 10rem;
 	grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+	grid-template-areas:
+		"toolbar toolbar"
+		"stage pad"
+		"clickable pad"
+		"actions pad"
+		"input input";
 	height: 100dvh;
-	max-width: 62rem;
+	max-width: 74rem;
 	margin-inline: auto;
 	padding: max(0.5rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right))
 		max(0.5rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
@@ -62,6 +71,7 @@ body {
 /* -- Toolbar -------------------------------------------------------- */
 
 #toolbar {
+	grid-area: toolbar;
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -73,6 +83,12 @@ body {
 	letter-spacing: 0.08em;
 	color: var(--cyan);
 	text-shadow: 0 0 8px rgba(0, 229, 255, 0.65);
+}
+
+#game-controls {
+	display: inline-flex;
+	flex-wrap: nowrap;
+	gap: 0.5rem;
 	margin-right: auto;
 }
 
@@ -99,10 +115,15 @@ body {
 	cursor: pointer;
 }
 
-.toolbar-button:hover,
+.toolbar-button:hover:not(:disabled),
 .toolbar-button:focus-visible {
 	border-color: var(--cyan);
 	color: var(--cyan);
+}
+
+.toolbar-button:disabled {
+	opacity: 0.42;
+	cursor: default;
 }
 
 #toolbar-status {
@@ -119,13 +140,17 @@ body {
 
 @media (min-width: 48.01rem) {
 	body:has(#map-panel:not([hidden])) {
-		max-width: 82rem;
+		max-width: 88rem;
 	}
 }
 
 /* -- Account sync hooks (ui/SyncUI.ts) -------------------------------- */
 
 #sync-area {
+	/* Own row at the title so long guest/synced text never wraps
+	   the export/import buttons; hidden entirely in game. */
+	flex-basis: 100%;
+	order: 10;
 	display: inline-flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -146,6 +171,8 @@ body {
 #sync-status[data-tone="ok"] { color: var(--green); }
 #sync-status[data-tone="error"] { color: var(--red); }
 #sync-status[data-tone="conflict"] { color: var(--gold); font-weight: 700; }
+#sync-status[data-tone="guest"] { color: var(--red); font-weight: 700; }
+#sync-status[data-tone="guest"] a { color: inherit; text-decoration: underline; }
 
 #sync-actions {
 	display: inline-flex;
@@ -239,6 +266,7 @@ body {
 /* -- Stage: terminal + map side by side ------------------------------- */
 
 #stage {
+	grid-area: stage;
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto;
 	gap: 0.5rem;
@@ -317,13 +345,60 @@ body {
 /* -- Tap-button action row -------------------------------------------- */
 
 #actions {
+	grid-area: actions;
+	display: grid;
+	gap: 0.45rem;
+	min-width: 0;
+	padding: 0.1rem;
+}
+
+/* Fixed 12-slot core verb grid: slots never move; invalid verbs
+   stay as disabled placeholders (see ui/ActionLayout.ts). */
+.core-actions {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: 0.45rem;
+}
+
+.core-button {
+	appearance: none;
+	min-width: 0;
+	min-height: 2.75rem;
+	overflow-wrap: anywhere;
+	padding: 0.45rem 0.35rem;
+	background: rgba(0, 229, 255, 0.06);
+	border: 1px solid rgba(0, 229, 255, 0.55);
+	border-radius: var(--radius);
+	color: var(--cyan);
+	font: inherit;
+	font-size: 0.98rem;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.core-button:hover:not(:disabled),
+.core-button:focus-visible {
+	background: rgba(0, 229, 255, 0.16);
+	box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+}
+
+.core-button:disabled {
+	opacity: 0.34;
+	border-color: var(--panel-edge);
+	color: var(--muted);
+	cursor: default;
+	box-shadow: none;
+}
+
+/* Secondary strip: one stable-height row; many menu choices
+   scroll sideways instead of pushing the input off screen. */
+.context-actions {
 	display: flex;
-	flex-wrap: wrap;
-	gap: 0.5rem;
-	/* Many buttons (town/combat) scroll in their own strip instead
-	   of pushing the input off a phone screen. */
-	max-height: 32dvh;
-	overflow-y: auto;
+	flex-wrap: nowrap;
+	gap: 0.45rem;
+	min-height: 2.75rem;
+	overflow-x: auto;
+	overflow-y: hidden;
 	overscroll-behavior: contain;
 	padding: 0.1rem;
 	scrollbar-color: var(--panel-edge) transparent;
@@ -335,9 +410,10 @@ body {
 
 .action-button {
 	appearance: none;
-	flex: 1 1 8.5rem;
-	min-width: 0;
-	min-height: 3rem;
+	flex: 1 0 auto;
+	min-width: 6.5rem;
+	max-width: 14rem;
+	min-height: 2.75rem;
 	overflow-wrap: anywhere;
 	padding: 0.6rem 1rem;
 	background: rgba(0, 229, 255, 0.06);
@@ -367,7 +443,8 @@ body {
 }
 
 .continue-button {
-	flex-basis: 100%;
+	flex: 1 1 100%;
+	max-width: none;
 	min-height: 3.5rem;
 	font-size: 1.1rem;
 	border-color: rgba(255, 46, 166, 0.7);
@@ -385,6 +462,7 @@ body {
 /* -- Command input ------------------------------------------------------ */
 
 #input-form {
+	grid-area: input;
 	display: flex;
 	gap: 0.5rem;
 	align-items: stretch;
@@ -469,6 +547,7 @@ body {
 /* -- Clickable store/storage lists ------------------------------------ */
 
 #clickable-panel {
+	grid-area: clickable;
 	background: var(--panel);
 	border: 1px solid rgba(255, 191, 63, 0.45);
 	border-radius: var(--radius);
@@ -792,19 +871,14 @@ body {
 		min-height: 2.9rem;
 	}
 
-	#actions {
-		max-height: 24dvh;
-	}
-
 	.action-button {
-		flex-basis: calc(33.333% - 0.34rem);
-		min-height: 2.75rem;
-		padding: 0.45rem 0.4rem;
+		min-width: 5.5rem;
+		min-height: 2.6rem;
+		padding: 0.4rem 0.5rem;
 	}
 
 	.continue-button {
-		flex-basis: 100%;
-		min-height: 3.25rem;
+		min-height: 3rem;
 	}
 }
 
@@ -1280,3 +1354,310 @@ body {
 .sheet-figure .fig-star { fill: rgba(245, 220, 130, 0.9); stroke: #7a5a1e; stroke-width: 1.2; stroke-linejoin: round; }
 .sheet-figure .fig-feather { fill: rgba(176, 84, 120, 0.6); stroke: #4a3826; stroke-width: 1.6; stroke-linejoin: round; }
 .sheet-figure .fig-lute { fill: rgba(190, 140, 90, 0.65); stroke: #4a3826; stroke-width: 2; }
+
+/* -- Direction pad + context popups ----------------------------------- */
+/* The pad lives in its own reserved grid rail: right side on
+   desktop, compact bottom-right beside the action grid on phones.
+   It is always present (greyed when movement is invalid) and never
+   overlays terminal text or the command input. */
+
+#direction-pad {
+	grid-area: pad;
+	align-self: start;
+	justify-self: stretch;
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 0.4rem;
+	padding: 0.55rem;
+	background: var(--panel);
+	border: 1px solid var(--panel-edge);
+	border-radius: var(--radius);
+	box-shadow: 0 0 18px rgba(0, 229, 255, 0.08);
+}
+
+.pad-button {
+	appearance: none;
+	min-width: 0;
+	min-height: 3rem;
+	padding: 0.35rem 0.15rem;
+	background: rgba(57, 255, 136, 0.07);
+	border: 1px solid rgba(57, 255, 136, 0.55);
+	border-radius: var(--radius);
+	color: var(--green);
+	font: inherit;
+	font-size: 0.95rem;
+	font-weight: 700;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.pad-button:hover:not(:disabled),
+.pad-button:focus-visible {
+	background: rgba(57, 255, 136, 0.17);
+	box-shadow: 0 0 12px rgba(57, 255, 136, 0.35);
+}
+
+.pad-button:disabled {
+	opacity: 0.32;
+	border-color: var(--panel-edge);
+	color: var(--muted);
+	cursor: default;
+	box-shadow: none;
+}
+
+.pad-back:not(:disabled) {
+	border-color: rgba(255, 46, 166, 0.7);
+	background: rgba(255, 46, 166, 0.10);
+	color: #ff7ac4;
+	font-size: 0.85rem;
+}
+
+.inventory-button,
+.save-quit-button {
+	border-color: rgba(0, 229, 255, 0.45);
+	color: var(--cyan);
+}
+
+.save-quit-button {
+	border-color: rgba(255, 191, 63, 0.5);
+	color: var(--gold);
+}
+
+/* Context popup: choices + free-text fallback over a dim backdrop.
+   Cancel / Esc / backdrop submits nothing. */
+.popup-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 50;
+	background: rgba(2, 3, 8, 0.78);
+	display: grid;
+	place-items: center;
+	padding: max(0.6rem, env(safe-area-inset-top))
+		max(0.6rem, env(safe-area-inset-right))
+		max(0.6rem, env(safe-area-inset-bottom))
+		max(0.6rem, env(safe-area-inset-left));
+}
+
+.popup-dialog {
+	width: min(30rem, 100%);
+	max-height: 100%;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	background: var(--panel);
+	border: 1px solid rgba(0, 229, 255, 0.55);
+	border-radius: var(--radius);
+	box-shadow: 0 0 28px rgba(0, 229, 255, 0.25);
+	padding: 0.9rem;
+	scrollbar-color: var(--panel-edge) transparent;
+}
+
+.popup-title {
+	margin: 0 0 0.7rem;
+	color: var(--cyan);
+	font-size: 1.15rem;
+	text-transform: capitalize;
+}
+
+.popup-choices {
+	display: grid;
+	gap: 0.45rem;
+	max-height: 48dvh;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 0.1rem;
+}
+
+.popup-choice {
+	appearance: none;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.25rem 0.7rem;
+	min-height: 2.75rem;
+	padding: 0.5rem 0.8rem;
+	text-align: left;
+	background: rgba(0, 229, 255, 0.06);
+	border: 1px solid rgba(0, 229, 255, 0.45);
+	border-radius: var(--radius);
+	color: var(--text);
+	font: inherit;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.popup-choice:hover:not(:disabled),
+.popup-choice:focus-visible {
+	background: rgba(0, 229, 255, 0.16);
+	box-shadow: 0 0 12px rgba(0, 229, 255, 0.3);
+}
+
+.popup-choice:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.popup-choice-label {
+	color: var(--cyan);
+	font-weight: 700;
+	overflow-wrap: anywhere;
+}
+
+.popup-choice-detail {
+	color: var(--muted);
+	font-size: 0.88rem;
+	margin-left: auto;
+	text-align: right;
+	overflow-wrap: anywhere;
+}
+
+.popup-empty {
+	color: var(--muted);
+	margin: 0.2rem 0;
+}
+
+.popup-free {
+	display: flex;
+	gap: 0.45rem;
+	margin-top: 0.8rem;
+}
+
+.popup-free-input {
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 3rem;
+	padding: 0.55rem 0.75rem;
+	background: var(--bg);
+	border: 1px solid var(--panel-edge);
+	border-radius: var(--radius);
+	color: var(--text);
+	font: inherit;
+	font-size: 16px;
+	caret-color: var(--cyan);
+}
+
+.popup-free-input:focus {
+	outline: none;
+	border-color: var(--cyan);
+	box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+}
+
+.popup-free-send,
+.popup-cancel {
+	appearance: none;
+	min-height: 3rem;
+	padding: 0.55rem 1rem;
+	border-radius: var(--radius);
+	font: inherit;
+	font-weight: 700;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.popup-free-send {
+	background: rgba(255, 46, 166, 0.10);
+	border: 1px solid rgba(255, 46, 166, 0.65);
+	color: #ff7ac4;
+}
+
+.popup-cancel {
+	width: 100%;
+	margin-top: 0.6rem;
+	background: transparent;
+	border: 1px solid var(--panel-edge);
+	color: var(--muted);
+	font-weight: 400;
+}
+
+.popup-free-send:hover,
+.popup-cancel:hover,
+.popup-free-send:focus-visible,
+.popup-cancel:focus-visible {
+	border-color: var(--cyan);
+	color: var(--cyan);
+}
+
+/* Phones (incl. 390px): terminal keeps the full width; the pad
+   shrinks into the bottom-right beside the action grid, above the
+   input, covering neither. Top-bar trio stays on the first row. */
+@media (max-width: 48rem) {
+	body {
+		grid-template-columns: minmax(0, 1fr) 7.4rem;
+		grid-template-areas:
+			"toolbar toolbar"
+			"stage stage"
+			"clickable clickable"
+			"actions pad"
+			"input input";
+	}
+
+	#direction-pad {
+		align-self: end;
+		gap: 0.3rem;
+		padding: 0.4rem;
+	}
+
+	.pad-button {
+		min-height: 2.45rem;
+		font-size: 0.85rem;
+		padding: 0.25rem 0.05rem;
+	}
+
+	.core-actions {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 0.35rem;
+	}
+
+	.core-button {
+		min-height: 2.6rem;
+		font-size: 0.78rem;
+		letter-spacing: -0.02em;
+		padding: 0.35rem 0;
+	}
+
+	.context-actions {
+		min-height: 2.6rem;
+	}
+
+	#game-controls {
+		gap: 0.35rem;
+	}
+
+	#game-controls .toolbar-button {
+		min-height: 2.6rem;
+		padding: 0.35rem 0.55rem;
+		font-size: 0.82rem;
+	}
+}
+
+/* Title-only chrome: export/import + sync text hide in game
+   (body[data-screen], ui/TerminalIO.ts + ui/SyncUI.ts). The tiny
+   dot is the only in-game sync trace, and only on failure. */
+#sync-area[hidden],
+#export-saves[hidden],
+#import-saves[hidden] {
+	display: none;
+}
+
+#sync-error-dot {
+	flex: 0 0 auto;
+	width: 0.6rem;
+	height: 0.6rem;
+	border-radius: 50%;
+	background: var(--red);
+	box-shadow: 0 0 8px rgba(255, 56, 96, 0.8);
+	align-self: center;
+}
+
+#sync-error-dot[data-tone="conflict"] {
+	background: var(--gold);
+	box-shadow: 0 0 8px rgba(255, 191, 63, 0.8);
+}
+
+#sync-error-dot[hidden] {
+	display: none;
+}
+
+.context-placeholder {
+	opacity: 0.25;
+	cursor: default;
+}

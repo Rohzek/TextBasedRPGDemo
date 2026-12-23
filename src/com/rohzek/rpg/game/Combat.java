@@ -8,6 +8,7 @@ import com.rohzek.rpg.game.items.Item;
 import com.rohzek.rpg.game.items.ItemPotion;
 import com.rohzek.rpg.game.items.Items;
 import com.rohzek.rpg.game.items.Weapon;
+import com.rohzek.rpg.game.magic.Spells;
 import com.rohzek.rpg.util.GameIO;
 import com.rohzek.rpg.util.Style;
 import com.rohzek.rpg.util.Rng;
@@ -257,7 +258,11 @@ public class Combat
 				options.append(", Defuse");
 			}
 			options.append(", Run]");
-			Typewriter.Type(options.toString());
+			if (io.printsActionOptions())
+			{
+				Typewriter.Type(options.toString());
+			}
+			emitHealContext();
 			String playerInput = io.readLine();
 			if (playerInput == null)
 			{
@@ -270,9 +275,12 @@ public class Combat
 				Attack();
 				return true;
 			}
-			if (playerInput.equals("heal") || playerInput.equals("h"))
+			if (playerInput.equals("heal") || playerInput.equals("h")
+					|| playerInput.startsWith("heal ")
+					|| playerInput.startsWith("drink "))
 			{
-				if (Heal())
+				String named = playerInput.replaceFirst("^(heal|drink)\\s+", "").trim();
+				if (Heal(named.equals("heal") || named.equals("h") ? "" : named))
 				{
 					return true;
 				}
@@ -622,8 +630,94 @@ public class Combat
 		}
 	}
 
-	/** Returns false when there's no healing potion to drink. */
-	private boolean Heal()
+	/**
+	 * Healing choices for the web heal popup, emitted every player
+	 * turn: each health potion owned (grouped, with its heal dice),
+	 * Lay on Hands with the pool remaining, and known healing spells
+	 * with their dice and slots left (greyed when out of slots).
+	 * Commands are the exact typed equivalents: "heal <potion>",
+	 * "lay on hands", "cast <spell>". With nothing available, one
+	 * disabled placeholder carries the reason so the heal button can
+	 * grey out with it instead of wasting a turn. The console
+	 * ignores context choices; this keeps the engines in parity.
+	 */
+	private void emitHealContext()
+	{
+		java.util.List<GameIO.ContextChoice> choices = new java.util.ArrayList<>();
+		if (combatTestMode)
+		{
+			choices.add(new GameIO.ContextChoice("item",
+					Items.LESSER_POTION_OF_HEALING.name,
+					"heal " + Items.LESSER_POTION_OF_HEALING.name.toLowerCase(),
+					"heals " + Items.LESSER_POTION_OF_HEALING.level.getValue()
+						+ " HP \u00b7 combat-test supply"));
+		}
+		else
+		{
+			java.util.Map<String, ItemPotion> owned = new java.util.LinkedHashMap<>();
+			java.util.Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+			for (Item item : this.character.inventory.items)
+			{
+				if (item instanceof ItemPotion potion
+						&& potion.type == ItemPotion.PotionType.HEALTH_POTION)
+				{
+					owned.putIfAbsent(potion.name, potion);
+					counts.merge(potion.name, 1, Integer::sum);
+				}
+			}
+			for (ItemPotion potion : owned.values())
+			{
+				int count = counts.get(potion.name);
+				choices.add(new GameIO.ContextChoice("item",
+						count > 1 ? potion.name + " \u00d7" + count : potion.name,
+						"heal " + potion.name.toLowerCase(),
+						"heals " + potion.level.getValue() + " HP \u00b7 "
+							+ count + " owned"));
+			}
+		}
+		if (this.character.isPaladin() && this.character.layOnHandsRemaining() > 0)
+		{
+			choices.add(new GameIO.ContextChoice("spell", "Lay on Hands",
+					"lay on hands",
+					"pool " + this.character.layOnHandsRemaining()
+						+ " HP remaining"));
+		}
+		for (String known : this.character.knownSpells)
+		{
+			Spells.Spell spell = Spells.byName(known);
+			if (spell == null || spell.kind() != Spells.Kind.HEAL)
+			{
+				continue;
+			}
+			int level = spell.level();
+			int slots = level == 0 ? Integer.MAX_VALUE
+					: this.character.slotsRemaining(level);
+			int mod = this.character.castingMod();
+			choices.add(new GameIO.ContextChoice("spell", spell.name(),
+					"cast " + spell.name().toLowerCase(),
+					"heals " + spell.dice()
+						+ (mod != 0 ? (mod > 0 ? "+" : "") + mod : "")
+						+ " HP \u00b7 level " + level + " \u00b7 "
+						+ (level == 0 ? "cantrip"
+								: slots + (slots == 1 ? " slot" : " slots") + " left"),
+					slots <= 0,
+					slots <= 0 ? "No level " + level + " slots left" : null));
+		}
+		if (choices.stream().noneMatch(choice -> !choice.disabled()))
+		{
+			choices.add(new GameIO.ContextChoice("item", "No healing available",
+					"heal", "No potions or healing magic available", true,
+					"No potions or healing magic available"));
+		}
+		io.setContextChoices(choices);
+	}
+
+	/**
+	 * Drink a healing potion: bare "heal" takes the weakest, "heal
+	 * <potion name>" (the heal popup's exact command) the named one.
+	 * Returns false when there's no such potion to drink.
+	 */
+	private boolean Heal(String named)
 	{
 		if (combatTestMode)
 		{
@@ -631,10 +725,13 @@ public class Combat
 			Typewriter.Type("\nYou have " + this.character.health.current + " HP left.");
 			return true;
 		}
-		ItemPotion potion = weakestHealingPotion();
+		ItemPotion potion = named.isEmpty() ? weakestHealingPotion()
+				: namedHealingPotion(named);
 		if (potion == null)
 		{
-			Typewriter.Type("\nYou have no healing potion to drink!", Style.WARNING);
+			Typewriter.Type(named.isEmpty()
+					? "\nYou have no healing potion to drink!"
+					: "\nYou have no " + named + " to drink!", Style.WARNING);
 			return false;
 		}
 		this.character.inventory.items.remove(potion);
@@ -695,6 +792,30 @@ public class Combat
 				+ this.character.layOnHandsRemaining() + ")", Style.HEALING);
 		Typewriter.Type("You have " + this.character.health.current + " HP left.");
 		return true;
+	}
+
+	/** Weakest owned health potion whose name matches (exact, then partial). */
+	private ItemPotion namedHealingPotion(String named)
+	{
+		ItemPotion partial = null;
+		for (Item item : this.character.inventory.items)
+		{
+			if (item instanceof ItemPotion potion
+					&& potion.type == ItemPotion.PotionType.HEALTH_POTION)
+			{
+				if (potion.name.toLowerCase().equals(named))
+				{
+					return potion;
+				}
+				if (potion.name.toLowerCase().contains(named)
+						&& (partial == null
+							|| potion.level.ordinal() < partial.level.ordinal()))
+				{
+					partial = potion;
+				}
+			}
+		}
+		return partial;
 	}
 
 	/** Weakest healing potion in the backpack, so big ones are saved for later. */

@@ -1,13 +1,33 @@
 import { Settings } from "../util/Settings.js";
 import { Style } from "../util/Style.js";
-import type { ClickableItem, GameIO, MapCell, MapState } from "../util/GameIO.js";
+import type {
+	ClickableItem,
+	ContextChoice as EngineContextChoice,
+	GameIO,
+	MapCell,
+	MapState,
+} from "../util/GameIO.js";
 import type { CharacterSnapshot } from "../game/CharacterSnapshot.js";
 import {
 	buildInventoryPaper,
 	buildSheetPaper,
-	collapseActions,
 	isSheetCommand,
 } from "./CharacterSheet.js";
+import {
+	actionContextFromEngineChoices,
+	planActions,
+	popupFreeTextCommand,
+	type ActionContext,
+	type ActionContextGameIO,
+	type ActionPlan,
+	type ContextVerb,
+	screenModeFor,
+	type PlannedButton,
+	type ScreenMode,
+} from "./ActionLayout.js";
+import { refreshSyncVisibility } from "./SyncUI.js";
+
+export type { ActionContext, ActionContextGameIO } from "./ActionLayout.js";
 
 export type { ClickableItem, MapCell, MapState };
 
@@ -20,12 +40,16 @@ export type { ClickableItem, MapCell, MapState };
  * buttons for the current action hints, and turns "Press Enter..."
  * pauses into a big Continue button for touch players.
  *
- * DOM contract (index.html): #terminal (output log), #actions (button
- * row), #input-form with #command-input and a submit button, plus
- * #clickable-panel (tappable store/storage rows) and #map-panel
- * (visual map) inside/around a #stage wrapper. Any of those elements
- * may also be handed in explicitly via the constructor; the two
- * panels are created on the fly if an older index.html lacks them.
+ * DOM contract (index.html): #terminal (output log), #actions (the
+ * stable core-verb grid + secondary strip), #direction-pad (always
+ * present, right rail / bottom-right on phones), the top-bar trio
+ * #sheet-button / #inventory-button / #save-quit-button (fixed
+ * positions, disabled when invalid), #input-form with
+ * #command-input, plus #clickable-panel and #map-panel. Button
+ * planning itself is pure and lives in ui/ActionLayout.ts; this
+ * class only renders the plan and owns popup/sheet overlays. Any
+ * element may also be handed in via the constructor; missing ones
+ * are created on the fly if an older index.html lacks them.
  *
  * Button lifecycle (the rules that keep buttons from going missing
  * or swallowing commands):
@@ -67,6 +91,10 @@ export interface TerminalIOElements {
 	clickablePanel?: HTMLElement;
 	mapPanel?: HTMLElement;
 	sheetButton?: HTMLButtonElement;
+	inventoryButton?: HTMLButtonElement;
+	saveQuitButton?: HTMLButtonElement;
+	directionPad?: HTMLElement;
+	popupRoot?: HTMLElement;
 	sheetModalRoot?: HTMLElement;
 }
 
@@ -160,7 +188,7 @@ function settingsColorEnabled(): boolean {
 	return raw !== false;
 }
 
-export class TerminalIO implements GameIO {
+export class TerminalIO implements GameIO, ActionContextGameIO {
 	private readonly terminal: HTMLElement;
 	private readonly actionsRow: HTMLElement;
 	private readonly form: HTMLFormElement;
@@ -168,6 +196,10 @@ export class TerminalIO implements GameIO {
 	private readonly clickablePanel: HTMLElement;
 	private readonly mapPanel: HTMLElement;
 	private readonly sheetButton: HTMLButtonElement;
+	private readonly inventoryButton: HTMLButtonElement;
+	private readonly saveQuitButton: HTMLButtonElement;
+	private readonly directionPad: HTMLElement;
+	private readonly popupRoot: HTMLElement;
 	private readonly sheetModalRoot: HTMLElement;
 
 	/** Serializes prints so lines never interleave mid-typewriter. */
@@ -178,6 +210,18 @@ export class TerminalIO implements GameIO {
 	private lastPrinted = "";
 	/** Action hints from the engine, rendered as tap buttons. */
 	private actions: string[] = [];
+	/** Optional engine popup context (see ActionLayout.ts). */
+	private actionContext: ActionContext | null = null;
+	private actionContextGeneration = 0;
+	private presentedContextGeneration = -1;
+	/** Printed lines since the last clear, for popup choices. */
+	private recentLines: string[] = [];
+	/** Open context popup overlay + its invoking button, if any. */
+	private popupOverlay: HTMLElement | null = null;
+	private popupReturnFocus: HTMLElement | null = null;
+	private popupActionsGeneration = -1;
+	/** Title vs in-game, for export/import + sync chrome visibility. */
+	private screenMode: ScreenMode = "title";
 	/** Bumped on every setActions; see the lifecycle note above. */
 	private actionsGeneration = 0;
 	/** Tappable list from the engine (store/storage/...), if any. */
@@ -225,10 +269,30 @@ export class TerminalIO implements GameIO {
 			elements.mapPanel ?? ensurePanel("map-panel", this.terminal, "after");
 		this.mapCollapsed = initialMapCollapsed();
 		this.sheetButton =
-			elements.sheetButton ?? ensureSheetButton();
+			elements.sheetButton ?? ensureTopButton("sheet-button", "Sheet", "sheet-button");
+		this.inventoryButton =
+			elements.inventoryButton ??
+			ensureTopButton("inventory-button", "inventory", "inventory-button");
+		this.saveQuitButton =
+			elements.saveQuitButton ??
+			ensureTopButton("save-quit-button", "save & quit", "save-quit-button");
+		this.directionPad = elements.directionPad ?? ensureDirectionPad(this.actionsRow);
+		this.popupRoot = elements.popupRoot ?? ensurePopupRoot();
 		this.sheetModalRoot =
 			elements.sheetModalRoot ?? ensureSheetModalRoot();
 		this.sheetButton.addEventListener("click", () => this.openSheet());
+		this.inventoryButton.addEventListener("click", () => {
+			const plan = this.currentPlan();
+			if (plan.top.inventory.enabled) {
+				this.submitLine(plan.top.inventory.command, "tap");
+			}
+		});
+		this.saveQuitButton.addEventListener("click", () => {
+			const plan = this.currentPlan();
+			if (plan.top.saveQuit.enabled) {
+				this.submitLine(plan.top.saveQuit.command, "tap");
+			}
+		});
 		this.renderSheetButton();
 
 		this.form.addEventListener("submit", (event) => {
@@ -242,8 +306,7 @@ export class TerminalIO implements GameIO {
 		this.terminal.addEventListener("pointerdown", () => {
 			this.skipCurrentLine = true;
 		});
-		this.renderActions();
-		this.renderClickableItems();
+		this.renderControls();
 		this.renderMap();
 	}
 
@@ -292,8 +355,7 @@ export class TerminalIO implements GameIO {
 		return new Promise<string | null>((resolve) => {
 			this.pendingRead = resolve;
 			this.beginRead(isPause);
-			this.renderActions();
-			this.renderClickableItems();
+			this.renderControls();
 			this.focusInput();
 			this.scrollToBottom();
 		});
@@ -304,6 +366,12 @@ export class TerminalIO implements GameIO {
 		this.pendingIsPause = isPause;
 		this.presentedActionsGeneration = this.actionsGeneration;
 		this.presentedClickableGeneration = this.clickableGeneration;
+		this.presentedContextGeneration = this.actionContextGeneration;
+	}
+
+	/** Drop type-ahead lines (engine calls this before pauses). */
+	discardQueuedInput(): void {
+		this.queuedLines = [];
 	}
 
 	/**
@@ -315,7 +383,28 @@ export class TerminalIO implements GameIO {
 	setActions(actions: string[]): void {
 		this.actions = actions.filter((action) => action.trim() !== "");
 		this.actionsGeneration++;
-		this.renderActions();
+		this.renderControls();
+	}
+
+	/**
+	 * Engine hook (util/GameIO.ts): the flat context choices for the
+	 * current screen (examinables / NPCs / loot / spells / service
+	 * rows), adapted into per-verb popup choices. Null clears.
+	 */
+	setContextChoices(choices: EngineContextChoice[] | null): void {
+		this.setActionContext(actionContextFromEngineChoices(choices));
+	}
+
+	/**
+	 * Optional engine hook (ui/ActionLayout.ts): exact popup choices
+	 * for the current screen. Choices for verbs the engine said
+	 * nothing about are derived from clickable rows, the snapshot,
+	 * and screen text.
+	 */
+	setActionContext(context: ActionContext | null): void {
+		this.actionContext = context;
+		this.actionContextGeneration++;
+		this.renderControls();
 	}
 
 	/**
@@ -331,7 +420,7 @@ export class TerminalIO implements GameIO {
 		this.clickableItems =
 			items === null ? null : items.filter((item) => item.label.trim() !== "");
 		this.clickableGeneration++;
-		this.renderClickableItems();
+		this.renderControls();
 	}
 
 	/**
@@ -354,6 +443,7 @@ export class TerminalIO implements GameIO {
 	setCharacterSnapshot(snapshot: CharacterSnapshot | null): void {
 		this.snapshot = snapshot;
 		this.renderSheetButton();
+		this.renderControls();
 		if (snapshot === null) {
 			this.closeSheet();
 		} else if (this.sheetOverlay !== null) {
@@ -372,11 +462,14 @@ export class TerminalIO implements GameIO {
 	setInventoryPanel(active: boolean): void {
 		this.inventoryPanelActive = active;
 		this.renderMap();
+		this.renderControls();
 	}
 
 	private renderSheetButton(): void {
 		const snapshot = this.snapshot;
-		this.sheetButton.hidden = snapshot === null;
+		// Always visible in its fixed top-bar slot; greyed with no
+		// character (title/creation) instead of disappearing.
+		this.sheetButton.hidden = false;
 		this.sheetButton.disabled = snapshot === null;
 		if (snapshot !== null) {
 			this.sheetButton.setAttribute(
@@ -491,6 +584,10 @@ export class TerminalIO implements GameIO {
 	clearScreen(): void {
 		this.terminal.textContent = "";
 		this.lastPrinted = "";
+		this.recentLines = [];
+		this.actionContext = null;
+		this.actionContextGeneration++;
+		this.closePopup(false);
 		// A cleared scene's prompt buttons are stale; the map is not
 		// (see setMap) and queued typed lines are the player's words,
 		// kept for the next prompt.
@@ -499,8 +596,7 @@ export class TerminalIO implements GameIO {
 		this.clickableItems = null;
 		this.clickableTitle = "";
 		this.clickableGeneration++;
-		this.renderActions();
-		this.renderClickableItems();
+		this.renderControls();
 		this.terminal.scrollTop = 0;
 	}
 
@@ -532,6 +628,14 @@ export class TerminalIO implements GameIO {
 		delayMs: number,
 	): Promise<void> {
 		this.lastPrinted = message;
+		for (const part of message.split("\n")) {
+			if (part.trim() !== "") {
+				this.recentLines.push(part);
+			}
+		}
+		if (this.recentLines.length > 120) {
+			this.recentLines.splice(0, this.recentLines.length - 120);
+		}
 		const stickToBottom = this.isNearBottom();
 		const line = document.createElement("div");
 		line.className = `line ${styleClassName(style, settingsColorEnabled())}`;
@@ -637,35 +741,262 @@ export class TerminalIO implements GameIO {
 				this.clickableGeneration++;
 			}
 		}
+		if (!this.pendingIsPause &&
+			this.actionContextGeneration === this.presentedContextGeneration) {
+			this.actionContext = null;
+			this.actionContextGeneration++;
+		}
 		this.pendingIsPause = false;
-		this.renderActions();
-		this.renderClickableItems();
+		this.closePopup(false);
+		this.renderControls();
 	}
 
-	private renderActions(): void {
-		this.actionsRow.textContent = "";
-		const waiting = this.pendingRead !== null;
-		if (waiting && isPressEnterPrompt(this.lastPrinted)) {
-			// Continue stands alone: stale action buttons beside it
-			// would answer the pause with a command the engine
-			// discards ("talk only refreshes the scene").
-			this.actionsRow.appendChild(
-				this.actionButton("Continue", "", "action-button continue-button"),
-			);
-		} else {
-			for (const action of collapseActions(this.actions)) {
-				const button = this.actionButton(
-					action.label,
-					action.command,
-					"action-button",
-				);
-				// Visible as a hint before the read starts, tappable
-				// only once it has (see lifecycle note).
-				button.disabled = !waiting;
-				this.actionsRow.appendChild(button);
+	/** Current button plan (pure planning lives in ActionLayout.ts). */
+	private currentPlan(): ActionPlan {
+		const current = this.mapState?.cells.find((cell) => cell.current === true);
+		return planActions({
+			actions: this.actions,
+			clickableItems: this.clickableItems,
+			clickableTitle: this.clickableTitle,
+			snapshot: this.snapshot,
+			recentLines: this.recentLines,
+			context: this.actionContext,
+			currentPlace: current?.label ?? null,
+			inventoryPanelActive: this.inventoryPanelActive,
+		});
+	}
+
+	/** Render pad + top bar + core/secondary buttons + clickable rows. */
+	private renderControls(): void {
+		this.updateScreenChrome();
+		const plan = this.currentPlan();
+		this.renderDirectionPad(plan);
+		this.renderTopBar(plan);
+		this.renderActions(plan);
+		this.renderClickableItems(plan);
+	}
+
+	/**
+	 * Export/import + sync text only at the main menu/title; in
+	 * game they hide (sync keeps running, conflict dialog still
+	 * shows, and SyncUI leaves a tiny failure dot). See SyncUI.ts.
+	 */
+	private updateScreenChrome(): void {
+		this.screenMode = screenModeFor(
+			this.actions,
+			this.snapshot !== null,
+			this.screenMode,
+		);
+		if (document.body !== null) {
+			document.body.dataset.screen = this.screenMode;
+		}
+		const atTitle = this.screenMode === "title";
+		for (const id of ["export-saves", "import-saves"]) {
+			const button = document.getElementById(id);
+			if (button !== null) {
+				button.hidden = !atTitle;
 			}
 		}
-		this.actionsRow.hidden = this.actionsRow.childElementCount === 0;
+		refreshSyncVisibility();
+	}
+
+	private renderTopBar(plan: ActionPlan): void {
+		const waiting = this.pendingRead !== null;
+		const pauseShowing = waiting && isPressEnterPrompt(this.lastPrinted);
+		const usable = waiting && !pauseShowing && !this.tapLock;
+		this.inventoryButton.disabled = !usable || !plan.top.inventory.enabled;
+		this.inventoryButton.setAttribute(
+			"aria-label",
+			plan.top.inventory.enabled
+				? "Open inventory (sends: equip)"
+				: "Inventory (not available here)",
+		);
+		this.saveQuitButton.disabled = !usable || !plan.top.saveQuit.enabled;
+		this.saveQuitButton.setAttribute(
+			"aria-label",
+			plan.top.saveQuit.enabled
+				? `Save and quit (sends: ${plan.top.saveQuit.command})`
+				: "Save and quit (not available here)",
+		);
+	}
+
+	private renderDirectionPad(plan: ActionPlan): void {
+		const pad = this.directionPad;
+		pad.textContent = "";
+		pad.hidden = false;
+		const waiting = this.pendingRead !== null;
+		const pauseShowing = waiting && isPressEnterPrompt(this.lastPrinted);
+		const usable = waiting && !pauseShowing && !this.tapLock;
+		const cells: Array<{
+			slot: string;
+			label: string;
+			enabled: boolean;
+			command: string;
+			aria: string;
+		} | null> = [
+			null,
+			{
+				slot: "north", label: "↑ N",
+				enabled: plan.directions.north.enabled,
+				command: plan.directions.north.command,
+				aria: plan.directions.north.enabled
+					? `Go north (sends: ${plan.directions.north.command})`
+					: "North (no exit)",
+			},
+			null,
+			{
+				slot: "west", label: "← W",
+				enabled: plan.directions.west.enabled,
+				command: plan.directions.west.command,
+				aria: plan.directions.west.enabled
+					? `Go west (sends: ${plan.directions.west.command})`
+					: "West (no exit)",
+			},
+			{
+				slot: "back",
+				label: plan.back.enabled ? "back" : "@",
+				enabled: plan.back.enabled,
+				command: plan.back.command,
+				aria: plan.back.enabled
+					? `Go back (sends: ${plan.back.command})`
+					: "You are here (no way back listed)",
+			},
+			{
+				slot: "east", label: "E →",
+				enabled: plan.directions.east.enabled,
+				command: plan.directions.east.command,
+				aria: plan.directions.east.enabled
+					? `Go east (sends: ${plan.directions.east.command})`
+					: "East (no exit)",
+			},
+			null,
+			{
+				slot: "south", label: "↓ S",
+				enabled: plan.directions.south.enabled,
+				command: plan.directions.south.command,
+				aria: plan.directions.south.enabled
+					? `Go south (sends: ${plan.directions.south.command})`
+					: "South (no exit)",
+			},
+			null,
+		];
+		for (const cell of cells) {
+			if (cell === null) {
+				const spacer = document.createElement("span");
+				spacer.className = "pad-spacer";
+				spacer.setAttribute("aria-hidden", "true");
+				pad.appendChild(spacer);
+				continue;
+			}
+			const button = document.createElement("button");
+			button.type = "button";
+			button.className = `pad-button pad-${cell.slot}`;
+			button.dataset.slot = cell.slot;
+			button.textContent = cell.label;
+			button.disabled = !usable || !cell.enabled;
+			button.setAttribute("aria-label", cell.aria);
+			button.addEventListener("click", () => {
+				if (cell.enabled) {
+					this.submitLine(cell.command, "tap");
+				}
+			});
+			pad.appendChild(button);
+		}
+	}
+
+	private renderActions(plan: ActionPlan): void {
+		this.actionsRow.textContent = "";
+		this.actionsRow.hidden = false;
+		const waiting = this.pendingRead !== null;
+		const pauseShowing = waiting && isPressEnterPrompt(this.lastPrinted);
+		const usable = waiting && !pauseShowing && !this.tapLock;
+
+		// Fixed core verb grid: disabled placeholders keep every
+		// verb in its slot on every screen (title/combat included).
+		const core = document.createElement("div");
+		core.className = "core-actions";
+		core.setAttribute("role", "group");
+		core.setAttribute("aria-label", "Actions");
+		for (const planned of plan.core) {
+			core.appendChild(this.plannedButton(planned, usable, "core-button"));
+		}
+		this.actionsRow.appendChild(core);
+
+		// Secondary strip: place/menu choices in canonical order.
+		// During a pause, Continue takes this strip alone; the core
+		// grid and pad stay put, greyed, so nothing jumps.
+		const secondary = document.createElement("div");
+		secondary.className = "context-actions";
+		secondary.setAttribute("role", "group");
+		secondary.setAttribute("aria-label", "More choices");
+		if (pauseShowing) {
+			secondary.appendChild(
+				this.actionButton("Continue", "", "action-button continue-button"),
+			);
+		} else if (plan.secondary.length === 0) {
+			const placeholder = document.createElement("button");
+			placeholder.type = "button";
+			placeholder.className = "action-button context-placeholder";
+			placeholder.textContent = "—";
+			placeholder.disabled = true;
+			placeholder.setAttribute("aria-hidden", "true");
+			placeholder.tabIndex = -1;
+			secondary.appendChild(placeholder);
+		} else {
+			for (const planned of plan.secondary) {
+				secondary.appendChild(
+					this.plannedButton(planned, usable, "action-button"),
+				);
+			}
+		}
+		this.actionsRow.appendChild(secondary);
+	}
+
+	private plannedButton(
+		planned: PlannedButton,
+		usable: boolean,
+		className: string,
+	): HTMLButtonElement {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = `${className} slot-${planned.id.replace(/[^a-z0-9]+/gi, "-")}`;
+		button.dataset.slot = planned.id;
+		button.textContent = planned.label;
+		button.disabled = !usable || !planned.enabled;
+		if (planned.title !== undefined) {
+			button.title = planned.title;
+		}
+		if (planned.popup !== undefined) {
+			const verb = planned.popup;
+			button.setAttribute("aria-haspopup", "dialog");
+			button.setAttribute(
+				"aria-label",
+				planned.enabled
+					? `${planned.label}: choose what to ${verb}`
+					: planned.title !== undefined
+						? `${planned.label} (not available: ${planned.title})`
+						: `${planned.label} (not available here)`,
+			);
+			button.addEventListener("click", () => {
+				if (planned.enabled) {
+					this.openPopup(verb, button);
+				}
+			});
+		} else {
+			const command = planned.command ?? planned.label;
+			button.setAttribute(
+				"aria-label",
+				planned.enabled
+					? `Send command: ${command}`
+					: `${planned.label} (not available here)`,
+			);
+			button.addEventListener("click", () => {
+				if (planned.enabled) {
+					this.submitLine(command, "tap");
+				}
+			});
+		}
+		return button;
 	}
 
 	private actionButton(
@@ -682,15 +1013,206 @@ export class TerminalIO implements GameIO {
 		return button;
 	}
 
+	// -- Context popups ---------------------------------------------------
+	// Examine/use/cast/take/give/store/retrieve/buy/sell (and talk
+	// with several people present): tappable choices from the plan
+	// plus a free-text fallback. Cancel / Esc / backdrop returns to
+	// the exact prompt underneath, submitting nothing.
+
+	private openPopup(verb: ContextVerb, invoker: HTMLElement): void {
+		if (this.pendingRead === null || this.tapLock || this.popupOverlay !== null) {
+			return;
+		}
+		const plan = this.currentPlan();
+		const choices = plan.choices[verb];
+		this.popupReturnFocus = invoker;
+		this.popupActionsGeneration = this.actionsGeneration;
+
+		const overlay = document.createElement("div");
+		overlay.className = "popup-overlay";
+		overlay.addEventListener("pointerdown", (event) => {
+			if (event.target === overlay) {
+				this.closePopup(true);
+			}
+		});
+		overlay.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				this.closePopup(true);
+			} else if (event.key === "Tab") {
+				this.trapPopupFocus(event);
+			}
+		});
+
+		const dialog = document.createElement("div");
+		dialog.className = "popup-dialog";
+		dialog.setAttribute("role", "dialog");
+		dialog.setAttribute("aria-modal", "true");
+		const titleId = `popup-title-${verb}`;
+		dialog.setAttribute("aria-labelledby", titleId);
+
+		const heading = document.createElement("h2");
+		heading.className = "popup-title";
+		heading.id = titleId;
+		heading.textContent = `${verb}…`;
+		dialog.appendChild(heading);
+
+		const list = document.createElement("div");
+		list.className = "popup-choices";
+		if (choices.length === 0) {
+			const empty = document.createElement("p");
+			empty.className = "popup-empty";
+			empty.textContent = "Nothing obvious here — type what you mean below.";
+			list.appendChild(empty);
+		}
+		for (const choice of choices) {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.className = "popup-choice";
+			button.disabled = choice.disabled === true;
+			const label = document.createElement("span");
+			label.className = "popup-choice-label";
+			label.textContent = choice.label;
+			button.appendChild(label);
+			const detailText = choice.disabled === true && choice.disabledReason
+				? choice.disabledReason
+				: choice.detail;
+			if (detailText !== undefined && detailText.trim() !== "") {
+				const detail = document.createElement("span");
+				detail.className = "popup-choice-detail";
+				detail.textContent = detailText;
+				button.appendChild(detail);
+			}
+			button.setAttribute(
+				"aria-label",
+				choice.disabled === true
+					? `${choice.label}, unavailable${choice.disabledReason ? `: ${choice.disabledReason}` : ""}`
+					: `Send command: ${choice.command}`,
+			);
+			button.addEventListener("click", () => {
+				if (choice.disabled === true) {
+					return;
+				}
+				// Stale popup (engine moved on): never submit.
+				if (this.actionsGeneration !== this.popupActionsGeneration) {
+					this.closePopup(true);
+					return;
+				}
+				this.closePopup(false);
+				this.submitLine(choice.command, "tap");
+			});
+			list.appendChild(button);
+		}
+		dialog.appendChild(list);
+
+		// Free-text fallback: a bare target or a full command.
+		const freeRow = document.createElement("div");
+		freeRow.className = "popup-free";
+		const freeLabel = document.createElement("label");
+		freeLabel.className = "visually-hidden";
+		freeLabel.htmlFor = `popup-free-${verb}`;
+		freeLabel.textContent = `Type what to ${verb}`;
+		const freeInput = document.createElement("input");
+		freeInput.id = `popup-free-${verb}`;
+		freeInput.className = "popup-free-input";
+		freeInput.type = "text";
+		freeInput.autocomplete = "off";
+		freeInput.setAttribute("autocapitalize", "off");
+		freeInput.setAttribute("autocorrect", "off");
+		freeInput.spellcheck = false;
+		freeInput.placeholder = verb === "talk" ? "who?" : `${verb} what?`;
+		const freeSend = document.createElement("button");
+		freeSend.type = "button";
+		freeSend.className = "popup-free-send";
+		freeSend.textContent = verb;
+		const submitFree = (): void => {
+			const command = popupFreeTextCommand(verb, freeInput.value);
+			if (command === "") {
+				freeInput.focus({ preventScroll: true });
+				return;
+			}
+			if (this.actionsGeneration !== this.popupActionsGeneration) {
+				this.closePopup(true);
+				return;
+			}
+			this.closePopup(false);
+			this.submitLine(command, "tap");
+		};
+		freeSend.addEventListener("click", submitFree);
+		freeInput.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				submitFree();
+			}
+		});
+		freeRow.append(freeLabel, freeInput, freeSend);
+		dialog.appendChild(freeRow);
+
+		const cancel = document.createElement("button");
+		cancel.type = "button";
+		cancel.className = "popup-cancel";
+		cancel.textContent = "cancel";
+		cancel.addEventListener("click", () => this.closePopup(true));
+		dialog.appendChild(cancel);
+
+		overlay.appendChild(dialog);
+		this.popupOverlay = overlay;
+		this.popupRoot.appendChild(overlay);
+		const first = overlay.querySelector<HTMLButtonElement>(
+			".popup-choice:not(:disabled)",
+		);
+		(first ?? freeInput).focus({ preventScroll: true });
+	}
+
+	private closePopup(refocus: boolean): void {
+		if (this.popupOverlay === null) {
+			return;
+		}
+		this.popupOverlay.remove();
+		this.popupOverlay = null;
+		const target = this.popupReturnFocus;
+		this.popupReturnFocus = null;
+		if (refocus && target !== null && target.isConnected && !target.hidden) {
+			target.focus({ preventScroll: true });
+		}
+	}
+
+	/** Keep Tab inside the popup dialog while it is open. */
+	private trapPopupFocus(event: KeyboardEvent): void {
+		if (this.popupOverlay === null) {
+			return;
+		}
+		const focusable = Array.from(
+			this.popupOverlay.querySelectorAll<HTMLElement>(
+				'button:not(:disabled), input, [href], [tabindex]:not([tabindex="-1"])',
+			),
+		).filter((node) => !node.hidden);
+		if (focusable.length === 0) {
+			event.preventDefault();
+			return;
+		}
+		const first = focusable[0];
+		const last = focusable[focusable.length - 1];
+		if (event.shiftKey && document.activeElement === first) {
+			event.preventDefault();
+			last.focus();
+		} else if (!event.shiftKey && document.activeElement === last) {
+			event.preventDefault();
+			first.focus();
+		}
+	}
+
 	// -- Clickable lists ------------------------------------------------
 
-	private renderClickableItems(): void {
+	private renderClickableItems(plan?: ActionPlan): void {
 		const panel = this.clickablePanel;
 		panel.textContent = "";
 		const items = this.clickableItems;
 		const waiting = this.pendingRead !== null;
 		const pauseShowing = waiting && isPressEnterPrompt(this.lastPrinted);
-		if (items === null || pauseShowing) {
+		if (items === null || pauseShowing || plan?.suppressClickablePanel === true) {
+			// Buy/sell/store/retrieve rows became popup choices; the
+			// panel only remains for spell/heal/gear lists.
 			panel.hidden = true;
 			return;
 		}
@@ -877,25 +1399,63 @@ export class TerminalIO implements GameIO {
 	}
 }
 
-/** Persistent Sheet button: from index.html, or created in the toolbar. */
-function ensureSheetButton(): HTMLButtonElement {
-	const existing = document.getElementById("sheet-button");
+/**
+ * Top-bar trio button (Sheet / inventory / save & quit): from
+ * index.html, or created inside #game-controls in the toolbar so
+ * the trio keeps fixed positions even on an older page.
+ */
+function ensureTopButton(
+	id: string,
+	label: string,
+	className: string,
+): HTMLButtonElement {
+	const existing = document.getElementById(id);
 	if (existing instanceof HTMLButtonElement) {
 		return existing;
 	}
 	const button = document.createElement("button");
 	button.type = "button";
-	button.id = "sheet-button";
-	button.className = "toolbar-button sheet-button";
-	button.textContent = "Sheet";
-	button.hidden = true;
-	const toolbar = document.getElementById("toolbar");
-	if (toolbar !== null) {
-		toolbar.appendChild(button);
-	} else {
-		document.body.appendChild(button);
+	button.id = id;
+	button.className = `toolbar-button ${className}`;
+	button.textContent = label;
+	let controls = document.getElementById("game-controls");
+	if (controls === null) {
+		controls = document.createElement("span");
+		controls.id = "game-controls";
+		const toolbar = document.getElementById("toolbar");
+		if (toolbar !== null) {
+			toolbar.appendChild(controls);
+		} else {
+			document.body.appendChild(controls);
+		}
 	}
+	controls.appendChild(button);
 	return button;
+}
+
+/** Direction pad mount: from index.html, or created after #actions. */
+function ensureDirectionPad(actionsRow: HTMLElement): HTMLElement {
+	const existing = document.getElementById("direction-pad");
+	if (existing !== null) {
+		return existing;
+	}
+	const pad = document.createElement("nav");
+	pad.id = "direction-pad";
+	pad.setAttribute("aria-label", "Directions");
+	actionsRow.after(pad);
+	return pad;
+}
+
+/** Context-popup mount point: from index.html, or at body end. */
+function ensurePopupRoot(): HTMLElement {
+	const existing = document.getElementById("popup-root");
+	if (existing !== null) {
+		return existing;
+	}
+	const root = document.createElement("div");
+	root.id = "popup-root";
+	document.body.appendChild(root);
+	return root;
 }
 
 /** Modal mount point: from index.html, or created at body end. */

@@ -1,4 +1,4 @@
-import { GameIO } from "../util/GameIO.js";
+import { GameIO, printsActionOptions } from "../util/GameIO.js";
 import { Settings } from "../util/Settings.js";
 import { Style } from "../util/Style.js";
 import { Typewriter } from "../util/Typewriter.js";
@@ -56,10 +56,12 @@ export class SettingsMenu {
         + " (known places describe faster; first visits at base speed)");
       await Typewriter.Type("Map: " + (Settings.showMap ? "on" : "off")
         + " (discovered places only; 'map' shows it, 'map off' hides it)");
-      await Typewriter.Type("[speed instant/fast/normal/slow, speed <0-200 ms>, "
-        + "dynamic on/off, units imperial/metric, color on/off, "
-        + "map on/off, back]",
-        Style.COMMAND);
+      if (printsActionOptions(io)) {
+        await Typewriter.Type("[speed instant/fast/normal/slow, speed <0-200 ms>, "
+          + "dynamic on/off, units imperial/metric, color on/off, "
+          + "map on/off, back]",
+          Style.COMMAND);
+      }
       io.setClickableItems?.("Settings", null);
       io.setActions?.(["speed instant", "speed fast", "speed normal", "speed slow",
         "dynamic on", "dynamic off", "units imperial", "units metric",

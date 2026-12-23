@@ -66,10 +66,13 @@ public final class SettingsMenu
 					+ " (known places describe faster; first visits at base speed)");
 			Typewriter.Type("Map: " + (Settings.showMap ? "on" : "off")
 					+ " (discovered places only; 'map' prints it, 'map off' hides it)");
-			Typewriter.Type("[speed instant/fast/normal/slow, speed <0-200 ms>, "
-					+ "dynamic on/off, units imperial/metric, color on/off, "
-					+ "map on/off, back]",
-					Style.COMMAND);
+			if (io.printsActionOptions())
+			{
+				Typewriter.Type("[speed instant/fast/normal/slow, speed <0-200 ms>, "
+						+ "dynamic on/off, units imperial/metric, color on/off, "
+						+ "map on/off, back]",
+						Style.COMMAND);
+			}
 			String input = io.readLine();
 			if (input == null)
 			{

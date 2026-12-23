@@ -11,6 +11,53 @@ package com.rohzek.rpg.util;
  */
 public interface GameIO
 {
+	/**
+	 * One context choice for front-end popups (web): an examinable,
+	 * NPC, item, or spell on the current screen. {@code command} is
+	 * the exact typed equivalent a tap should submit; {@code kind}
+	 * is "examinable", "npc", "item", or "spell".
+	 */
+	record ContextChoice(String kind, String label, String command, String detail,
+			boolean disabled, String disabledReason)
+	{
+		public ContextChoice(String kind, String label, String command, String detail)
+		{
+			this(kind, label, command, detail, false, null);
+		}
+	}
+
+	/**
+	 * Capability: print the character name/stats header line in the
+	 * transcript (town/dungeon pages). The console keeps it; the web
+	 * front end shows stats in its sheet panel instead and opts out
+	 * (combat keeps its own status lines either way).
+	 */
+	default boolean printsCharacterHeader()
+	{
+		return true;
+	}
+
+	/**
+	 * Capability: print action-options lists ("[shop / talk / ...]",
+	 * "Actions: ...") in the transcript. The console keeps them; the
+	 * web front end renders buttons instead and opts out. Typed
+	 * "help" still lists commands on every front end, and the action
+	 * list is still sent to the UI layer (web setActions) either way.
+	 */
+	default boolean printsActionOptions()
+	{
+		return true;
+	}
+
+	/**
+	 * Optional context choices for the current screen (web popups):
+	 * examinables, NPCs, items, and spells with their typed
+	 * commands. Null clears. Console front ends ignore this.
+	 */
+	default void setContextChoices(java.util.List<ContextChoice> choices)
+	{
+	}
+
 	/** Print one message (a line, possibly containing newlines). */
 	void print(String message);
 

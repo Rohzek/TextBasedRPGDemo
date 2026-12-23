@@ -108,6 +108,46 @@ export interface GameIO
 	 * input queue should clear it here.
 	 */
 	discardQueuedInput?(): void;
+
+	/**
+	 * Capability: print the character name/stats header line in the
+	 * chat (town/dungeon pages). Web pages show stats in the sheet
+	 * panel instead, so the engine treats an omitted flag as false
+	 * here (the Java console default is true); combat keeps its own
+	 * status lines either way. Return true to restore the line.
+	 */
+	printsCharacterHeader?(): boolean;
+
+	/**
+	 * Capability: print action-options lists ("[shop / talk / ...]",
+	 * "Actions: ...") in the chat. Web pages render buttons instead,
+	 * so the engine treats an omitted flag as false here (the Java
+	 * console default is true). Typed "help" still lists commands,
+	 * and setActions still receives every list either way.
+	 */
+	printsActionOptions?(): boolean;
+
+	/**
+	 * Optional context choices for UI popups: examinables, NPCs,
+	 * items, and spells on the current screen, each with the exact
+	 * typed command a tap should submit. Null clears. Populated at
+	 * town tiles, the inn room, dungeon rooms, and service screens
+	 * (shop/bank/inn/spell shop/church/equip).
+	 */
+	setContextChoices?(choices: ContextChoice[] | null): void;
+}
+
+/** One popup choice; kind is examinable/npc/item/spell. */
+export interface ContextChoice { kind: string; label: string; command: string; detail?: string; disabled?: boolean; disabledReason?: string; }
+
+/** Web default: no stats header line in chat (see GameIO). */
+export function printsCharacterHeader(io: GameIO): boolean {
+	return io.printsCharacterHeader?.() ?? false;
+}
+
+/** Web default: no action-options lists in chat (see GameIO). */
+export function printsActionOptions(io: GameIO): boolean {
+	return io.printsActionOptions?.() ?? false;
 }
 
 /** One clickable row; command is the exact typed equivalent. */

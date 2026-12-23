@@ -6,6 +6,7 @@ import java.util.Locale;
 
 import com.rohzek.rpg.RPGGame;
 import com.rohzek.rpg.game.Combat;
+import com.rohzek.rpg.game.Descriptions;
 import com.rohzek.rpg.game.MapView;
 import com.rohzek.rpg.game.character.Character;
 import com.rohzek.rpg.game.character.Money;
@@ -299,6 +300,53 @@ public class Exploration
 	// Room presentation
 	// ------------------------------------------------------------------
 
+	/** Description state for a room: who/what is here right now. */
+	private Descriptions.DungeonState dungeonDescriptionState(Room room)
+	{
+		return new Descriptions.DungeonState(
+				room.description + "|" + room.lookDescription,
+				this.dungeon.floor, room.id, room.kind.name(), room.feature,
+				room.featureResolved, room.hasLiveEnemy(), room.boss,
+				this.bossDefeated, room.mimic, room.npcKind, room.npcPresent(),
+				!room.lootItems.isEmpty() || !room.lootCoins.isEmpty(),
+				room.searched);
+	}
+
+	/**
+	 * Context choices for web popups: examinables, the room NPC,
+	 * visible loot, and known spells. No-op on the console.
+	 */
+	private void emitRoomContext(Room room)
+	{
+		List<GameIO.ContextChoice> choices = new ArrayList<>();
+		for (com.rohzek.rpg.game.Examine.Target target : roomExaminables(room))
+		{
+			choices.add(new GameIO.ContextChoice("examinable", target.name(),
+					"examine " + target.name().toLowerCase(Locale.ROOT), null));
+		}
+		if (room.npcPresent())
+		{
+			choices.add(new GameIO.ContextChoice("npc", room.npcName, "talk",
+					room.npcKind));
+		}
+		for (String item : room.lootItems)
+		{
+			choices.add(new GameIO.ContextChoice("item", item,
+					"take " + item.toLowerCase(Locale.ROOT), "lying in the open"));
+		}
+		if (!room.lootCoins.isEmpty())
+		{
+			choices.add(new GameIO.ContextChoice("item", "coins", "take coins",
+					room.lootCoins.describe()));
+		}
+		for (String spell : this.character.knownSpells)
+		{
+			choices.add(new GameIO.ContextChoice("spell", spell,
+					"cast " + spell.toLowerCase(Locale.ROOT), null));
+		}
+		io.setContextChoices(choices);
+	}
+
 	/**
 	 * Describe a room at its dynamic-text tier: first description
 	 * at base speed, re-descriptions/revisits faster, looked-around
@@ -325,11 +373,15 @@ public class Exploration
 				+ this.character.name + " HP: " + this.character.health.current + "/"
 				+ this.character.health.max);
 		Typewriter.Type("\n-- Floor " + this.dungeon.floor + " --", Style.TITLE);
-		Typewriter.Type(room.description);
+		Descriptions.DungeonState descriptionState = dungeonDescriptionState(room);
+		String entry = Descriptions.dungeonEntryOverride(descriptionState);
+		Typewriter.Type((entry != null ? entry : room.description) + " "
+				+ Descriptions.dungeonConcise(descriptionState));
 		if (room.lookedAround && room.lookDescription != null
 				&& !room.lookDescription.isBlank())
 		{
-			Typewriter.Type(room.lookDescription);
+			Typewriter.Type(room.lookDescription + " "
+					+ Descriptions.dungeonLook(descriptionState));
 		}
 		if (this.enteredFrom != null && room.exits.contains(this.enteredFrom))
 		{
@@ -373,16 +425,24 @@ public class Exploration
 				exits.add(direction.label + (direction == this.enteredFrom ? " (back)" : ""));
 			}
 		}
-		Typewriter.Type("Exits: " + String.join(", ", exits) + ".", Style.EXIT);
+		// Exits in chat only when the map is hidden.
+		if (!Settings.showMap)
+		{
+			Typewriter.Type("Exits: " + String.join(", ", exits) + ".", Style.EXIT);
+		}
 		if (full)
 		{
-			Typewriter.Type("Actions: " + actionList(room), Style.COMMAND);
+			if (io.printsActionOptions())
+			{
+				Typewriter.Type("Actions: " + actionList(room), Style.COMMAND);
+			}
 			if (Settings.showMap)
 			{
 				Typewriter.TypeInstant(MapView.ascii(
 						MapView.dungeon(this.dungeon, this.currentRoomId)),
 						Style.EXIT);
 			}
+			emitRoomContext(room);
 		}
 	}
 
@@ -414,13 +474,17 @@ public class Exploration
 			Typewriter.Type("Tracking: " + bossHint(room, this.dungeon.bossRoom())
 					+ " Favored prey sign is fresh here.", Style.XP);
 		}
+		Descriptions.DungeonState descriptionState = dungeonDescriptionState(room);
 		if (room.lookDescription != null && !room.lookDescription.isBlank())
 		{
-			Typewriter.Type(room.lookDescription);
+			Typewriter.Type(room.lookDescription + " "
+					+ Descriptions.dungeonLook(descriptionState));
 		} else
 		{
 			// Run saves from before look descriptions existed.
-			Typewriter.Type(room.description);
+			String entry = Descriptions.dungeonEntryOverride(descriptionState);
+			Typewriter.Type((entry != null ? entry : room.description) + " "
+					+ Descriptions.dungeonLook(descriptionState));
 		}
 		if (room.hasLiveEnemy() && !room.mimic)
 		{
@@ -463,10 +527,9 @@ public class Exploration
 
 
 	/** "examine X": feature, enemy, NPC, loot, exits, scenery. */
-	private void examine(Room room, String query)
+	/** Everything examinable in a room, dynamic bits current. */
+	private List<com.rohzek.rpg.game.Examine.Target> roomExaminables(Room room)
 	{
-		String q = com.rohzek.rpg.game.Examine.normalize(
-				query.startsWith("at ") ? query.substring(3) : query);
 		List<com.rohzek.rpg.game.Examine.Target> targets = new ArrayList<>();
 		if (room.feature != null)
 		{
@@ -523,12 +586,23 @@ public class Exploration
 				List.of("wall", "floor", "shadow", "ceiling", "room"),
 				room.searched ? "You've already searched here thoroughly."
 						: "Old stone, older damp. 'search' might turn something up."));
+		return targets;
+	}
+
+	private void examine(Room room, String query)
+	{
+		String q = com.rohzek.rpg.game.Examine.normalize(
+				query.startsWith("at ") ? query.substring(3) : query);
+		List<com.rohzek.rpg.game.Examine.Target> targets = roomExaminables(room);
 		com.rohzek.rpg.game.Examine.Result result =
 				com.rohzek.rpg.game.Examine.match(targets, q);
 		switch (result.kind())
 		{
 		case FOUND -> {
-			Typewriter.Type("\n" + result.target().text());
+			Typewriter.Type("\n" + result.target().text()
+					+ Descriptions.examineDetail(
+							this.dungeon.floor + "|" + room.id + "|" + room.description,
+							result.target().name(), result.target().text()));
 			// Examining something makes the room familiar:
 			// its description types fastest from now on.
 			room.examined = true;
@@ -882,7 +956,10 @@ public class Exploration
 		while (true)
 		{
 			Typewriter.Type("\nThe boss is dead. The way deeper yawns open, and the way out is yours.");
+			if (io.printsActionOptions())
+		{
 			Typewriter.Type("[descend / leave / stay and explore]", Style.COMMAND);
+		}
 			String input = io.readLine();
 			if (input == null)
 			{

@@ -8,8 +8,20 @@
  *
  * DOM contract (index.html): a #sync-area span in the toolbar holding
  * #sync-status (text) and #sync-actions (a slot the sync worker may
- * put its own button(s) into, e.g. "Sync now" / "Sign in"). Export /
- * Import save buttons live beside it and are untouched by this module.
+ * put its own button(s) into, e.g. "Sync now" / "Sign in"), plus a
+ * #sync-error-dot span. Export / Import save buttons live beside it.
+ *
+ * Cleaner in-game chrome (Erika's call): the sync text/actions and
+ * export/import show only at the main menu/title
+ * (body[data-screen="title"], owned by TerminalIO). In game the
+ * sync still runs in the background and the conflict dialog still
+ * appears when needed; the only in-game trace is a tiny dot, shown
+ * only while the latest status is a failure (error/conflict tone),
+ * with the full message in its tooltip/aria-label. Returning to
+ * the title reveals the full status text again. Guests at the
+ * title instead see a red prompt to make an account (linking the
+ * site's clean relative /signup and /login routes); logged-in
+ * players see their synced status. Neither shows in game.
  * If #sync-status is missing (older cached index.html), the status
  * setter creates the area in #toolbar, or no-ops if there is no
  * toolbar either -- status text must never break the game.
@@ -36,7 +48,7 @@
  *   syncActionsSlot()?.appendChild(mySyncButton);      // optional
  */
 
-export type SyncStatusTone = "idle" | "syncing" | "ok" | "error" | "conflict";
+export type SyncStatusTone = "idle" | "syncing" | "ok" | "error" | "conflict" | "guest";
 
 export type SyncConflictChoice = "mine" | "account";
 
@@ -70,19 +82,104 @@ export function syncActionsSlot(): HTMLElement | null {
  * Show (or, with null/empty text, clear) the sync status in the
  * toolbar. Tone only changes color; the text is the message.
  */
+let lastSyncText = "";
+let lastSyncTone: SyncStatusTone = "idle";
+
+/**
+ * Pure visibility rule (unit-tested): full sync chrome only at the
+ * title; in game, only the tiny failure dot. Default chosen with
+ * Erika's request: error/conflict tones count as failure, every
+ * other state (syncing/ok/idle) shows nothing in game.
+ */
+export function syncVisibility(
+	screen: string | null | undefined,
+	text: string,
+	tone: SyncStatusTone,
+): { areaHidden: boolean; dotHidden: boolean } {
+	const inGame = screen === "game";
+	const failure = text.trim() !== "" && (tone === "error" || tone === "conflict");
+	return {
+		areaHidden: inGame,
+		dotHidden: !(inGame && failure),
+	};
+}
+
+/**
+ * True for the account-sync guest status. main.ts currently maps
+ * the engine's "guest" state to the idle tone, so the message is
+ * the signal; a future explicit "guest" tone also counts.
+ */
+export function isGuestSyncStatus(text: string, tone: SyncStatusTone): boolean {
+	return tone === "guest" ||
+		/^playing locally\. log in on rohzek\.com/i.test(text.trim());
+}
+
+/** Guest prompt shown (title only) instead of the raw guest status. */
+export const GUEST_SYNC_PROMPT =
+	"Make an account to sync your save to the server";
+
 export function setSyncStatus(
 	text: string | null,
 	tone: SyncStatusTone = "idle",
 ): void {
 	ensureSyncArea();
+	lastSyncText = text?.trim() ?? "";
+	const guest = lastSyncText !== "" && isGuestSyncStatus(lastSyncText, tone);
+	lastSyncTone = guest ? "guest" : tone;
 	const status = document.getElementById("sync-status");
-	if (status === null) {
-		return;
+	if (status !== null) {
+		status.dataset.tone = lastSyncTone;
+		status.hidden = lastSyncText === "";
+		if (guest) {
+			// Red prompt + clean relative site routes. The sync
+			// area itself is title-only, so this never shows in game.
+			status.textContent = "";
+			const prompt = document.createElement("span");
+			prompt.textContent = `${GUEST_SYNC_PROMPT} — `;
+			const signup = document.createElement("a");
+			signup.href = "/signup";
+			signup.textContent = "sign up";
+			const or = document.createElement("span");
+			or.textContent = " or ";
+			const login = document.createElement("a");
+			login.href = "/login";
+			login.textContent = "log in";
+			const period = document.createElement("span");
+			period.textContent = ".";
+			status.append(prompt, signup, or, login, period);
+		} else {
+			status.textContent = lastSyncText;
+		}
 	}
-	const trimmed = text?.trim() ?? "";
-	status.textContent = trimmed;
-	status.dataset.tone = tone;
-	status.hidden = trimmed === "";
+	refreshSyncVisibility();
+}
+
+/**
+ * Re-apply title-vs-game visibility after TerminalIO changes
+ * body[data-screen]. Sync itself is untouched; this only shows or
+ * hides chrome, and never suppresses the conflict dialog.
+ */
+export function refreshSyncVisibility(): void {
+	ensureSyncArea();
+	const { areaHidden, dotHidden } = syncVisibility(
+		document.body?.dataset.screen,
+		lastSyncText,
+		lastSyncTone,
+	);
+	const area = document.getElementById("sync-area");
+	if (area !== null) {
+		area.hidden = areaHidden;
+	}
+	const dot = document.getElementById("sync-error-dot");
+	if (dot !== null) {
+		dot.hidden = dotHidden;
+		dot.dataset.tone = lastSyncTone;
+		dot.title = dotHidden ? "" : `Save sync problem: ${lastSyncText}`;
+		dot.setAttribute(
+			"aria-label",
+			dotHidden ? "" : `Save sync problem: ${lastSyncText}`,
+		);
+	}
 }
 
 /** Current status text ("" when cleared); mainly for tests/debugging. */
@@ -92,11 +189,23 @@ export function getSyncStatus(): string {
 
 /** Create #sync-area in the toolbar if index.html predates it. */
 function ensureSyncArea(): void {
-	if (document.getElementById("sync-status") !== null) {
-		return;
-	}
 	const toolbar = document.getElementById("toolbar");
 	if (toolbar === null) {
+		return;
+	}
+	if (document.getElementById("sync-error-dot") === null) {
+		const dot = document.createElement("span");
+		dot.id = "sync-error-dot";
+		dot.hidden = true;
+		dot.setAttribute("role", "status");
+		const controls = document.getElementById("game-controls");
+		if (controls !== null && controls.parentElement === toolbar) {
+			controls.after(dot);
+		} else {
+			toolbar.appendChild(dot);
+		}
+	}
+	if (document.getElementById("sync-status") !== null) {
 		return;
 	}
 	const area = document.createElement("span");

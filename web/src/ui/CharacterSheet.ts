@@ -53,11 +53,13 @@ export interface ActionButton {
 
 /**
  * Collapse a scene's action buttons for the web shell: the separate
- * "inventory" and "equip" buttons become one "inventory / equip"
+ * "inventory" and "equip" buttons become one "inventory"
  * button (it submits "equip", whose screen lists the pack in the
  * terminal with equip/unequip rows below), and the "character"
  * button goes away because the persistent Sheet button + modal
- * replace it.
+ * replace it. (TerminalIO now renders that button in the fixed
+ * top bar via ui/ActionLayout.ts; this helper remains for the
+ * scene-collapse rule and its tests.)
  *
  * Only scene action sets are touched -- recognized by their
  * companions ("save and quit" in town/inn, help+save+quit in the
@@ -82,7 +84,7 @@ export function collapseActions(actions: string[]): ActionButton[] {
 		}
 		if (action === "inventory" || action === "equip") {
 			if (!combinedPlaced) {
-				buttons.push({ label: "inventory / equip", command: "equip" });
+				buttons.push({ label: "inventory", command: "equip" });
 				combinedPlaced = true;
 			}
 			continue;
