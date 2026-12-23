@@ -100,6 +100,22 @@ public class Load
 					character.lookedTiles.add(element.getAsString());
 				}
 			}
+			// Dynamic-text familiarity; absent in old saves (looked
+			// tiles still count as familiar, the rest start fresh).
+			if (json.has("visited_tiles") && json.get("visited_tiles").isJsonArray())
+			{
+				for (com.google.gson.JsonElement element : json.getAsJsonArray("visited_tiles"))
+				{
+					character.visitedTiles.add(element.getAsString());
+				}
+			}
+			if (json.has("examined_tiles") && json.get("examined_tiles").isJsonArray())
+			{
+				for (com.google.gson.JsonElement element : json.getAsJsonArray("examined_tiles"))
+				{
+					character.examinedTiles.add(element.getAsString());
+				}
+			}
 			// Paladin resources; absent (old save) means full.
 			character.layOnHandsPool = json.has("lay_on_hands_pool")
 					? getInt(json, "lay_on_hands_pool") : -1;

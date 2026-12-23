@@ -26,6 +26,7 @@ import com.rohzek.rpg.game.town.Town;
 import com.rohzek.rpg.game.town.TownMap;
 import com.rohzek.rpg.game.town.TownDialogue;
 import com.rohzek.rpg.game.town.TownNpc;
+import com.rohzek.rpg.util.DynamicText;
 import com.rohzek.rpg.util.GameIO;
 import com.rohzek.rpg.util.Style;
 import com.rohzek.rpg.util.Rng;
@@ -670,8 +671,36 @@ public class Game
 		return TownMap.byId(this.character.townTile);
 	}
 
+	/**
+	 * Describe a town tile at its dynamic-text tier: first visit at
+	 * base speed, repeat visits faster, looked-around/examined
+	 * tiles fastest (the expanded description is the big one).
+	 * Familiarity is per character on the .char save.
+	 */
 	private void describeTile(TownMap.Tile tile, com.rohzek.rpg.game.dungeon.Direction enteredFrom,
 			boolean full)
+	{
+		DynamicText.Tier tier = DynamicText.townTier(
+				this.character.visitedTiles.contains(tile.id),
+				this.character.lookedTiles.contains(tile.id),
+				this.character.examinedTiles.contains(tile.id));
+		if (!this.character.visitedTiles.contains(tile.id))
+		{
+			this.character.visitedTiles.add(tile.id);
+			saveCharacter();
+		}
+		Typewriter.pushDelay(DynamicText.delayMs(tier));
+		try
+		{
+			describeTileBody(tile, enteredFrom, full);
+		} finally
+		{
+			Typewriter.popDelay();
+		}
+	}
+
+	private void describeTileBody(TownMap.Tile tile,
+			com.rohzek.rpg.game.dungeon.Direction enteredFrom, boolean full)
 	{
 		io.setTitle("RPG " + RPGGame.VERSION + " -- " + town.name + ": " + tile.name + " -- "
 				+ this.character.name + " HP: " + this.character.health.current + "/"
@@ -828,7 +857,16 @@ public class Game
 		Examine.Result result = Examine.match(targets, query);
 		switch (result.kind())
 		{
-		case FOUND -> Typewriter.Type("\n" + result.target().text());
+		case FOUND -> {
+			Typewriter.Type("\n" + result.target().text());
+			// Examining something makes the tile familiar:
+			// its description types fastest from now on.
+			if (!this.character.examinedTiles.contains(tile.id))
+			{
+				this.character.examinedTiles.add(tile.id);
+				saveCharacter();
+			}
+		}
 		case AMBIGUOUS -> {
 			List<String> names = new ArrayList<>();
 			for (Examine.Target candidate : result.candidates())

@@ -13,7 +13,8 @@ import com.google.gson.JsonParser;
 /**
  * Player settings, stored as settings/settings.json next to the jar
  * (see {@link AppPaths}). Same file format as the original:
- * {@code {"measurements": "imperial", "type_speed": 20, "color": true}}.
+ * {@code {"measurements": "imperial", "type_speed": 20, "color": true,
+ * "dynamic_text": true}}.
  * Older files without a key keep the default for it.
  */
 public class Settings
@@ -29,6 +30,11 @@ public class Settings
 	public static long typeSpeed = SPEED_NORMAL;
 	/** Semantic text color on VT-capable terminals (NO_COLOR overrides). */
 	public static boolean color = true;
+	/**
+	 * Dynamic text speed (see {@link DynamicText}): descriptions of
+	 * known places type faster than first visits. On by default.
+	 */
+	public static boolean dynamicText = true;
 
 	private static Path settingsFile;
 	/** Storage seam (web port swaps in browser storage). */
@@ -113,6 +119,30 @@ public class Settings
 		return true;
 	}
 
+	/**
+	 * Set dynamic text speed on/off ("on"/"off"/"toggle"). Applies
+	 * immediately and persists. False if unrecognized.
+	 */
+	public static boolean setDynamic(String value)
+	{
+		if (value == null)
+		{
+			return false;
+		}
+		switch (value.trim().toLowerCase(java.util.Locale.ROOT))
+		{
+		case "on", "true", "yes" -> dynamicText = true;
+		case "off", "false", "no" -> dynamicText = false;
+		case "toggle" -> dynamicText = !dynamicText;
+		default ->
+		{
+			return false;
+		}
+		}
+		Save();
+		return true;
+	}
+
 	/** Load settings via the storage seam, creating defaults if missing. */
 	public static void Check()
 	{
@@ -155,6 +185,7 @@ public class Settings
 		json.addProperty("measurements", measurements);
 		json.addProperty("type_speed", typeSpeed);
 		json.addProperty("color", color);
+		json.addProperty("dynamic_text", dynamicText);
 
 		Gson gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
 		String text = gson.toJson(json);
@@ -200,6 +231,10 @@ public class Settings
 			if (json.has("color"))
 			{
 				color = json.get("color").getAsBoolean();
+			}
+			if (json.has("dynamic_text"))
+			{
+				dynamicText = json.get("dynamic_text").getAsBoolean();
 			}
 			typeSpeed = Math.max(0L, Math.min(SPEED_MAX, typeSpeed));
 			if (!measurements.equalsIgnoreCase("imperial") && !measurements.equalsIgnoreCase("metric"))

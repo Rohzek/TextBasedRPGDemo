@@ -8,9 +8,10 @@ import com.rohzek.rpg.util.Style;
 import com.rohzek.rpg.util.Typewriter;
 
 /**
- * In-game settings screen: text speed and color. Listed on the title
- * menu and reachable unlisted during exploration ("settings",
- * "text speed", "speed fast", ...), because web players can't edit
+ * In-game settings screen: text speed, dynamic text, units, color.
+ * Listed on the title menu and reachable unlisted during
+ * exploration ("settings", "text speed", "speed fast",
+ * "dynamic off", ...), because web players can't edit
  * settings.json by hand. Changes apply immediately and persist via
  * the SaveStorage seam (see {@link Settings}).
  */
@@ -28,7 +29,10 @@ public final class SettingsMenu
 				|| choice.equals("speed") || choice.startsWith("speed ")
 				|| choice.startsWith("text speed ")
 				|| choice.equals("units") || choice.startsWith("units ")
-				|| choice.equals("metric") || choice.equals("imperial");
+				|| choice.equals("metric") || choice.equals("imperial")
+				|| choice.equals("dynamic") || choice.startsWith("dynamic ")
+				|| choice.equals("dynamic text")
+				|| choice.startsWith("dynamic text ");
 	}
 
 	/**
@@ -51,8 +55,11 @@ public final class SettingsMenu
 					+ " (height/weight display only)");
 			Typewriter.Type("Color: " + (Settings.color ? "on" : "off")
 					+ " (VT terminals only; NO_COLOR still wins)");
+			Typewriter.Type("Dynamic text: " + (Settings.dynamicText ? "on" : "off")
+					+ " (known places describe faster; first visits at base speed)");
 			Typewriter.Type("[speed instant/fast/normal/slow, speed <0-200 ms>, "
-					+ "units imperial/metric, color on/off, back]", Style.COMMAND);
+					+ "dynamic on/off, units imperial/metric, color on/off, back]",
+					Style.COMMAND);
 			String input = io.readLine();
 			if (input == null)
 			{
@@ -116,6 +123,21 @@ public final class SettingsMenu
 			Typewriter.Type("Units: " + Settings.measurements + ".", Style.COMMAND);
 			return true;
 		}
+		String dynamic = choice.startsWith("dynamic text ")
+				? choice.substring("dynamic text ".length()).trim()
+				: choice.startsWith("dynamic ")
+						? choice.substring("dynamic ".length()).trim() : null;
+		if (dynamic != null)
+		{
+			if (!Settings.setDynamic(dynamic))
+			{
+				Typewriter.Type("Dynamic text is on or off.", Style.WARNING);
+				return true;
+			}
+			Typewriter.Type("Dynamic text: " + (Settings.dynamicText ? "on" : "off") + ".",
+					Style.COMMAND);
+			return true;
+		}
 		if (choice.equals("color on") || choice.equals("color off")
 				|| choice.equals("color toggle") || choice.equals("color"))
 		{
@@ -128,6 +150,7 @@ public final class SettingsMenu
 		}
 		return choice.equals("settings") || choice.equals("options")
 				|| choice.equals("text speed") || choice.equals("speed")
-				|| choice.equals("units");
+				|| choice.equals("units") || choice.equals("dynamic")
+				|| choice.equals("dynamic text");
 	}
 }

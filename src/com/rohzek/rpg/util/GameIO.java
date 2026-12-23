@@ -29,6 +29,18 @@ public interface GameIO
 		print(message, style);
 	}
 
+	/**
+	 * Print with an explicit per-character typewriter delay (0 =
+	 * instant), overriding the base speed setting for this block.
+	 * The engine uses it for dynamic text speed on descriptions
+	 * (see {@link DynamicText}); the front end just renders at the
+	 * delay it is handed, which is the whole web-port contract.
+	 */
+	default void printAtSpeed(String message, Style style, long delayMs)
+	{
+		print(message, style);
+	}
+
 	/** Read one line of input, or return null on end-of-input. */
 	String readLine();
 

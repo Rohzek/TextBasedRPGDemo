@@ -59,6 +59,17 @@ public class Character
 	 */
 	public java.util.List<String> lookedTiles = new java.util.ArrayList<>();
 	/**
+	 * Town tiles this character has been described (dynamic text
+	 * speed: repeat visits type faster). Per character, like
+	 * lookedTiles -- a new character sees the town fresh.
+	 */
+	public java.util.List<String> visitedTiles = new java.util.ArrayList<>();
+	/**
+	 * Town tiles where this character examined something (dynamic
+	 * text speed: familiar places type fastest). Per character.
+	 */
+	public java.util.List<String> examinedTiles = new java.util.ArrayList<>();
+	/**
 	 * One-time notices from loading this save (e.g. gear unequipped
 	 * by class-proficiency migration). Shown once, never saved.
 	 */
@@ -118,6 +129,8 @@ public class Character
 		copied.innRoomAccess = this.innRoomAccess;
 		copied.townTile = this.townTile;
 		copied.lookedTiles = new java.util.ArrayList<>(this.lookedTiles);
+		copied.visitedTiles = new java.util.ArrayList<>(this.visitedTiles);
+		copied.examinedTiles = new java.util.ArrayList<>(this.examinedTiles);
 		copied.layOnHandsPool = this.layOnHandsPool;
 		copied.smiteUses = this.smiteUses;
 		copied.greaterSmiteUses = this.greaterSmiteUses;

@@ -56,7 +56,9 @@ public final class CommandParser
 		if (text.equals("settings") || text.equals("options")
 				|| text.equals("text speed") || text.equals("speed")
 				|| text.startsWith("speed ") || text.startsWith("text speed ")
-				|| text.equals("units") || text.startsWith("units "))
+				|| text.equals("units") || text.startsWith("units ")
+				|| text.equals("dynamic") || text.startsWith("dynamic ")
+				|| text.equals("dynamic text") || text.startsWith("dynamic text "))
 		{
 			return new Command(Type.SETTINGS, text, null);
 		}

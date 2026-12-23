@@ -206,18 +206,26 @@ them somewhere else.
 {
   "measurements": "imperial",
   "type_speed": 20,
-  "color": true
+  "color": true,
+  "dynamic_text": true
 }
 ```
 
 `measurements` is `imperial` or `metric` (height/weight display).
 `type_speed` is the typewriter delay in milliseconds per character; set it
-to `0` for instant text. `color` toggles semantic text color (default on
+to `0` for instant text. `dynamic_text` (default on) makes tile/room
+descriptions type at your base speed the first time you visit a place,
+about 4x faster on repeat visits, and about 10x faster once you know a
+place well (looked around or examined something there, when the larger
+expanded description shows). It never types slower than your base speed,
+and combat/dialogue/menus always use the base speed. Toggle it in game
+with `dynamic on` / `dynamic off`. `color` toggles semantic text color (default on
 where the terminal supports it; `NO_COLOR` in the environment wins).
 You don't need to edit the file: `settings` on the title menu (or typed
 unlisted during exploration, e.g. `speed fast`, `text speed instant`,
 `speed 10`) opens an in-game screen for text speed
-(instant/fast/normal/slow or custom ms) and color on/off. Changes apply
+(instant/fast/normal/slow or custom ms), dynamic text on/off, and
+color on/off. Changes apply
 immediately and persist -- important for web players, who can't reach
 the file. Merchant/stock lists always print instantly; piped input too.
 The same screen (or `units metric` / `units imperial` typed anywhere)
