@@ -19,6 +19,13 @@ public class Weapon extends Item
 		this.offhand = offhand;
 	}
 
+	@Override
+	public Weapon copy()
+	{
+		return new Weapon(this.name, this.value, this.weight, this.damage, this.type, this.enchantment,
+				this.handedness, this.offhand);
+	}
+
 	public enum DamageType
 	{
 		NONE, BLUDGEONING, PIERCING, POISON, SLASHING

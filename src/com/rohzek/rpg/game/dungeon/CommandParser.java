@@ -1,0 +1,156 @@
+package com.rohzek.rpg.game.dungeon;
+
+import java.util.Locale;
+
+/**
+ * Free-text command parsing for exploration, with synonyms. Pure and
+ * stateless so it ports to TypeScript as-is and unit-tests easily.
+ * Unknown input parses as UNKNOWN; the game answers helpfully and
+ * never crashes on it.
+ */
+public final class CommandParser
+{
+	public enum Type
+	{
+		LOOK, SEARCH, WALK, TAKE, USE, TALK, FIGHT, INVENTORY, CHARACTER, EQUIP, UNEQUIP,
+		HELP, SAVE, QUIT, DESCEND, LEAVE, UNKNOWN, EMPTY
+	}
+
+	public static final class Command
+	{
+		public final Type type;
+		/** Everything after the verb, trimmed (may be empty). */
+		public final String argument;
+		/** For USE: the target after "on", or null. */
+		public final String target;
+
+		Command(Type type, String argument, String target)
+		{
+			this.type = type;
+			this.argument = argument == null ? "" : argument;
+			this.target = target;
+		}
+	}
+
+	private CommandParser()
+	{
+	}
+
+	public static Command parse(String input)
+	{
+		if (input == null || input.isBlank())
+		{
+			return new Command(Type.EMPTY, "", null);
+		}
+		String text = input.trim().toLowerCase(Locale.ROOT);
+		String[] words = text.split("\\s+");
+		String verb = words[0];
+		String rest = text.length() > verb.length() ? text.substring(verb.length()).trim() : "";
+
+		// Bare directions: "north", "n", ...
+		if (Direction.parse(verb) != null && words.length == 1)
+		{
+			return new Command(Type.WALK, verb, null);
+		}
+
+		switch (verb)
+		{
+		case "look":
+		case "l":
+		case "examine":
+		case "x":
+			return new Command(Type.LOOK, rest, null);
+		case "search":
+			return new Command(Type.SEARCH, rest, null);
+		case "walk":
+		case "go":
+		case "move":
+		case "head":
+			return new Command(Type.WALK, rest, null);
+		case "take":
+		case "get":
+		case "grab":
+		case "loot":
+		case "pick":
+			// "pick up the dagger" -> "the dagger"
+			return new Command(Type.TAKE, stripLeading(rest, "up "), null);
+		case "use":
+		case "drink":
+		case "hit":
+		case "strike":
+		case "open":
+			return parseUse(verb, rest);
+		case "talk":
+		case "speak":
+		case "chat":
+			return new Command(Type.TALK, stripLeading(rest, "to "), null);
+		case "fight":
+		case "attack":
+		case "kill":
+			return new Command(Type.FIGHT, rest, null);
+		case "inventory":
+		case "inv":
+		case "i":
+		case "pack":
+			return new Command(Type.INVENTORY, rest, null);
+		case "character":
+		case "stats":
+		case "status":
+		case "sheet":
+			return new Command(Type.CHARACTER, rest, null);
+		case "equip":
+		case "wear":
+		case "wield":
+			return new Command(Type.EQUIP, rest, null);
+		case "unequip":
+		case "remove":
+			return new Command(Type.UNEQUIP, rest, null);
+		case "help":
+		case "?":
+		case "commands":
+			return new Command(Type.HELP, rest, null);
+		case "save":
+			return new Command(Type.SAVE, rest, null);
+		case "quit":
+		case "exit":
+			return new Command(Type.QUIT, rest, null);
+		case "descend":
+		case "down":
+		case "deeper":
+			return new Command(Type.DESCEND, rest, null);
+		case "leave":
+			return new Command(Type.LEAVE, rest, null);
+		default:
+			return new Command(Type.UNKNOWN, text, null);
+		}
+	}
+
+	private static Command parseUse(String verb, String rest)
+	{
+		// "use longsword on cracked wall" / "hit wall with longsword" /
+		// "open chest" / "drink potion"
+		if (verb.equals("open"))
+		{
+			return new Command(Type.USE, "", rest.isEmpty() ? "chest" : rest);
+		}
+		int onIndex = rest.indexOf(" on ");
+		if (onIndex >= 0)
+		{
+			return new Command(Type.USE, rest.substring(0, onIndex).trim(),
+					rest.substring(onIndex + 4).trim());
+		}
+		int withIndex = rest.indexOf(" with ");
+		if (withIndex >= 0)
+		{
+			// "hit cracked wall with longsword": item after "with".
+			return new Command(Type.USE, rest.substring(withIndex + 6).trim(),
+					rest.substring(0, withIndex).trim());
+		}
+		return new Command(Type.USE, rest, null);
+	}
+
+	private static String stripLeading(String text, String prefix)
+	{
+		return text.startsWith(prefix) ? text.substring(prefix.length()).trim() : text;
+	}
+}

@@ -12,6 +12,12 @@ public class Shield extends Item
 		this.armorClass = ac;
 	}
 
+	@Override
+	public Shield copy()
+	{
+		return new Shield(this.name, this.value, this.weight, this.type, this.armorClass);
+	}
+
 	public enum ShieldMaterial
 	{
 		IRON, LEATHER, WOODEN

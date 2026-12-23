@@ -22,6 +22,7 @@ import com.rohzek.rpg.util.Typewriter;
  *
  * <pre>
  *   --seed &lt;number&gt;   reproducible randomness (tests, bug reports)
+ *   --combat-test       the original spawn-any-enemy combat test loop
  *   --home &lt;path&gt;     where settings/ and characters/ live
  *                         (default: next to the jar, see AppPaths)
  *   --help              show usage
@@ -30,7 +31,7 @@ import com.rohzek.rpg.util.Typewriter;
 public class RPGGame
 {
 	public static final String GAME_NAME = "RPG";
-	public static final String VERSION = "0.0.6-alpha";
+	public static final String VERSION = "0.1.1-alpha";
 
 	private static GameIO io = new ConsoleIO();
 
@@ -46,6 +47,7 @@ public class RPGGame
 
 	public static void main(String[] args)
 	{
+		boolean combatTest = false;
 		for (int i = 0; i < args.length; i++)
 		{
 			switch (args[i])
@@ -62,9 +64,12 @@ public class RPGGame
 					System.setProperty("rpg.home", args[++i]);
 				}
 				break;
+			case "--combat-test":
+				combatTest = true;
+				break;
 			case "--help":
 			case "-h":
-				System.out.println("Usage: java -jar TextBasedRPGDemo.jar [--seed <number>] [--home <path>]");
+				System.out.println("Usage: java -jar TextBasedRPGDemo.jar [--seed <number>] [--home <path>] [--combat-test]");
 				System.out.println("Saves and settings live next to the jar unless --home says otherwise.");
 				return;
 			default:
@@ -73,13 +78,13 @@ public class RPGGame
 			}
 		}
 
-		io.setTitle("RPG Combat Test " + VERSION);
+		io.setTitle("RPG " + VERSION);
 		Settings.Check();
 
 		List<Path> saves = findSaves(AppPaths.charactersDir());
 
 		io.clearScreen();
-		new Game(io, saves).StartGame();
+		new Game(io, saves, combatTest).StartGame();
 		Typewriter.Type("\nThanks for playing!");
 	}
 

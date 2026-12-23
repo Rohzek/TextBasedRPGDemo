@@ -13,12 +13,15 @@ import com.google.gson.JsonParser;
 /**
  * Player settings, stored as settings/settings.json next to the jar
  * (see {@link AppPaths}). Same file format as the original:
- * {@code {"measurements": "imperial", "type_speed": 20}}.
+ * {@code {"measurements": "imperial", "type_speed": 20, "color": true}}.
+ * Older files without a key keep the default for it.
  */
 public class Settings
 {
 	public static String measurements = "imperial";
 	public static long typeSpeed = 20L;
+	/** Semantic text color on VT-capable terminals (NO_COLOR overrides). */
+	public static boolean color = true;
 
 	private static Path settingsFile;
 
@@ -53,6 +56,7 @@ public class Settings
 		JsonObject json = new JsonObject();
 		json.addProperty("measurements", measurements);
 		json.addProperty("type_speed", typeSpeed);
+		json.addProperty("color", color);
 
 		Gson gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
 		try
@@ -78,6 +82,10 @@ public class Settings
 			if (json.has("type_speed"))
 			{
 				typeSpeed = json.get("type_speed").getAsLong();
+			}
+			if (json.has("color"))
+			{
+				color = json.get("color").getAsBoolean();
 			}
 			if (!measurements.equalsIgnoreCase("imperial") && !measurements.equalsIgnoreCase("metric"))
 			{

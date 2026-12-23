@@ -83,8 +83,13 @@ public class Load
 			{
 				return null;
 			}
-			return new Character(name, gender, health, mana, ac, level, experience, stats, race, characterClass,
-					magicks, inventory, battles);
+			Character character = new Character(name, gender, health, mana, ac, level, experience, stats, race,
+					characterClass, magicks, inventory, battles);
+			// Older saves predate dungeon floors; absent means never entered.
+			character.deepestFloor = json.has("deepest_floor") ? getInt(json, "deepest_floor") : 0;
+		character.bossesBeaten = json.has("bosses_beaten") ? getInt(json, "bosses_beaten") : 0;
+			character.recalculateAC();
+			return character;
 		} catch (RuntimeException e)
 		{
 			e.printStackTrace();
@@ -232,13 +237,10 @@ public class Load
 		List<Item> items = new ArrayList<>();
 		for (JsonElement element : json.getAsJsonArray("items"))
 		{
-			String itemName = element.getAsString();
-			for (Item item : Items.ITEMS)
+			Item item = Items.byName(element.getAsString());
+			if (item != null && item != Items.NOTHING)
 			{
-				if (item.name.equalsIgnoreCase(itemName))
-				{
-					items.add(item);
-				}
+				items.add(item.copy());
 			}
 		}
 
@@ -248,13 +250,12 @@ public class Load
 		List<Armor> armors = new ArrayList<>();
 		for (JsonElement element : json.getAsJsonArray("armor"))
 		{
-			String armorName = element.getAsString();
-			for (Armor armor : Items.ARMORS)
+			// Search the whole item table, not just the leather set, so
+			// studded/iron pieces survive a reload too.
+			Item item = Items.byName(element.getAsString());
+			if (item instanceof Armor armor)
 			{
-				if (armor.name.equalsIgnoreCase(armorName))
-				{
-					armors.add(armor);
-				}
+				armors.add(armor.copy());
 			}
 		}
 
@@ -263,14 +264,7 @@ public class Load
 
 	private static Item findItem(String name)
 	{
-		Item found = Items.NOTHING;
-		for (Item item : Items.ITEMS)
-		{
-			if (item.name.equalsIgnoreCase(name))
-			{
-				found = item;
-			}
-		}
-		return found;
+		Item found = Items.byName(name);
+		return found == null ? Items.NOTHING : found.copy();
 	}
 }

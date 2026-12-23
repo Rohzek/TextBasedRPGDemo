@@ -14,6 +14,12 @@ public class Armor extends Item
 		this.slot = slot;
 	}
 
+	@Override
+	public Armor copy()
+	{
+		return new Armor(this.name, this.value, this.weight, this.armorClass, this.material, this.slot);
+	}
+
 	public enum ArmorMaterial
 	{
 		LEATHER, LEATHER_STUDDED, IRON

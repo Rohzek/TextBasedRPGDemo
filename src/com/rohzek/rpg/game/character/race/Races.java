@@ -51,6 +51,44 @@ public class Races
 		RACES = Arrays.asList(DRAGONBORN, DWARF, ELF, GNOME, HALF_ELF, HALFLING, HALF_ORC, HUMAN, TIEFLING);
 	}
 
+	/**
+	 * The age range for a race as the code defines it: {min, max},
+	 * inclusive for choosing. Random generation rolls
+	 * {@code min <= age < max} as it always has.
+	 *
+	 * NOTE (known quirk, preserved and flagged): "Half-Elf" and
+	 * "Half-Orc" don't match the "half elf"/"half orc" cases in
+	 * GeneratePhysicalProperties, so they use the default 16-35
+	 * range here too, not the unreachable 18-35 / 12-27 written
+	 * there. Changing that is Erika's call, not a silent fix.
+	 */
+	public static int[] ageRange(String raceName)
+	{
+		switch (raceName.toLowerCase())
+		{
+		case "dragonborn":
+			return new int[] { 13, 25 };
+		case "halfling":
+			return new int[] { 18, 100 };
+		case "elf":
+			return new int[] { 18, 135 };
+		case "dwarf":
+			return new int[] { 18, 75 };
+		case "gnome":
+			return new int[] { 18, 170 };
+		default:
+			// Human, Tiefling, and (quirk) Half-Elf / Half-Orc.
+			return new int[] { 16, 35 };
+		}
+	}
+
+	/** Roll a random age in the race's range, as generation always has. */
+	public static int rollAge(String raceName)
+	{
+		int[] range = ageRange(raceName);
+		return Rng.nextInt(range[1] - range[0]) + range[0];
+	}
+
 	public static void GeneratePhysicalProperties(Race race)
 	{
 		// NOTE (known quirk, intentionally preserved): the "half elf" and

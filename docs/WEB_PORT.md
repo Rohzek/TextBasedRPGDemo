@@ -26,10 +26,36 @@ with a terminal-style page around it. No Java runs on the server.
   languages, traits, enemies, enemy actions, and items are static tables
   with no platform dependencies; they port mechanically.
 
+## Dungeon phase 1 (done in Java, 0.1.0-alpha)
+
+- **Generation** (`game/dungeon/Dungeon.java`) is seeded and pure:
+  `Dungeon.generate(seed, floor)` returns a room graph with contents.
+  Start/boss far apart, shortest path guaranteed winding (>= 7+floor
+  steps, >= 2 direction changes -- loops can't shortcut it), dead-end
+  branches, weighted room contents, seeded template descriptions stored
+  on each room so they are stable on revisit/reload. Ports as a pure
+  function; the 1000-seed property tests port with it.
+- **Exploration** (`game/dungeon/Exploration.java` + `CommandParser.java`)
+  is line-in/line-out behind `GameIO`, same as combat. The parser is
+  stateless (verb + synonyms -> command + argument/target), so the web UI
+  can offer buttons that emit the same command strings.
+- **Run saves** (`util/savegame/RunSave.java`) are plain JSON like `.char`:
+  version, seed, floor, boss-defeated flag, current/previous room, the
+  full room graph with state, and the character snapshot embedded in the
+  exact `.char` shape. In the browser this is one more localStorage /
+  database JSON document; permadeath is deleting both documents.
+- **Town/merchant** (`game/town/Merchant.java`, `game/character/Money.java`)
+  is logic-only: stock list, buy at value, sell at 50%, currency
+  conversion/change-making in copper. UI screens live in `Game.java`.
+- **Combat wiring**: `Combat.Encounter` returns an outcome
+  (victory/defeat/fled/input-ended); mechanics are unchanged from the
+  tested original. Equipped weapon/armor/potions feed in through
+  `Inventory`; `--combat-test` preserves the old loop.
+
 ## Port order
 
-1. Finish the dungeon in Java first (generation fixes + exploration), so
-   the port copies finished behavior instead of a moving target.
+1. ~~Finish the dungeon in Java first~~ -- done (phase 1 above); phase 2
+   content can land in both versions as data.
 2. Port data tables and dice; verify with seeded comparisons.
 3. Port character generation and combat behind the same line-in/line-out
    contract; reuse the `.char` JSON shape exactly.
@@ -39,15 +65,26 @@ with a terminal-style page around it. No Java runs on the server.
 5. Guest saves in `localStorage`; account saves in the database when logged
    in.
 
-## Known dungeon bugs to fix in the Java phase
+## Known dungeon bugs (fixed in phase 1)
 
-- `Dungeon.MakePath` stair-steps south on every step toward the boss
-  column: it can run off the bottom of the 10×10 grid (crash) or overshoot
-  the boss row and never connect.
-- The straight-line path sections link rooms to themselves
-  (`current.west = current`, etc.), so movement would loop in place.
-- Grid size 10 is hard-coded in `ConnectRoomsSE` (and it loops `j < x`
-  where `y` was meant).
-- Rooms carry no contents yet: no enemies, loot, descriptions, or visited
-  state. Exploration needs that design, not just movement wiring.
-- `Game.DungeonExplorationTest()` is an empty stub marking where it goes.
+The recovered generator's bugs -- `MakePath` stair-stepping off the grid,
+straight sections linking rooms to themselves, hard-coded size 10, rooms
+with no contents -- were fixed by replacing generation and `Room`
+wholesale in phase 1. The old code is in git history if ever needed.
+
+## Playtest fixes (0.1.1-alpha)
+
+- **Semantic styles**: output lines carry a `util/Style` (title, exit,
+  item, currency, enemy, npc, damage taken/dealt, healing, xp,
+  command, warning, price). The web terminal maps styles to CSS
+  classes; ConsoleIO maps them to ANSI only on VT-capable terminals.
+  Meaning is never color-only.
+- **Scene flow**: pauses/clears are driven by `GameIO.interactive()`
+  and `clearScreen()`; the web UI can render a "continue" affordance
+  or auto-advance. Piped input skips pauses entirely.
+- **State additions** (all backward-compatible JSON): `bosses_beaten`
+  in the .char (merchant tiers), `entered_from` and per-room
+  `look_description` / `enemy_attack_bonus` in the .run. Enemies
+  store exactly one action (their one weapon).
+- **Balance** is documented in docs/BALANCE.md; the port must match
+  the enemy d20-attack model and diminishing armor stacking.

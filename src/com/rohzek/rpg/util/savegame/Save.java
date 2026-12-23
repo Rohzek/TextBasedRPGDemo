@@ -60,6 +60,8 @@ public class Save
 		json.add("magicks", magicks(character));
 		json.add("inventory", inventory(character));
 		json.addProperty("battles", character.battles);
+		json.addProperty("deepest_floor", character.deepestFloor);
+		json.addProperty("bosses_beaten", character.bossesBeaten);
 
 		Gson gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
 		return gson.toJson(json);

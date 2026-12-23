@@ -156,4 +156,43 @@ class ConsoleIOTest
 		assertTrue(output.contains("\033]0;Erika HP: 12\007"));
 		assertTrue(output.contains("\033[H\033[2J"));
 	}
+
+	@Test
+	void colorOnlyOnVtTerminals()
+	{
+		assertTrue(printWith(Mode.ANSI, false, true).contains("\033[1;31m"),
+				"VT terminal gets color");
+		assertFalse(printWith(Mode.WINDOWS_LEGACY, false, true).contains("\033"),
+				"legacy cmd gets zero escapes");
+		assertFalse(printWith(Mode.NON_INTERACTIVE, false, true).contains("\033"),
+				"piped gets zero escapes");
+		assertFalse(printWith(Mode.ANSI, true, true).contains("\033"),
+				"NO_COLOR disables");
+		assertFalse(printWith(Mode.ANSI, false, false).contains("\033"),
+				"settings toggle disables");
+		// Reset comes after the text, never mid-line (typewriter-safe).
+		String colored = printWith(Mode.ANSI, false, true);
+		assertTrue(colored.indexOf("danger") < colored.indexOf("\033[0m"));
+	}
+
+	private String printWith(Mode mode, boolean noColor, boolean setting)
+	{
+		boolean previous = Settings.color;
+		long previousSpeed = Settings.typeSpeed;
+		Settings.color = setting;
+		Settings.typeSpeed = 0;
+		try
+		{
+			ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+			ConsoleIO io = new ConsoleIO(new Scanner(""),
+					new PrintStream(bytes, true, StandardCharsets.UTF_8), mode,
+					(command, env) -> { }, noColor);
+			io.print("danger", Style.ENEMY);
+			return bytes.toString(StandardCharsets.UTF_8);
+		} finally
+		{
+			Settings.color = previous;
+			Settings.typeSpeed = previousSpeed;
+		}
+	}
 }
