@@ -205,9 +205,27 @@ public final class TownDialogue
 					+ "the dungeon doesn't patch anyone up for free. The graveyard "
 					+ "through the side gate has enough company, including {lastDeath}.\"";
 			};
+			case LAMP -> switch (situation)
+			{
+			case CAUGHT_STEALING -> "\"Oi! {name}! I may be drunk, but I count my "
+					+ "coppers. Both of them!\"";
+			case DEFUSED -> "\"Alright, alright, {name}. Put it away. Buy me a "
+					+ "drink sometime and we're square. Squarer.\"";
+			case DEAD_PLACE -> "The bench is empty. Lamp is gone.";
+			case LOW_OPINION -> "\"{name}. Hmph. I remember you. The bottle "
+					+ "remembers you too.\"";
+			case NEW_FACE_AFTER_DEATH -> "\"Well now. {name}. You walk like "
+					+ "{lastDeath} did, bless 'em. Same boots, almost. Spare a coin "
+					+ "for a song?\"";
+			default -> "\"{name}! Sit, sit. Mind the bottle. I was a bard once, "
+					+ "you know. Still am, on the good nights. Spare a coin, and "
+					+ "I'll tell you something true.\"";
+			};
 			default -> "\"{name}.\"";
 			};
-			return text.replace("{name}", characterName).replace("{town}", town.name);
+			return text.replace("{name}", characterName).replace("{town}", town.name)
+					.replace("{lastDeath}",
+							town.lastDeathName.isEmpty() ? "the last one" : town.lastDeathName);
 		}
 		String[] pool = LINES[npc.ordinal()][situation.ordinal()];
 		String text = pool[Rng.nextInt(pool.length)];

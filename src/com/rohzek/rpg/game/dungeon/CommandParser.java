@@ -13,7 +13,7 @@ public final class CommandParser
 	public enum Type
 	{
 		LOOK, SEARCH, WALK, TAKE, USE, TALK, FIGHT, INVENTORY, CHARACTER, EQUIP, UNEQUIP,
-		HELP, SAVE, QUIT, DESCEND, LEAVE, LAY_ON_HANDS, RECOVER, STEAL, GIVE, HEAL, CAST, UNKNOWN, EMPTY
+		HELP, SAVE, QUIT, DESCEND, LEAVE, BACK, SETTINGS, LAY_ON_HANDS, RECOVER, STEAL, GIVE, HEAL, CAST, UNKNOWN, EMPTY
 	}
 
 	public static final class Command
@@ -53,6 +53,14 @@ public final class CommandParser
 			return new Command(Type.WALK, verb, null);
 		}
 
+		if (text.equals("settings") || text.equals("options")
+				|| text.equals("text speed") || text.equals("speed")
+				|| text.startsWith("speed ") || text.startsWith("text speed ")
+				|| text.equals("units") || text.startsWith("units "))
+		{
+			return new Command(Type.SETTINGS, text, null);
+		}
+
 		if (text.equals("recover") || text.equals("arcane recovery"))
 		{
 			return new Command(Type.RECOVER, "", null);
@@ -77,7 +85,15 @@ public final class CommandParser
 		case "go":
 		case "move":
 		case "head":
+			// "go back" / "walk back": return the way you came.
+			if (rest.equals("back"))
+			{
+				return new Command(Type.BACK, "", null);
+			}
 			return new Command(Type.WALK, rest, null);
+		case "back":
+		case "return":
+			return new Command(Type.BACK, rest, null);
 		case "take":
 		case "get":
 		case "grab":

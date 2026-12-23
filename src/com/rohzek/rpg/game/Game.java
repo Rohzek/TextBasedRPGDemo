@@ -134,7 +134,7 @@ public class Game
 		{
 			Typewriter.Type("Saved characters: " + saveNames());
 		}
-		Typewriter.Type("[new / load / manage saves / quit]", Style.COMMAND);
+		Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
 		while (true)
 		{
 			String input = readLine();
@@ -151,6 +151,21 @@ public class Game
 			{
 				return GenerateCharacter();
 			}
+			if (SettingsMenu.isSettingsCommand(choice))
+			{
+				if (!SettingsMenu.open(io, choice))
+				{
+					return false;
+				}
+				io.clearScreen();
+				Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
+				if (!this.saves.isEmpty())
+				{
+					Typewriter.Type("Saved characters: " + saveNames());
+				}
+				Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
+				continue;
+			}
 			if (choice.equals("manage saves") || choice.equals("manage")
 					|| choice.equals("saves"))
 			{
@@ -164,7 +179,7 @@ public class Game
 				{
 					Typewriter.Type("Saved characters: " + saveNames());
 				}
-				Typewriter.Type("[new / load / manage saves / quit]", Style.COMMAND);
+				Typewriter.Type("[new / load / manage saves / settings / quit]", Style.COMMAND);
 				continue;
 			}
 			if (choice.equals("load"))
@@ -184,7 +199,7 @@ public class Game
 				{
 					return true;
 				}
-				Typewriter.Type("No save by that name. [new / load / manage saves / quit]");
+				Typewriter.Type("No save by that name. [new / load / manage saves / settings / quit]");
 				continue;
 			}
 			if (loadByName(input.trim()))
@@ -192,7 +207,7 @@ public class Game
 				return true;
 			}
 			Typewriter.Type("Type 'new' to create a character, 'load' to load one, "
-					+ "'manage saves' to delete saves, or 'quit'.");
+					+ "'manage saves' to delete saves, 'settings', or 'quit'.");
 		}
 	}
 
@@ -683,6 +698,10 @@ public class Game
 			Typewriter.Type(tile.npc.fullName() + " is here. Opinion of you: "
 					+ Town.opinionLabel(town().opinion(tile.npc)) + ".", Style.NPC);
 		}
+		if (town().lampHere(tile.id))
+		{
+			Typewriter.Type(town().lampPresenceLine(), Style.NPC);
+		}
 		Town.LootPool pool = town().lootPools.get(tile.id);
 		if (pool != null && !pool.isEmpty())
 		{
@@ -717,6 +736,10 @@ public class Game
 				+ ", purse " + Money.describe(this.character.inventory));
 		List<String> actions = new ArrayList<>();
 		actions.add("walk <direction>");
+		if (enteredFrom != null)
+		{
+			actions.add("back");
+		}
 		actions.add("look around");
 		actions.add("examine <thing>");
 		if (tile.npc == TownNpc.ROSE && town().alive(TownNpc.ROSE))
@@ -745,6 +768,14 @@ public class Game
 			actions.add("church");
 			actions.add("heal");
 			actions.add("talk");
+		}
+		if (town().lampHere(tile.id))
+		{
+			if (!actions.contains("talk"))
+			{
+				actions.add("talk");
+			}
+			actions.add("give coin");
 		}
 		if (tile.feature != null)
 		{
@@ -848,7 +879,7 @@ public class Game
 			for (String item : town().stockNames())
 			{
 				targets.add(new Examine.Target(item, List.of(),
-						item + " -- " + town().stockQuantity(item) + " on Rose's shelves. "
+						item + " " + town().stockNotation(item) + " on Rose's shelves. "
 						+ "Finite, like everything here. 'shop' to buy."));
 			}
 		}
@@ -1004,6 +1035,13 @@ public class Game
 					npcAlive ? tile.npc.sheet(town().state(tile.npc).currentHp, town().opinion(tile.npc))
 							: first + " is gone. The building remembers; the town does too."));
 		}
+		if (town().lampHere(tile.id))
+		{
+			targets.add(new Examine.Target(TownNpc.LAMP.fullName(),
+					List.of("Lamp", "drunk", "bard"),
+					TownNpc.LAMP.sheet(town().state(TownNpc.LAMP).currentHp,
+							town().opinion(TownNpc.LAMP))));
+		}
 		Town.LootPool pool = town().lootPools.get(tile.id);
 		if (pool != null)
 		{
@@ -1039,7 +1077,7 @@ public class Game
 		List<String> highlights = new ArrayList<>();
 		for (String name : names.subList(0, Math.min(4, names.size())))
 		{
-			highlights.add(name + " x" + town().stockQuantity(name));
+			highlights.add(name + " " + town().stockNotation(name));
 		}
 		return String.join(", ", highlights);
 	}
@@ -1105,8 +1143,43 @@ public class Game
 			}
 			String choice = input.trim().toLowerCase(Locale.ROOT);
 
-			// Movement: walk/go/move <dir>, or a bare direction.
-			com.rohzek.rpg.game.dungeon.Direction move = parseDirection(choice);
+			if (SettingsMenu.isSettingsCommand(choice))
+			{
+				if (!SettingsMenu.open(io, choice))
+				{
+					saveCharacter();
+					town().save();
+					return;
+				}
+				if (!pauseAndClear())
+				{
+					saveCharacter();
+					return;
+				}
+				continue;
+			}
+
+			// Movement: walk/go/move <dir>, a bare direction, or
+			// back/go back/return/leave for the way you came.
+			// (Service menus keep their own leave/back = exit menu;
+			// this is free exploration only.)
+			boolean goBack = choice.equals("back") || choice.equals("go back")
+					|| choice.equals("walk back") || choice.equals("return")
+					|| choice.equals("leave");
+			com.rohzek.rpg.game.dungeon.Direction move = goBack ? enteredFrom
+					: parseDirection(choice);
+			if (goBack && move == null)
+			{
+				Typewriter.Type("There's no way back from here -- this is "
+						+ "where you started. Walk a direction first.",
+						Style.WARNING);
+				if (!pauseAndClear())
+				{
+					saveCharacter();
+					return;
+				}
+				continue;
+			}
 			if (move != null)
 			{
 				TownMap.Tile next = TownMap.exits(tile).get(move);
@@ -1117,7 +1190,10 @@ public class Game
 				{
 					this.character.townTile = next.id;
 					enteredFrom = move.opposite();
+					// Lamp drifts as you do.
+					town().wanderLamp();
 					saveCharacter();
+					town().save();
 				}
 				if (!pauseAndClear())
 				{
@@ -1221,6 +1297,38 @@ public class Game
 				continue;
 			}
 
+			if (choice.equals("talk lamp") || choice.equals("lamp")
+					|| choice.equals("talk to lamp"))
+			{
+				if (town().lampHere(tile.id))
+				{
+					talkToNpc(TownNpc.LAMP);
+				} else
+				{
+					Typewriter.Type("Lamp isn't here. He wanders -- try the inn, "
+							+ "the square, the alley, the well.", Style.WARNING);
+				}
+				saveCharacter();
+				town().save();
+				if (!pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+			if (choice.equals("give coin") || choice.equals("give lamp coin")
+					|| choice.equals("give lamp a coin") || choice.equals("coin"))
+			{
+				giveLampCoin(tile);
+				saveCharacter();
+				town().save();
+				if (!pauseAndClear())
+				{
+					return;
+				}
+				continue;
+			}
+
 			switch (choice)
 			{
 			case "shop":
@@ -1305,6 +1413,9 @@ public class Game
 				if (tile.npc != null && town().alive(tile.npc))
 				{
 					talkToNpc(tile.npc);
+				} else if (town().lampHere(tile.id))
+				{
+					talkToNpc(TownNpc.LAMP);
 				} else if (tile.npc != null)
 				{
 					Typewriter.Type(TownDialogue.line(tile.npc,
@@ -1398,9 +1509,12 @@ public class Game
 				saveCharacter();
 				town().save();
 				Typewriter.Type("Saved. See you next time, " + this.character.name + ".");
+				// Farewell stays readable before the title clears it.
+				pauseAndClear();
 				return;
 			case "help":
-				Typewriter.Type("Walk with walk/go/north/south/east/west (or n/s/e/w). "
+				Typewriter.Type("Walk with walk/go/north/south/east/west (or n/s/e/w); "
+						+ "back (or leave) returns the way you came. "
 						+ "Rose southwest, Elior by the gate, Erika northeast, Ali west of "
 						+ "the alley, Mousey's church east of the market. Dungeon: the gate. "
 						+ "HP does not refill by leaving -- Mousey heals for a sum; inn rest "
@@ -1408,8 +1522,8 @@ public class Game
 						Style.COMMAND);
 				Typewriter.Type(com.rohzek.rpg.game.character.classes.Proficiencies
 						.describe(this.character.className())
-						+ " (5e rules; no alignment restrictions -- but a Paladin who "
-						+ "isn't Lawful Good/Neutral is a Fallen Paladin.)", Style.COMMAND);
+						+ " (5e rules. A Paladin outside Lawful Good/Neutral is a "
+						+ "Fallen Paladin.)", Style.COMMAND);
 				break;
 			default:
 				Typewriter.Type("Try: walk north, look around, talk, shop/bank/inn on "
@@ -1417,6 +1531,8 @@ public class Game
 						Style.WARNING);
 				break;
 			}
+			// Lamp drifts while you act, too.
+			town().wanderLamp();
 			saveCharacter();
 			town().save();
 			if (!pauseAndClear())
@@ -1603,6 +1719,88 @@ public class Game
 				Style.NPC);
 		Typewriter.Type("\n" + npc.sheet(town().state(npc).currentHp, town().opinion(npc)),
 				Style.NPC);
+		if (npc == TownNpc.LAMP && Rng.nextInt(100) < 45)
+		{
+			String[] hints = {
+					"\"Psst. {name}. The wounded ones down there -- heal 'em and they "
+							+ "remember. Rob 'em and they remember louder.\"",
+					"\"Rose's stock is all there is, {name}. When the longsword's "
+							+ "gone, it's gone. Buy before you need it.\"",
+					"\"Mousey patches you for silver, {name}. Cheaper than dying. "
+							+ "I should know, I owe her for both.\"",
+					"\"Search the dead ends, {name}. Best loot hides where the "
+							+ "path gives up. Drunk's honor.\"",
+					"\"Ali teaches spells for coin, {name}, but only ones your "
+							+ "class can hold. He checked mine once. Rude.\"",
+					"\"Leave only through a dead boss, {name}. The stairs have "
+							+ "opinions about cowards. So do I, and I'm one.\"" };
+			Typewriter.Type(hints[Rng.nextInt(hints.length)]
+					.replace("{name}", this.character.name), Style.NPC);
+		}
+	}
+
+	/** Give Lamp a coin: opinion up, sometimes a rumor or a saved potion. */
+	private void giveLampCoin(TownMap.Tile tile)
+	{
+		if (!town().lampHere(tile.id))
+		{
+			Typewriter.Type("Lamp isn't here to give a coin to. He wanders.",
+					Style.WARNING);
+			return;
+		}
+		com.rohzek.rpg.game.character.Coins purse = this.character.inventory.coins();
+		int denom = -1;
+		for (int candidate : new int[] { com.rohzek.rpg.game.character.Coins.SP,
+				com.rohzek.rpg.game.character.Coins.CP,
+				com.rohzek.rpg.game.character.Coins.EP,
+				com.rohzek.rpg.game.character.Coins.GP,
+				com.rohzek.rpg.game.character.Coins.PP })
+		{
+			if (purse.get(candidate) > 0)
+			{
+				denom = candidate;
+				break;
+			}
+		}
+		if (denom < 0)
+		{
+			Typewriter.Type("\"Empty purse, {name}? Join the club. We meet by "
+					+ "the well.\"" .replace("{name}", this.character.name), Style.NPC);
+			return;
+		}
+		purse.add(denom, -1);
+		this.character.inventory.setCoins(purse);
+		town().lampCoins.add(denom, 1);
+		town().lampGifts++;
+		town().adjustOpinion(TownNpc.LAMP, 5);
+		Typewriter.Type("You give Lamp a "
+				+ com.rohzek.rpg.game.character.Coins.NAMES[denom]
+				+ " coin. He salutes you with the bottle. \"You're alright, "
+				+ this.character.name + ". The others never-- well. You're alright.\"",
+				Style.NPC);
+		int roll = Rng.nextInt(100);
+		if (roll < 15)
+		{
+			this.character.inventory.items
+					.add(Items.byName("Lesser Potion of Healing").copy());
+			Typewriter.Type("Lamp presses a Lesser Potion of Healing on you. "
+					+ "\"Was saving it. You need it more, {name}.\""
+							.replace("{name}", this.character.name),
+					Style.ITEM);
+		} else if (roll < 55)
+		{
+			String[] rumors = {
+					"\"Word is the boss keeps the good stuff on its person, {name}. "
+							+ "Kill it, take it, leave rich.\"",
+					"\"Erika used to delve, {name}. Ask her about the oath sometime. "
+							+ "Bring tissues.\"",
+					"\"Elior's vault could buy this town twice, {name}. He counts "
+							+ "it nightly. I count sheep. We all have hobbies.\"",
+					"\"Graveyard's got your predecessors in it, {name}. Read the "
+							+ "stones. Learn the local history.\"" };
+			Typewriter.Type(rumors[Rng.nextInt(rumors.length)]
+					.replace("{name}", this.character.name), Style.NPC);
+		}
 	}
 
 	/**
@@ -1620,13 +1818,17 @@ public class Game
 		{
 			return false;
 		}
-		if (tile.npc == null)
+		TownNpc npc = tile.npc;
+		if (npc == null && town().lampHere(tile.id))
+		{
+			npc = TownNpc.LAMP;
+		}
+		if (npc == null)
 		{
 			Typewriter.Type("No one here to " + (steal ? "steal from" : "attack") + ".",
 					Style.WARNING);
 			return true;
 		}
-		TownNpc npc = tile.npc;
 		if (!town().alive(npc))
 		{
 			Typewriter.Type(npc.name + " is gone. There's nothing left to take.",
@@ -1639,10 +1841,14 @@ public class Game
 		} else
 		{
 			town().adjustOpinion(npc, -30);
-			Typewriter.Type("You draw on " + npc.fullName() + " in their own "
-					+ (npc == TownNpc.ROSE ? "shop" : npc == TownNpc.ELIOR ? "bank"
-							: npc == TownNpc.ALI ? "spell shop"
-									: npc == TownNpc.MOUSEY ? "church" : "inn")
+			Typewriter.Type("You draw on " + npc.fullName()
+					+ (npc == TownNpc.LAMP ? " in the street"
+							: " in their own "
+									+ (npc == TownNpc.ROSE ? "shop"
+											: npc == TownNpc.ELIOR ? "bank"
+													: npc == TownNpc.ALI ? "spell shop"
+															: npc == TownNpc.MOUSEY ? "church"
+																	: "inn"))
 					+ ". The town will remember this, " + this.character.name + ".",
 					Style.ENEMY);
 			npcCombat(npc);
@@ -1695,6 +1901,9 @@ public class Game
 			break;
 		case MOUSEY:
 			loot = stealCoins(town().churchTill, purse, 50 + Rng.nextInt(150));
+			break;
+		case LAMP:
+			loot = stealCoins(town().lampCoins, purse, 10 + Rng.nextInt(40));
 			break;
 		case ERIKA:
 			if (!town().innStorage.isEmpty() && Rng.nextInt(100) < 60)
@@ -1819,7 +2028,9 @@ public class Game
 				+ " " + npc.characterClass + ". Killed in " + town().name
 				+ " by " + this.character.name + ". The town remembers.");
 		state.currentHp = 0;
-		TownMap.Tile tile = TownMap.tileForNpc(npc);
+		// Lamp dies where he stands; his loot pool is that tile's.
+		TownMap.Tile tile = npc == TownNpc.LAMP ? TownMap.byId(town().lampTileId)
+				: TownMap.tileForNpc(npc);
 		Town.LootPool pool = town().lootPool(tile.id);
 		switch (npc)
 		{
@@ -1854,6 +2065,10 @@ public class Game
 			pool.coins.addAll(town().churchTill);
 			town().churchTill.clear();
 			break;
+		case LAMP:
+			pool.coins.addAll(town().lampCoins);
+			town().lampCoins.clear();
+			break;
 		case ERIKA:
 			pool.items.addAll(town().innStorage);
 			town().innStorage.clear();
@@ -1868,7 +2083,7 @@ public class Game
 				+ (npc == TownNpc.ROSE ? "merchant" : npc == TownNpc.ELIOR ? "banker"
 						: npc == TownNpc.ALI ? "spell merchant"
 								: npc == TownNpc.MOUSEY ? "cleric (no church healing now)"
-										: "innkeeper")
+										: npc == TownNpc.LAMP ? "wandering drunk" : "innkeeper")
 				+ " anymore, " + this.character.name + ".", Style.ENEMY);
 		Typewriter.Type("Everything they had lies here, unclaimed -- take what you choose, "
 				+ "leave what you don't. It will keep. It always keeps.", Style.ITEM);
@@ -1958,7 +2173,7 @@ public class Game
 			{
 				return;
 			}
-			List<String> stockNames = town().stockNames();
+			List<String> stockNames = town().stockListings();
 			// The stock list prints instantly -- no typewriter crawl.
 			Typewriter.TypeInstant("\nYour purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
@@ -1970,9 +2185,10 @@ public class Game
 			for (int i = 0; i < stockNames.size(); i++)
 			{
 				Item item = Items.byName(stockNames.get(i));
-				Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name + " x"
-						+ town().stockQuantity(item.name) + " -- "
-						+ Money.describeCopper(town().buyPriceCopper(item)), Style.PRICE);
+				Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name + " "
+						+ town().stockNotation(item.name) + " -- "
+						+ Money.describeCopper(town().buyPriceCopper(item)) + " each",
+						Style.PRICE);
 			}
 			if (!this.character.inventory.items.isEmpty())
 			{
@@ -1980,7 +2196,7 @@ public class Game
 				for (Item item : this.character.inventory.items)
 				{
 					sellable.add(item.name + " (" + Money.describeCopper(town().sellPriceCopper(item))
-							+ ")");
+							+ " each)");
 				}
 				Typewriter.TypeInstant("In your pack (Rose buys): " + String.join(", ", sellable),
 						Style.ITEM);
@@ -2602,10 +2818,6 @@ public class Game
 			Typewriter.TypeInstant("\nScrolls (finite):", Style.TITLE);
 			for (Map.Entry<String, Integer> entry : town().aliStock.entrySet())
 			{
-				if (entry.getValue() <= 0)
-				{
-					continue;
-				}
 				com.rohzek.rpg.game.magic.Spells.Spell spell =
 						com.rohzek.rpg.game.magic.Spells.byName(entry.getKey());
 				if (spell == null)
@@ -2617,9 +2829,10 @@ public class Game
 						&& (spell.level() == 0
 								|| this.character.spellSlotsMax()[spell.level() - 1] > 0);
 				Typewriter.TypeInstant("  " + spell.name() + " ("
-						+ (spell.level() == 0 ? "cantrip" : "level " + spell.level()) + ") x"
-						+ entry.getValue() + " -- "
+						+ (spell.level() == 0 ? "cantrip" : "level " + spell.level()) + ") "
+						+ town().aliStockNotation(spell.name()) + " -- "
 						+ Money.describeCopper(town().feeCopper(TownNpc.ALI, spell.priceCopper()))
+						+ " each"
 						+ (known ? " [known]" : allowed ? "" : " [not for your class/level]")
 						+ " " + spell.description(), Style.ITEM);
 			}

@@ -180,10 +180,11 @@ public class Coins
 		return text.length() == 0 ? "no coins" : text.toString();
 	}
 
-	/** "23 coins, 0.46 lb" for inventory display. */
+	/** "23 coins, 0.46 lb" (or grams) for inventory display. */
 	public String describeWeight()
 	{
-		return coinCount() + " coins, " + trimWeight(weightPounds()) + " lb";
+		return coinCount() + " coins, "
+				+ com.rohzek.rpg.util.Units.weight(weightPounds());
 	}
 
 	public static String trimWeight(double pounds)

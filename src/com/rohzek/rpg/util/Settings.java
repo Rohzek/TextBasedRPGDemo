@@ -18,21 +18,119 @@ import com.google.gson.JsonParser;
  */
 public class Settings
 {
+	/** Text-speed presets, ms per character. Normal is the classic pace. */
+	public static final long SPEED_INSTANT = 0L;
+	public static final long SPEED_FAST = 5L;
+	public static final long SPEED_NORMAL = 20L;
+	public static final long SPEED_SLOW = 50L;
+	public static final long SPEED_MAX = 200L;
+
 	public static String measurements = "imperial";
-	public static long typeSpeed = 20L;
+	public static long typeSpeed = SPEED_NORMAL;
 	/** Semantic text color on VT-capable terminals (NO_COLOR overrides). */
 	public static boolean color = true;
 
 	private static Path settingsFile;
+	/** Storage seam (web port swaps in browser storage). */
+	private static com.rohzek.rpg.util.savegame.SaveStorage storage;
 
-	/** Load settings from the default location, creating defaults if missing. */
+	/** Preset name for the current speed, or "custom". */
+	public static String speedName()
+	{
+		if (typeSpeed <= SPEED_INSTANT)
+		{
+			return "instant";
+		}
+		if (typeSpeed == SPEED_FAST)
+		{
+			return "fast";
+		}
+		if (typeSpeed == SPEED_NORMAL)
+		{
+			return "normal";
+		}
+		if (typeSpeed == SPEED_SLOW)
+		{
+			return "slow";
+		}
+		return "custom";
+	}
+
+	/**
+	 * Set text speed from a preset name ("instant"/"fast"/"normal"/
+	 * "slow") or a custom ms-per-character number (0-200). Applies
+	 * immediately and persists. False if unrecognized.
+	 */
+	public static boolean setSpeed(String value)
+	{
+		if (value == null)
+		{
+			return false;
+		}
+		switch (value.trim().toLowerCase(java.util.Locale.ROOT))
+		{
+		case "instant", "off", "none" -> typeSpeed = SPEED_INSTANT;
+		case "fast" -> typeSpeed = SPEED_FAST;
+		case "normal", "default", "medium" -> typeSpeed = SPEED_NORMAL;
+		case "slow" -> typeSpeed = SPEED_SLOW;
+		default ->
+		{
+			try
+			{
+				long ms = Long.parseLong(value.trim());
+				if (ms < 0 || ms > SPEED_MAX)
+				{
+					return false;
+				}
+				typeSpeed = ms;
+			} catch (NumberFormatException e)
+			{
+				return false;
+			}
+		}
+		}
+		Save();
+		return true;
+	}
+
+	/** Set imperial/metric units. Applies immediately and persists. */
+	public static boolean setUnits(String value)
+	{
+		if (value == null)
+		{
+			return false;
+		}
+		switch (value.trim().toLowerCase(java.util.Locale.ROOT))
+		{
+		case "imperial", "us", "feet" -> measurements = "imperial";
+		case "metric", "si", "meters", "metres" -> measurements = "metric";
+		default ->
+		{
+			return false;
+		}
+		}
+		Save();
+		return true;
+	}
+
+	/** Load settings via the storage seam, creating defaults if missing. */
 	public static void Check()
 	{
-		Check(AppPaths.settingsDir());
+		storage = com.rohzek.rpg.util.savegame.SaveStorage.files();
+		settingsFile = AppPaths.settingsDir().resolve("settings.json");
+		String text = storage.readSettings();
+		if (text != null)
+		{
+			Load(text);
+		} else
+		{
+			Save();
+		}
 	}
 
 	public static void Check(Path settingsDir)
 	{
+		storage = null;
 		settingsFile = settingsDir.resolve("settings.json");
 		try
 		{
@@ -59,10 +157,16 @@ public class Settings
 		json.addProperty("color", color);
 
 		Gson gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
+		String text = gson.toJson(json);
+		if (storage != null)
+		{
+			storage.writeSettings(text);
+			return;
+		}
 		try
 		{
 			Files.createDirectories(settingsFile.getParent());
-			Files.writeString(settingsFile, gson.toJson(json), StandardCharsets.UTF_8);
+			Files.writeString(settingsFile, text, StandardCharsets.UTF_8);
 		} catch (IOException e)
 		{
 			e.printStackTrace();
@@ -73,7 +177,17 @@ public class Settings
 	{
 		try
 		{
-			String text = Files.readString(settingsFile, StandardCharsets.UTF_8);
+			Load(Files.readString(settingsFile, StandardCharsets.UTF_8));
+		} catch (IOException | RuntimeException e)
+		{
+			e.printStackTrace();
+		}
+	}
+
+	static void Load(String text)
+	{
+		try
+		{
 			JsonObject json = JsonParser.parseString(text).getAsJsonObject();
 			if (json.has("measurements"))
 			{
@@ -87,11 +201,12 @@ public class Settings
 			{
 				color = json.get("color").getAsBoolean();
 			}
+			typeSpeed = Math.max(0L, Math.min(SPEED_MAX, typeSpeed));
 			if (!measurements.equalsIgnoreCase("imperial") && !measurements.equalsIgnoreCase("metric"))
 			{
 				measurements = "imperial";
 			}
-		} catch (IOException | RuntimeException e)
+		} catch (RuntimeException e)
 		{
 			e.printStackTrace();
 		}

@@ -85,7 +85,23 @@ public class RPGGame
 
 		io.clearScreen();
 		new Game(io, saves, combatTest).StartGame();
+		farewell(io);
+	}
+
+	/**
+	 * Final farewell. Pauses for Enter on interactive consoles so a
+	 * double-click launch doesn't close the window before the text
+	 * can be read; piped input auto-skips.
+	 */
+	public static void farewell(GameIO io)
+	{
 		Typewriter.Type("\nThanks for playing!");
+		if (io.interactive())
+		{
+			Typewriter.Type("Press Enter to continue...",
+					com.rohzek.rpg.util.Style.COMMAND);
+			io.readLine();
+		}
 	}
 
 	private static List<Path> findSaves(Path charactersDir)

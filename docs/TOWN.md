@@ -24,7 +24,10 @@ killed — gets a memorial stone with name, class, cause, and record.
 `examine gravestones` lists them; `examine <name>` reads an epitaph.
 Town reset clears memorials and regenerates the random stones.
 
-Walk with `walk north` / `go` / bare directions / `n s e w`. Entry
+Walk with `walk north` / `go` / bare directions / `n s e w`; `back` /
+`go back` / `return` / `leave` returns to the last tile (service menus
+keep `leave`/`back` as exit-menu). Repeating `back` toggles between
+two tiles. At spawn there is no way back yet. Entry
 descriptions are concise and say what each place is (Rose's is a
 general store: weapons, armor, potions); `look around` is richer and
 **persists per character** — once looked at, a tile shows its expanded
@@ -109,7 +112,7 @@ from gear + stats + level, player formulas. One weapon each.
 
 | NPC | Sheet | Gear | AC/Atk/Dmg | Gear value |
 |---|---|---|---|---|
-| Rose | L5 Half-Elf Rogue, Chaotic Neutral, HP 42 | Shortsword+1, studded leather breastplate/greaves/boots, small potion. **No shield -- rogues don't use them** | 18 / +5 / 1d6+1+3, sneak +3d6 first hit | 52 gp |
+| Rose | L5 Half-Elf Rogue, Chaotic Neutral, HP 42 | Shortsword+1, studded leather breastplate/greaves/boots, small potion | 18 / +5 / 1d6+1+3, sneak +3d6 first hit | 52 gp |
 | Elior | L6 Dwarf Fighter, Lawful Neutral, HP 52 | Mace+1, iron breastplate/greaves, leather heater shield, potion | 18 / +6 / 1d6+1+3, Second Wind 1d10+6 | 85 gp |
 | Erika | L5 Human **Paladin**, Lawful Good, HP 44 | Longsword+1, iron breastplate/greaves, leather kite shield, holy symbol, potion | 18 / +5 / 1d8+1+3, smite +2d8, Lay on Hands pool 25 | 128 gp |
 
@@ -143,7 +146,7 @@ and rewrites their sheets but keeps dungeon NPC memory.
 
 Dungeon NPCs (prisoner, pilgrim, ghost, rival, wounded adventurer)
 each get a seeded class from the five, level scaled to floor, stats,
-alignment, class-legal gear (rogue/monk no shield, monk unarmored),
+alignment, class-legal gear,
 one weapon, purse, opinion, and class abilities in combat:
 Barbarian rage at half HP (+2 damage, weapon damage halved),
 Fighter Second Wind, Monk Flurry of Blows, Paladin Lay on Hands/

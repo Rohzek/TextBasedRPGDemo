@@ -183,8 +183,9 @@ public final class Proficiencies
 		String cls = className == null ? "Your class" : className;
 		if (item instanceof Shield)
 		{
-			return cls + "s don't use shields -- the " + item.name
-					+ " would only slow you down. (Class restriction: no shield proficiency.)";
+			return "Your " + cls + " training keeps both hands free -- the " + item.name
+					+ " would only slow you down. (Class restriction: shields sit outside "
+					+ cls + " proficiency.)";
 		}
 		if (item instanceof Armor)
 		{
@@ -192,19 +193,25 @@ public final class Proficiencies
 			String kind = category.name().toLowerCase(Locale.ROOT);
 			if (normalize(className).equals("monk"))
 			{
-				return "Monks wear no armor -- your training is your armor. The "
-						+ item.name + " stays in your pack. (Class restriction: unarmored.)";
+				return "Your training is your armor. The " + item.name
+						+ " stays in your pack. (Class restriction: monk defense.)";
 			}
-			return cls + "s aren't proficient with " + kind + " armor like the "
-					+ item.name + ". (Class restriction: " + armorProficiencyText(className)
-					+ " armor only.)";
+			if (armorProficiencyText(className).equals("traveling clothes"))
+			{
+				return cls + "s fight in their traveling clothes -- the " + item.name
+						+ " stays in your pack. (Class restriction: armor sits outside "
+						+ cls + " proficiency.)";
+			}
+			return cls + "s train in " + armorProficiencyText(className)
+					+ " armor -- the " + kind + " " + item.name
+					+ " stays in your pack. (Class restriction.)";
 		}
 		if (item instanceof Weapon)
 		{
-			return cls + "s aren't proficient with the " + item.name
-					+ ". (Class restriction: " + weaponProficiencyText(className) + ".)";
+			return cls + "s train with " + weaponProficiencyText(className)
+					+ " -- the " + item.name + " stays in your pack. (Class restriction.)";
 		}
-		return cls + "s can't use the " + item.name + ".";
+		return "The " + item.name + " sits outside " + cls + " training.";
 	}
 
 	private static String armorProficiencyText(String className)
@@ -214,7 +221,7 @@ public final class Proficiencies
 		case "barbarian", "cleric", "ranger" -> "light/medium";
 		case "druid" -> "light/medium non-metal";
 		case "bard", "rogue", "warlock" -> "light";
-		case "monk", "sorcerer", "wizard" -> "no";
+		case "monk", "sorcerer", "wizard" -> "traveling clothes";
 		default -> "all";
 		};
 	}
@@ -239,12 +246,12 @@ public final class Proficiencies
 		{
 		case "barbarian" -> "Proficiencies: light/medium armor, shields, simple + martial weapons.";
 		case "fighter" -> "Proficiencies: all armor, shields, simple + martial weapons.";
-		case "monk" -> "Proficiencies: no armor or shield (unarmored AC 10 + Dex + Wis), "
+		case "monk" -> "Proficiencies: monk defense (AC 10 + Dex + Wis), "
 				+ "simple weapons + shortsword.";
 		case "paladin" -> "Proficiencies: all armor, shields, simple + martial weapons.";
-		case "rogue" -> "Proficiencies: light armor, no shield, simple weapons + "
+		case "rogue" -> "Proficiencies: light armor, simple weapons + "
 				+ "longsword/shortsword.";
-		case "bard" -> "Proficiencies: light armor, no shield, simple weapons + "
+		case "bard" -> "Proficiencies: light armor, simple weapons + "
 				+ "longsword/shortsword. Charisma caster; Bardic Inspiration.";
 		case "cleric" -> "Proficiencies: light/medium armor, shields, simple weapons. "
 				+ "Wisdom caster; Channel Divinity.";
@@ -252,11 +259,11 @@ public final class Proficiencies
 				+ "druid weapons. Wisdom caster; Wild Shape.";
 		case "ranger" -> "Proficiencies: light/medium armor, shields, simple + martial "
 				+ "weapons. Wisdom half-caster from level 2; tracking.";
-		case "sorcerer" -> "Proficiencies: no armor or shield, simple weapons. "
+		case "sorcerer" -> "Proficiencies: simple weapons. "
 				+ "Charisma caster; sorcery points/metamagic.";
-		case "warlock" -> "Proficiencies: light armor, no shield, simple weapons. "
+		case "warlock" -> "Proficiencies: light armor, simple weapons. "
 				+ "Charisma pact caster; Eldritch Blast, short-rest slots.";
-		case "wizard" -> "Proficiencies: no armor or shield, dagger/quarterstaff/sling. "
+		case "wizard" -> "Proficiencies: dagger/quarterstaff/sling. "
 				+ "Intelligence caster; spellbook, Arcane Recovery.";
 		default -> "Proficiencies: simple weapons.";
 		};

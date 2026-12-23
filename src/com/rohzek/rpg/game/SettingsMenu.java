@@ -1,0 +1,133 @@
+package com.rohzek.rpg.game;
+
+import java.util.Locale;
+
+import com.rohzek.rpg.util.GameIO;
+import com.rohzek.rpg.util.Settings;
+import com.rohzek.rpg.util.Style;
+import com.rohzek.rpg.util.Typewriter;
+
+/**
+ * In-game settings screen: text speed and color. Listed on the title
+ * menu and reachable unlisted during exploration ("settings",
+ * "text speed", "speed fast", ...), because web players can't edit
+ * settings.json by hand. Changes apply immediately and persist via
+ * the SaveStorage seam (see {@link Settings}).
+ */
+public final class SettingsMenu
+{
+	private SettingsMenu()
+	{
+	}
+
+	/** True if the input is a settings command (any exploration). */
+	public static boolean isSettingsCommand(String choice)
+	{
+		return choice.equals("settings") || choice.equals("options")
+				|| choice.equals("text speed") || choice.equals("textspeed")
+				|| choice.equals("speed") || choice.startsWith("speed ")
+				|| choice.startsWith("text speed ")
+				|| choice.equals("units") || choice.startsWith("units ")
+				|| choice.equals("metric") || choice.equals("imperial");
+	}
+
+	/**
+	 * Open the settings screen. An initial command like "speed fast"
+	 * or "text speed instant" applies first, then the screen shows.
+	 * False only on EOF.
+	 */
+	public static boolean open(GameIO io, String initialCommand)
+	{
+		if (initialCommand != null)
+		{
+			apply(initialCommand.trim().toLowerCase(Locale.ROOT));
+		}
+		while (true)
+		{
+			Typewriter.Type("\n=== Settings ===", Style.TITLE);
+			Typewriter.Type("Text speed: " + Settings.speedName()
+					+ " (" + Settings.typeSpeed + " ms per character)");
+			Typewriter.Type("Units: " + Settings.measurements
+					+ " (height/weight display only)");
+			Typewriter.Type("Color: " + (Settings.color ? "on" : "off")
+					+ " (VT terminals only; NO_COLOR still wins)");
+			Typewriter.Type("[speed instant/fast/normal/slow, speed <0-200 ms>, "
+					+ "units imperial/metric, color on/off, back]", Style.COMMAND);
+			String input = io.readLine();
+			if (input == null)
+			{
+				return false;
+			}
+			String choice = input.trim().toLowerCase(Locale.ROOT);
+			if (choice.equals("back") || choice.equals("leave")
+					|| choice.equals("done") || choice.equals("exit")
+					|| choice.equals("quit") || choice.isEmpty())
+			{
+				return true;
+			}
+			if (!apply(choice))
+			{
+				Typewriter.Type("Try: speed instant, speed fast, speed normal, "
+						+ "speed slow, speed 10, units metric, units imperial, "
+						+ "color on, color off, back.",
+						Style.WARNING);
+			}
+		}
+	}
+
+	/** Apply one settings command; true if recognized. */
+	static boolean apply(String choice)
+	{
+		String value = null;
+		if (choice.startsWith("text speed "))
+		{
+			value = choice.substring("text speed ".length()).trim();
+		} else if (choice.startsWith("speed "))
+		{
+			value = choice.substring("speed ".length()).trim();
+		} else if (choice.equals("instant") || choice.equals("fast")
+				|| choice.equals("normal") || choice.equals("slow"))
+		{
+			value = choice;
+		}
+		if (value != null)
+		{
+			if (!Settings.setSpeed(value))
+			{
+				Typewriter.Type("Speed is instant, fast, normal, slow, "
+						+ "or 0-200 (ms per character).", Style.WARNING);
+				return true;
+			}
+			Typewriter.Type("Text speed: " + Settings.speedName()
+					+ " (" + Settings.typeSpeed + " ms per character).",
+					Style.COMMAND);
+			return true;
+		}
+		String units = choice.startsWith("units ")
+				? choice.substring("units ".length()).trim()
+				: choice.equals("metric") || choice.equals("imperial") ? choice : null;
+		if (units != null)
+		{
+			if (!Settings.setUnits(units))
+			{
+				Typewriter.Type("Units are imperial or metric.", Style.WARNING);
+				return true;
+			}
+			Typewriter.Type("Units: " + Settings.measurements + ".", Style.COMMAND);
+			return true;
+		}
+		if (choice.equals("color on") || choice.equals("color off")
+				|| choice.equals("color toggle") || choice.equals("color"))
+		{
+			Settings.color = choice.equals("color on") ? true
+					: choice.equals("color off") ? false : !Settings.color;
+			Settings.Save();
+			Typewriter.Type("Color: " + (Settings.color ? "on" : "off") + ".",
+					Style.COMMAND);
+			return true;
+		}
+		return choice.equals("settings") || choice.equals("options")
+				|| choice.equals("text speed") || choice.equals("speed")
+				|| choice.equals("units");
+	}
+}

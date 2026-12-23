@@ -65,8 +65,29 @@ class TownNpcGearTest
 		// Rogues don't use shields: Dex + studded leather only.
 		assertEquals(null, TownNpc.ROSE.shieldName);
 		assertEquals(null, TownNpc.ROSE.shield());
-		assertTrue(TownNpc.ROSE.sheet(TownNpc.ROSE.maxHp, 0).contains("no shield"));
+		assertTrue(!TownNpc.ROSE.sheet(TownNpc.ROSE.maxHp, 0).contains("no shield"));
 		assertNotNull(TownNpc.ELIOR.shield());
+	}
+
+	@Test
+	void sheetsAndProficienciesDescribeWhatIsThere()
+	{
+		// Positive-only descriptors: gear lists and proficiency lines say
+		// what a character has/trains with, never what they lack.
+		for (TownNpc npc : TownNpc.values())
+		{
+			String sheet = npc.sheet(npc.maxHp, 0);
+			assertFalse(sheet.contains("no shield"), sheet);
+			assertFalse(sheet.contains("don't use"), sheet);
+		}
+		for (String cls : new String[] { "Barbarian", "Bard", "Cleric", "Druid",
+				"Fighter", "Monk", "Paladin", "Ranger", "Rogue", "Sorcerer",
+				"Warlock", "Wizard" })
+		{
+			String line = Proficiencies.describe(cls);
+			assertFalse(line.contains("no shield"), line);
+			assertFalse(line.contains("no armor"), line);
+		}
 	}
 
 	@Test
@@ -92,8 +113,17 @@ class TownNpcGearTest
 			{
 				assertNotNull(Items.byName(gear), npc.name + " gear " + gear);
 			}
-			// Major reward: gear alone is worth more than a starting purse.
-			assertTrue(npc.gearValueGold() >= 40, npc.name + " gear " + npc.gearValueGold());
+			if (npc == TownNpc.LAMP)
+			{
+				// Lamp is the exception: modest worn gear, shameful reward.
+				assertTrue(npc.gearValueGold() < 40, "Lamp gear " + npc.gearValueGold());
+				assertEquals(2, npc.level);
+				assertEquals("Bard", npc.characterClass);
+			} else
+			{
+				// Major reward: gear alone is worth more than a starting purse.
+				assertTrue(npc.gearValueGold() >= 40, npc.name + " gear " + npc.gearValueGold());
+			}
 		}
 		assertEquals(5, TownNpc.ROSE.attackBonus()); // prof 2 + Dex 3
 		assertEquals(6, TownNpc.ELIOR.attackBonus()); // prof 3 + Str 3
@@ -243,7 +273,7 @@ class TownNpcGearTest
 		Character rogue = character("Rogue");
 		rogue.inventory.items.add(Items.WOODEN_BUCKLER.copy());
 		String message = rogue.equipItem(rogue.inventory.items.get(0), true);
-		assertTrue(message.contains("Rogues don't use shields"), message);
+		assertTrue(message.contains("both hands free"), message);
 		// Nothing changed: shield still in pack, off hand empty.
 		assertEquals(1, rogue.inventory.items.size());
 		assertTrue(rogue.inventory.off_hand.name.isEmpty());
@@ -259,7 +289,7 @@ class TownNpcGearTest
 		// Armor is refused, so the bonus can't be stacked away.
 		monk.inventory.items.add(Items.LEATHER_BREASTPLATE.copy());
 		String message = monk.equipItem(monk.inventory.items.get(0), false);
-		assertTrue(message.contains("Monks wear no armor"), message);
+		assertTrue(message.contains("training is your armor"), message);
 		assertEquals(15, monk.recalculateAC());
 	}
 
