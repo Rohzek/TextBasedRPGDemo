@@ -147,3 +147,12 @@ auto-assign priorities) with UI in Game; NPC generation is
 untouched random. Rest model: inn long rest restores slots/pool/
 features/mana, not HP; church healing 1 sp/HP; descend rest heals
 HP and refreshes Warlock pact slots only.
+
+## Web port (done)
+
+The TypeScript port lives in `web/` and mirrors the Java packages file
+for file. Guest saves are the same JSON documents in `localStorage`
+(`rpg:` keys) behind the SaveStorage seam; account/database saves are a
+later phase. Word seeds (`?seed=Meadowhelm`) hash identically in both
+versions (FNV-1a 64, `util/SeedHash`). See `web/README.md` for build
+and deploy, `web/PARITY.md` for the parity checklist and evidence.

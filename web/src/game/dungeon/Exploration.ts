@@ -1,0 +1,2110 @@
+import { RPGGame } from "../../RPGGame.js";
+import { DynamicText } from "../../util/DynamicText.js";
+import { GameIO } from "../../util/GameIO.js";
+import { JavaRandom } from "../../util/JavaRandom.js";
+import { Rng } from "../../util/Rng.js";
+import { Style } from "../../util/Style.js";
+import { Typewriter } from "../../util/Typewriter.js";
+import { RunSave } from "../../util/savegame/RunSave.js";
+import { Combat } from "../Combat.js";
+import { Examine } from "../Examine.js";
+import { SettingsMenu } from "../SettingsMenu.js";
+import { Character } from "../character/Character.js";
+import { Coins } from "../character/Coins.js";
+import { Inventory } from "../character/Inventory.js";
+import { Money } from "../character/Money.js";
+import { Enemies } from "../enemies/Enemies.js";
+import { Enemy } from "../enemies/Enemy.js";
+import { EnemyFactory } from "../enemies/EnemyFactory.js";
+import { Item } from "../items/Item.js";
+import { ItemPotion } from "../items/ItemPotion.js";
+import { Items } from "../items/Items.js";
+import { Weapon } from "../items/Weapon.js";
+import { Spells } from "../magic/Spells.js";
+import { NpcRegistry } from "../npc/NpcRegistry.js";
+import { Units } from "../../util/Units.js";
+import { CommandParser } from "./CommandParser.js";
+import { Direction } from "./Direction.js";
+import { Dungeon } from "./Dungeon.js";
+import { Room } from "./Room.js";
+
+/**
+ * Zork-style dungeon exploration: detailed room descriptions, a
+ * contextual action list, and free-text commands (see CommandParser).
+ * All state lives in the Dungeon rooms plus the character, autosaved
+ * to the run save on every change, so quitting or EOF mid-run resumes
+ * exactly here.
+ *
+ * Async transform: every method that prints or reads (transitively)
+ * is async and awaited, per the web-port contract. Pure helpers
+ * (actionList, exitLabels, bossHint, reconstructEnemy, joinNames,
+ * matchCarried, markHelped, spendLayOnHandsForOther, autosave) stay
+ * sync. Tap buttons are offered via the optional GameIO.setActions
+ * extension wherever the action list is shown.
+ */
+export class Exploration {
+  private readonly io: GameIO;
+  private readonly character: Character;
+  private dungeonField: Dungeon;
+  private currentRoomId: number;
+  private previousRoomId: number;
+  private bossDefeatedField: boolean;
+  /** Direction the player entered the current room from (way back). */
+  private enteredFromField: Direction | null;
+
+  constructor(
+    io: GameIO,
+    character: Character,
+    dungeon: Dungeon,
+    currentRoomId: number = dungeon.startId,
+    previousRoomId: number = dungeon.startId,
+    bossDefeated = false,
+    enteredFrom: Direction | null = null,
+  ) {
+    this.io = io;
+    this.character = character;
+    this.dungeonField = dungeon;
+    this.currentRoomId = currentRoomId;
+    this.previousRoomId = previousRoomId;
+    this.bossDefeatedField = bossDefeated;
+    this.enteredFromField = enteredFrom;
+  }
+
+  enteredFrom(): Direction | null {
+    return this.enteredFromField;
+  }
+
+  dungeon(): Dungeon {
+    return this.dungeonField;
+  }
+
+  bossDefeated(): boolean {
+    return this.bossDefeatedField;
+  }
+
+  private current(): Room {
+    return this.dungeonField.room(this.currentRoomId) as Room;
+  }
+
+  /** Press-Enter pause + clear; skipped for non-terminal input. */
+  private async pauseAndClear(): Promise<boolean> {
+    // GameIO.interactive is optional; omitted means interactive (Java default).
+    if (this.io.interactive != null && !this.io.interactive()) {
+      return true;
+    }
+    await Typewriter.Type("\nPress Enter to continue...", Style.COMMAND);
+    if ((await this.io.readLine()) == null) {
+      return false;
+    }
+    this.io.clearScreen();
+    return true;
+  }
+
+  private autosave(): void {
+    RunSave.of(
+      this.character,
+      this.dungeonField,
+      this.currentRoomId,
+      this.previousRoomId,
+      this.bossDefeatedField,
+      this.enteredFromField,
+    ).write();
+  }
+
+  /**
+   * Tap buttons mirroring the printed action list: exits, back,
+   * look/search, and the contextual fight/talk/take/descend/leave.
+   * Buttons submit the exact command string, so text input and taps
+   * take the identical path through CommandParser.
+   */
+  private setActionButtons(room: Room): void {
+    if (this.io.setActions == null) {
+      return;
+    }
+    const actions: string[] = [];
+    for (const direction of Direction.values()) {
+      if (room.exits.has(direction)) {
+        actions.push(direction.label);
+      }
+    }
+    if (this.enteredFromField != null && room.exits.has(this.enteredFromField)) {
+      actions.push("back");
+    }
+    actions.push("look around");
+    actions.push("search");
+    if (room.hasLiveEnemy() && !room.mimic) {
+      actions.push("fight");
+    }
+    if (room.npcPresent()) {
+      actions.push("talk");
+    }
+    if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()) {
+      actions.push("take all");
+    }
+    if (this.bossDefeatedField && room.kind === Room.Kind.BOSS) {
+      actions.push("descend");
+      actions.push("leave");
+    }
+    this.io.setActions(actions);
+  }
+
+  async run(): Promise<Exploration.Result> {
+    const room = this.current();
+    room.visited = true;
+    this.character.deepestFloor = Math.max(this.character.deepestFloor, this.dungeonField.floor);
+    this.autosave();
+    this.io.clearScreen();
+    await this.describeRoom(room, true);
+
+    while (true) {
+      await Typewriter.Type("\nWhat would you like to do?", Style.COMMAND);
+      const input = await this.io.readLine();
+      if (input == null) {
+        this.autosave();
+        return Exploration.Result.QUIT_SAVED;
+      }
+      const command = CommandParser.parse(input);
+      if (command.type === CommandParser.Type.EMPTY) {
+        continue;
+      }
+      const result = await this.handle(command);
+      if (result != null) {
+        return result;
+      }
+      // Scene flow: the command's result stays readable until
+      // Enter, then the screen clears and the room is
+      // re-described fresh. Pauses are skipped for piped input.
+      if (!(await this.pauseAndClear())) {
+        this.autosave();
+        return Exploration.Result.QUIT_SAVED;
+      }
+      await this.describeRoom(this.current(), true);
+    }
+  }
+
+  /** Returns a Result when the run ends, else null to keep exploring. */
+  private async handle(
+    command: CommandParser.Command,
+  ): Promise<Exploration.Result | null> {
+    const room = this.current();
+    switch (command.type) {
+      case CommandParser.Type.EMPTY:
+        return null;
+      case CommandParser.Type.LOOK:
+        if (command.argument.trim() === "" || command.argument === "around") {
+          await this.lookAround(room);
+          this.autosave();
+        } else {
+          await this.examine(room, command.argument);
+          this.autosave();
+        }
+        return null;
+      case CommandParser.Type.SEARCH:
+        return this.search(room);
+      case CommandParser.Type.WALK:
+        return this.walk(command.argument);
+      case CommandParser.Type.TAKE:
+        await this.take(room, command.argument);
+        this.autosave();
+        return null;
+      case CommandParser.Type.USE:
+        return this.use(room, command);
+      case CommandParser.Type.TALK:
+        await this.talk(room);
+        this.autosave();
+        return null;
+      case CommandParser.Type.FIGHT:
+        return this.fight(room);
+      case CommandParser.Type.INVENTORY:
+        await Exploration.printInventory(this.character);
+        return null;
+      case CommandParser.Type.CHARACTER:
+        await Exploration.printCharacter(this.character);
+        return null;
+      case CommandParser.Type.EQUIP:
+        await this.equip(command.argument);
+        this.autosave();
+        return null;
+      case CommandParser.Type.UNEQUIP:
+        await Typewriter.Type(this.character.inventory.unequip(command.argument));
+        this.character.recalculateAC();
+        this.autosave();
+        return null;
+      case CommandParser.Type.LAY_ON_HANDS:
+        await this.layOnHands(command.argument);
+        this.autosave();
+        return null;
+      case CommandParser.Type.RECOVER: {
+        const recovered = this.character.arcaneRecovery();
+        await Typewriter.Type(
+          recovered < 0
+            ? "Arcane Recovery is a Wizard feature, once per long rest."
+            : recovered === 0
+              ? "No spent slots to recover."
+              : "Arcane Recovery: " + recovered + " slot(s) restored from your spellbook.",
+        );
+        this.autosave();
+        return null;
+      }
+      case CommandParser.Type.STEAL: {
+        const stealResult = await this.stealFromNpc(room);
+        this.autosave();
+        return stealResult;
+      }
+      case CommandParser.Type.GIVE:
+        await this.givePotion(room, command.argument);
+        this.autosave();
+        return null;
+      case CommandParser.Type.HEAL:
+        await this.healWounded(room, command.argument);
+        this.autosave();
+        return null;
+      case CommandParser.Type.CAST:
+        await this.castExploration(room, command.argument);
+        this.autosave();
+        return null;
+      case CommandParser.Type.HELP:
+        await this.printHelp();
+        return null;
+      case CommandParser.Type.SAVE:
+        this.autosave();
+        await Typewriter.Type("Run saved. You can quit and resume this dungeon later.");
+        return null;
+      case CommandParser.Type.QUIT:
+        this.autosave();
+        await Typewriter.Type(
+          "You make camp in the dark and rest. (Run saved; resume it from the title.)",
+        );
+        // Farewell pause before the title screen clears it.
+        await this.pauseAndClear();
+        return Exploration.Result.QUIT_SAVED;
+      case CommandParser.Type.DESCEND:
+        return this.descend(room);
+      case CommandParser.Type.SETTINGS:
+        if (!(await SettingsMenu.open(this.io, command.argument))) {
+          this.autosave();
+          return Exploration.Result.QUIT_SAVED;
+        }
+        return null;
+      case CommandParser.Type.BACK:
+        return this.goBack(room);
+      case CommandParser.Type.LEAVE:
+        // "leave" banks loot only in the defeated boss's chamber
+        // (and at the descend/leave prompt). In free exploration
+        // it is a back shortcut -- including leaving a wounded
+        // NPC be, which is just walking back the way you came.
+        if (this.bossDefeatedField && room.kind === Room.Kind.BOSS) {
+          return this.leave(room);
+        }
+        return this.goBack(room);
+      default:
+        await Typewriter.Type(
+          'I don\'t understand "' + command.argument + '". Try one of these: ' + this.actionList(room),
+          Style.WARNING,
+        );
+        return null;
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Room presentation
+  // ------------------------------------------------------------------
+
+  /**
+   * Describe a room at its dynamic-text tier: first description
+   * at base speed, re-descriptions/revisits faster, looked-around
+   * or examined rooms fastest. Per run, in the .run save.
+   */
+  private async describeRoom(room: Room, full: boolean): Promise<void> {
+    const tier = DynamicText.roomTier(room.descriptionsShown, room.lookedAround, room.examined);
+    room.descriptionsShown++;
+    Typewriter.pushDelay(DynamicText.delayMs(tier));
+    try {
+      await this.describeRoomBody(room, full);
+    } finally {
+      Typewriter.popDelay();
+    }
+  }
+
+  private async describeRoomBody(room: Room, full: boolean): Promise<void> {
+    this.io.setTitle(
+      "RPG " +
+        RPGGame.VERSION +
+        " -- Floor " +
+        this.dungeonField.floor +
+        " -- " +
+        this.character.name +
+        " HP: " +
+        this.character.health.current +
+        "/" +
+        this.character.health.max,
+    );
+    await Typewriter.Type("\n-- Floor " + this.dungeonField.floor + " --", Style.TITLE);
+    await Typewriter.Type(room.description);
+    if (room.lookedAround && room.lookDescription != null && room.lookDescription.trim() !== "") {
+      await Typewriter.Type(room.lookDescription);
+    }
+    if (this.enteredFromField != null && room.exits.has(this.enteredFromField)) {
+      await Typewriter.Type(
+        "You entered from the " + this.enteredFromField.label + " (the way back).",
+        Style.EXIT,
+      );
+    }
+    if (room.hasLiveEnemy() && !room.mimic) {
+      const weapon =
+        room.enemyActions.length === 0
+          ? ""
+          : " It carries a " + room.enemyActions[0].split("|")[0].toLowerCase() + ".";
+      await Typewriter.Type(
+        room.boss
+          ? room.enemyName + " rises to meet you!" + weapon
+          : "A " + (room.enemyName as string).toLowerCase() + " lurks here, watching you." + weapon,
+        Style.ENEMY,
+      );
+    }
+    if (room.npcPresent()) {
+      await Typewriter.Type(
+        "Here you see " +
+          room.npcName +
+          " (level " +
+          room.npcLevel +
+          " " +
+          room.npcSheet().classTitle() +
+          ")" +
+          (room.npcReturning ? " -- you have met before." : "") +
+          ".",
+        Style.NPC,
+      );
+      if ("wounded" === room.npcKind) {
+        await Typewriter.Type(
+          "They are hurt: " +
+            room.npcHp +
+            "/" +
+            room.npcMaxHp +
+            " HP. Talk to them, heal them, give a potion, or leave them be.",
+          Style.WARNING,
+        );
+      }
+    }
+    if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()) {
+      const visible: string[] = [...room.lootItems];
+      if (!room.lootCoins.isEmpty()) {
+        visible.push(room.lootCoins.describe() + " in loose coins");
+      }
+      await Typewriter.Type("You can see: " + visible.join(", ") + ".", Style.ITEM);
+    }
+    const exits: string[] = [];
+    for (const direction of Direction.values()) {
+      if (room.exits.has(direction)) {
+        exits.push(direction.label + (direction === this.enteredFromField ? " (back)" : ""));
+      }
+    }
+    await Typewriter.Type("Exits: " + exits.join(", ") + ".", Style.EXIT);
+    if (full) {
+      await Typewriter.Type("Actions: " + this.actionList(room), Style.COMMAND);
+      this.setActionButtons(room);
+    }
+  }
+
+  /**
+   * "look around": the detailed version. Seeded room detail plus
+   * dynamic close-ups -- feature, enemy weapon, NPC, a hint that
+   * something hidden might be here (without giving it away), and
+   * what each exit feels like.
+   */
+  private async lookAround(room: Room): Promise<void> {
+    room.lookedAround = true;
+    // The expanded description is the big one: familiar tier.
+    Typewriter.pushDelay(DynamicText.delayMs(DynamicText.Tier.FAMILIAR));
+    try {
+      await this.lookAroundBody(room);
+    } finally {
+      Typewriter.popDelay();
+    }
+  }
+
+  private async lookAroundBody(room: Room): Promise<void> {
+    await Typewriter.Type("\nYou look around carefully.", Style.TITLE);
+    if (this.character.className() === "Ranger") {
+      await Typewriter.Type(
+        "Tracking: " +
+          this.bossHint(room, this.dungeonField.bossRoom()) +
+          " Favored prey sign is fresh here.",
+        Style.XP,
+      );
+    }
+    if (room.lookDescription != null && room.lookDescription.trim() !== "") {
+      await Typewriter.Type(room.lookDescription);
+    } else {
+      // Run saves from before look descriptions existed.
+      await Typewriter.Type(room.description);
+    }
+    if (room.hasLiveEnemy() && !room.mimic) {
+      const weapon =
+        room.enemyActions.length === 0
+          ? "its claws"
+          : "a " + room.enemyActions[0].split("|")[0].toLowerCase();
+      await Typewriter.Type(
+        "The " +
+          (room.enemyName as string).toLowerCase() +
+          " is armed with " +
+          weapon +
+          " -- only that, but it looks practiced. (" +
+          room.enemyHp +
+          " HP)",
+        Style.ENEMY,
+      );
+    }
+    if (room.npcPresent()) {
+      await Typewriter.Type(
+        "Up close: " +
+          room.npcName +
+          (room.npcTalked ? ", already spoken with." : ", waiting to see what you'll do."),
+        Style.NPC,
+      );
+      await Typewriter.Type(room.npcSheet().sheet(room.npcHp, room.npcOpinion), Style.NPC);
+    }
+    const hiddenHere = room.hiddenItems.length > 0 || !room.hiddenCoins.isEmpty();
+    if (hiddenHere && !(room.feature != null && room.feature === "chest")) {
+      await Typewriter.Type(
+        room.searched
+          ? "Something about this room still feels unfinished, as if you missed a spot."
+          : "One patch of floor/wall/shadow looks subtly wrong, as if disturbed long ago. " +
+              "Searching might turn something up.",
+        Style.WARNING,
+      );
+    } else if (room.searched) {
+      await Typewriter.Type("You've already searched here thoroughly.");
+    }
+    for (const direction of Direction.values()) {
+      if (room.exits.has(direction)) {
+        const next = this.dungeonField.neighbor(room, direction);
+        const feel = next != null && next.visited ? "a way you've been" : "unexplored dark";
+        const back = direction === this.enteredFromField ? " (the way back)" : "";
+        await Typewriter.Type("To the " + direction.label + ": " + feel + back + ".", Style.EXIT);
+      }
+    }
+  }
+
+  /** "examine X": feature, enemy, NPC, loot, exits, scenery. */
+  private async examine(room: Room, query: string): Promise<void> {
+    const q = Examine.normalize(query.startsWith("at ") ? query.substring(3) : query);
+    const targets: Examine.Target[] = [];
+    if (room.feature != null) {
+      targets.push(
+        new Examine.Target(
+          room.feature,
+          ["feature"],
+          room.featureResolved
+            ? "The " + room.feature + " has given up its secrets."
+            : "The " +
+                room.feature +
+                " invites interaction: " +
+                (room.feature === "chest"
+                  ? "'open chest' -- carefully."
+                  : "'use <item> on " + room.feature + "'."),
+        ),
+      );
+    }
+    if (room.hasLiveEnemy()) {
+      const weapon =
+        room.enemyActions.length === 0
+          ? "its claws"
+          : "a " + room.enemyActions[0].split("|")[0].toLowerCase();
+      targets.push(
+        new Examine.Target(
+          room.enemyName as string,
+          ["enemy", "monster", room.boss ? "boss" : "creature"],
+          room.mimic
+            ? "It looks like a treasure chest. It is doing a very good job of that."
+            : "The " +
+                (room.enemyName as string).toLowerCase() +
+                ", armed with " +
+                weapon +
+                " -- only that, but practiced. " +
+                room.enemyHp +
+                "/" +
+                room.enemyMaxHp +
+                " HP. 'fight' to engage.",
+        ),
+      );
+    }
+    if (room.npcPresent()) {
+      targets.push(
+        new Examine.Target(
+          room.npcName as string,
+          [room.npcPersonalName == null ? "adventurer" : room.npcPersonalName, "adventurer", "npc"],
+          room.npcSheet().sheet(room.npcHp, room.npcOpinion),
+        ),
+      );
+    }
+    for (const item of room.lootItems) {
+      targets.push(
+        new Examine.Target(
+          item,
+          ["loot"],
+          item + ", lying in the open. 'take " + item.toLowerCase() + "'.",
+        ),
+      );
+    }
+    if (!room.lootCoins.isEmpty()) {
+      targets.push(
+        new Examine.Target(
+          "coins",
+          ["coin", "loot"],
+          room.lootCoins.describe() + " in loose coins. 'take coins'.",
+        ),
+      );
+    }
+    for (const direction of Direction.values()) {
+      if (room.exits.has(direction)) {
+        const next = this.dungeonField.neighbor(room, direction);
+        targets.push(
+          new Examine.Target(
+            direction.label + " exit",
+            [direction.label, "door", "exit", "passage"],
+            "To the " +
+              direction.label +
+              ": " +
+              (next != null && next.visited ? "a way you've been." : "unexplored dark.") +
+              (direction === this.enteredFromField ? " (the way back)" : ""),
+          ),
+        );
+      }
+    }
+    targets.push(
+      new Examine.Target(
+        "walls",
+        ["wall", "floor", "shadow", "ceiling", "room"],
+        room.searched
+          ? "You've already searched here thoroughly."
+          : "Old stone, older damp. 'search' might turn something up.",
+      ),
+    );
+    const result = Examine.match(targets, q);
+    switch (result.kind()) {
+      case Examine.Kind.FOUND: {
+        await Typewriter.Type("\n" + (result.target() as Examine.Target).text());
+        // Examining something makes the room familiar:
+        // its description types fastest from now on.
+        room.examined = true;
+        break;
+      }
+      case Examine.Kind.AMBIGUOUS: {
+        const names: string[] = [];
+        for (const candidate of result.candidates()) {
+          names.push(candidate.name());
+        }
+        await Typewriter.Type(
+          "Which do you mean: " + names.join(", ") + "? Examine one by its fuller name.",
+          Style.WARNING,
+        );
+        break;
+      }
+      default: {
+        const names: string[] = [];
+        for (const target of targets) {
+          names.push(target.name());
+        }
+        await Typewriter.Type(
+          'You don\'t see "' +
+            query +
+            '" here. Try \'look around\', or examine: ' +
+            names.join(", ") +
+            ".",
+          Style.WARNING,
+        );
+        break;
+      }
+    }
+  }
+
+  private actionList(room: Room): string {
+    const actions: string[] = [];
+    actions.push("look around");
+    actions.push("examine <thing>");
+    actions.push("search");
+    if (room.hasLiveEnemy() && !room.mimic) {
+      actions.push("fight");
+    }
+    if (room.feature != null && !room.featureResolved) {
+      actions.push(room.feature === "chest" ? "open chest" : "use <item> on " + room.feature);
+    }
+    if (room.npcPresent()) {
+      actions.push("talk");
+      if ("wounded" === room.npcKind) {
+        actions.push("heal");
+        actions.push("give potion");
+      }
+    }
+    if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()) {
+      actions.push("take <item>");
+    }
+    const exits: string[] = [];
+    for (const direction of Direction.values()) {
+      if (room.exits.has(direction)) {
+        exits.push(direction.label);
+      }
+    }
+    actions.push("walk " + exits.join("/"));
+    if (this.enteredFromField != null && room.exits.has(this.enteredFromField)) {
+      actions.push("back");
+    }
+    if (this.bossDefeatedField && room.kind === Room.Kind.BOSS) {
+      actions.push("descend");
+      actions.push("leave");
+    }
+    if (this.character.isPaladin() && this.character.layOnHandsRemaining() > 0) {
+      actions.push("lay on hands");
+    }
+    if (this.character.isCaster() && this.character.knownSpells.length > 0) {
+      actions.push("cast <spell>");
+    }
+    actions.push("inventory");
+    actions.push("help");
+    actions.push("save");
+    actions.push("quit");
+    return actions.join(", ");
+  }
+
+  /** Paladin Lay on Hands out of combat. Blank amount = as much as helps. */
+  private async layOnHands(argument: string): Promise<void> {
+    const room = this.current();
+    if (room.npcPresent() && "wounded" === room.npcKind) {
+      await this.healWounded(room, argument);
+      return;
+    }
+    if (!this.character.isPaladin()) {
+      await Typewriter.Type("Only paladins can lay on hands.", Style.WARNING);
+      return;
+    }
+    const missing = this.character.health.max - this.character.health.current;
+    let amount = Math.min(this.character.layOnHandsRemaining(), missing);
+    if (argument != null && argument.trim() !== "") {
+      const parsed = Exploration.parseJavaInt(argument.trim());
+      if (parsed == null) {
+        await Typewriter.Type("Heal how much? lay on hands <amount>", Style.WARNING);
+        return;
+      }
+      amount = parsed;
+    }
+    const healed = this.character.layOnHands(amount);
+    if (healed <= 0) {
+      await Typewriter.Type(
+        this.character.layOnHandsRemaining() <= 0
+          ? "Your lay on hands pool is empty. Rest in town to restore it."
+          : "You're already at full health.",
+        Style.WARNING,
+      );
+      return;
+    }
+    await Typewriter.Type(
+      "You lay a " +
+        (this.character.isFallenPaladin() ? "cold, dark" : "glowing") +
+        " hand on your wounds and recover " +
+        healed +
+        " HP. (Pool left: " +
+        this.character.layOnHandsRemaining() +
+        ")",
+      Style.HEALING,
+    );
+  }
+
+  /** Java Integer.parseInt: optional sign + digits only, else null. */
+  private static parseJavaInt(text: string): number | null {
+    if (!/^[+-]?\d+$/.test(text)) {
+      return null;
+    }
+    const value = Number(text);
+    return Number.isSafeInteger(value) ? value : null;
+  }
+
+  private async printHelp(): Promise<void> {
+    await Typewriter.Type("\nCommands:", Style.TITLE);
+    await Typewriter.Type("  look / look around     describe the room again (expanded once looked)");
+    await Typewriter.Type("  examine <thing>        look closely (x <thing>, look at <thing>)");
+    await Typewriter.Type("  search                 hunt for hidden loot or secrets");
+    await Typewriter.Type("  walk north (or n)      move; go/move and bare directions work too");
+    await Typewriter.Type("  back / go back         return the way you came (leave works too,");
+    await Typewriter.Type("                         except in the boss chamber, where it banks loot)");
+    await Typewriter.Type("  take <item>            pick up visible loot (take all works)");
+    await Typewriter.Type("  use <item>             drink a potion, etc.");
+    await Typewriter.Type("  use <item> on <thing>  interact with a room feature");
+    await Typewriter.Type("  open chest             ...carefully. Some chests bite.");
+    await Typewriter.Type("  talk                   speak with whoever is here (shows their sheet)");
+    await Typewriter.Type("  heal / give potion     help a wounded adventurer");
+    await Typewriter.Type("  fight                  start combat with the room's enemy");
+    await Typewriter.Type("  inventory / character  your pack, purse, and stats");
+    await Typewriter.Type("  equip <item>           wield/wear something from your pack");
+    await Typewriter.Type("  unequip <item>         put it back in your pack");
+    await Typewriter.Type("  lay on hands [amount]  paladin healing pool (restores at inn rest)");
+    await Typewriter.Type("  cast <spell>           cast a known spell (heals work on wounded NPCs)");
+    await Typewriter.Type("  descend / leave        after the boss: go deeper, or bank your loot");
+    await Typewriter.Type("  save / quit            save the run and stop; resume later");
+    await Typewriter.Type("  settings               text speed, dynamic text, units, color");
+    await Typewriter.Type("                         (known rooms describe faster; 'dynamic off' stops that)");
+    await Typewriter.Type("\nDeath is permanent. Leaving is only possible after the boss.");
+  }
+
+  // ------------------------------------------------------------------
+  // Movement and combat
+  // ------------------------------------------------------------------
+
+  private async walk(argument: string): Promise<Exploration.Result | null> {
+    const direction = Direction.parse(argument.replace("the ", "").trim());
+    if (direction == null) {
+      await Typewriter.Type(
+        "Walk which way? (" + this.exitLabels(this.current()) + ")",
+        Style.WARNING,
+      );
+      return null;
+    }
+    const next = this.dungeonField.neighbor(this.current(), direction);
+    if (next == null) {
+      await Typewriter.Type("There's no exit to the " + direction.label + ".", Style.WARNING);
+      return null;
+    }
+    this.previousRoomId = this.currentRoomId;
+    this.currentRoomId = next.id;
+    this.enteredFromField = direction.opposite();
+    next.visited = true;
+    this.autosave();
+    return null;
+  }
+
+  /**
+   * "back" / "go back" / "return" (and "leave" outside the boss
+   * chamber): move through the entered-from exit. Repeating it
+   * toggles between the two rooms, since each move re-aims the
+   * way back. Counts as a normal move.
+   */
+  private async goBack(room: Room): Promise<Exploration.Result | null> {
+    if (
+      this.enteredFromField == null ||
+      !room.exits.has(this.enteredFromField) ||
+      this.dungeonField.neighbor(room, this.enteredFromField) == null
+    ) {
+      await Typewriter.Type(
+        "There's no way back from here -- this is where you came in. Exits: " +
+          this.exitLabels(room) +
+          ".",
+        Style.WARNING,
+      );
+      return null;
+    }
+    return this.walk(this.enteredFromField.label);
+  }
+
+  private exitLabels(room: Room): string {
+    const exits: string[] = [];
+    for (const direction of Direction.values()) {
+      if (room.exits.has(direction)) {
+        exits.push(direction.label);
+      }
+    }
+    return exits.join(", ");
+  }
+
+  private async fight(room: Room): Promise<Exploration.Result | null> {
+    if (room.hasLiveEnemy() && !room.mimic) {
+      return this.combat(room);
+    }
+    if (room.npcPresent()) {
+      // Unlisted attack, same hidden rule as town NPCs.
+      room.npcAttacked = true;
+      room.npcHarmed = true;
+      room.npcOpinion = Math.max(-100, room.npcOpinion - 30);
+      await Typewriter.Type(
+        "You draw on " +
+          room.npcName +
+          ". They remember faces, " +
+          this.character.name +
+          " -- and the hand behind them.",
+        Style.ENEMY,
+      );
+      return this.npcCombat(room);
+    }
+    await Typewriter.Type("There's nothing here to fight.");
+    return null;
+  }
+
+  private async combat(room: Room): Promise<Exploration.Result | null> {
+    const enemy = Exploration.reconstructEnemy(room);
+    const outcome = await new Combat(this.io, this.character).Encounter(enemy);
+    room.enemyHp = Math.max(0, enemy.hp);
+    switch (outcome) {
+      case Combat.Outcome.VICTORY:
+        room.enemyHp = 0;
+        if (room.boss) {
+          if (!this.bossDefeatedField) {
+            this.character.bossesBeaten++;
+          }
+          this.bossDefeatedField = true;
+          this.autosave();
+          if (!(await this.pauseAndClear())) {
+            this.autosave();
+            return Exploration.Result.QUIT_SAVED;
+          }
+          return this.bossChoice(room);
+        }
+        this.autosave();
+        return null;
+      case Combat.Outcome.DEFEAT:
+        this.character.deathCause =
+          (room.boss ? "the boss, " : "") + enemy.name + ", on floor " + this.dungeonField.floor;
+        return Exploration.Result.DIED;
+      case Combat.Outcome.FLED:
+        this.autosave();
+        if (this.previousRoomId !== this.currentRoomId) {
+          const from = this.current();
+          const fledFrom = this.currentRoomId;
+          this.currentRoomId = this.previousRoomId;
+          this.previousRoomId = fledFrom;
+          // The way back is the direction we just fled through.
+          for (const direction of Direction.values()) {
+            if (
+              this.current().x + direction.dx === from.x &&
+              this.current().y + direction.dy === from.y
+            ) {
+              this.enteredFromField = direction;
+            }
+          }
+          this.current().visited = true;
+          this.autosave();
+          await Typewriter.Type(
+            "You flee back the way you came. The " +
+              (room.enemyName as string).toLowerCase() +
+              " remains behind you.",
+            Style.WARNING,
+          );
+        } else {
+          await Typewriter.Type("There's nowhere to flee to!", Style.WARNING);
+        }
+        return null;
+      default:
+        this.autosave();
+        return Exploration.Result.QUIT_SAVED;
+    }
+  }
+
+  /** Rebuild the live Enemy from the room's stored state. */
+  static reconstructEnemy(room: Room): Enemy {
+    let base = Enemies.KOBOLD;
+    for (const candidate of Enemies.ENEMIES) {
+      if (candidate.name.toLowerCase() === (room.enemyBaseName as string).toLowerCase()) {
+        base = candidate;
+      }
+    }
+    const enemy = base.copy();
+    enemy.name = room.enemyName as string;
+    enemy.baseName = room.enemyBaseName as string;
+    enemy.hp = room.enemyHp;
+    enemy.ac = room.enemyAc;
+    enemy.xp = room.enemyXp;
+    enemy.attackBonus = room.enemyAttackBonus;
+    enemy.actions = [];
+    for (const entry of room.enemyActions) {
+      const parts = entry.split("|");
+      for (const action of base.actions) {
+        if (action.name === parts[0]) {
+          const copy = action.copy();
+          copy.hit = parts.length > 1 ? parts.slice(1).join("|") : action.hit;
+          enemy.actions.push(copy);
+        }
+      }
+    }
+    if (enemy.actions.length === 0) {
+      // Old run saves could store several actions; an enemy
+      // carries one weapon, so keep the first.
+      enemy.actions = [base.actions[0].copy()];
+    }
+    if (enemy.actions.length > 1) {
+      enemy.actions = [enemy.actions[0]];
+    }
+    enemy.inventory = new Inventory();
+    for (const itemName of room.enemyLootItems) {
+      const item = Items.byName(itemName);
+      if (item != null) {
+        enemy.inventory.items.push(item.copy());
+      }
+    }
+    enemy.inventory.setCoins(room.enemyLootCoins.copy());
+    return enemy;
+  }
+
+  private async bossChoice(room: Room): Promise<Exploration.Result | null> {
+    while (true) {
+      await Typewriter.Type(
+        "\nThe boss is dead. The way deeper yawns open, and the way out is yours.",
+      );
+      await Typewriter.Type("[descend / leave / stay and explore]", Style.COMMAND);
+      this.io.setActions?.(["descend", "leave", "stay and explore"]);
+      const input = await this.io.readLine();
+      if (input == null) {
+        this.autosave();
+        return Exploration.Result.QUIT_SAVED;
+      }
+      const choice = input.trim().toLowerCase();
+      if (choice.startsWith("descend") || choice === "down" || choice === "deeper") {
+        return this.descend(room);
+      }
+      if (choice.startsWith("leave") || choice === "out" || choice === "exit") {
+        return Exploration.Result.LEFT;
+      }
+      if (choice.startsWith("stay") || choice.startsWith("explore") || choice === "look") {
+        return null;
+      }
+      await Typewriter.Type("Descend, leave, or stay and explore?");
+    }
+  }
+
+  private async descend(room: Room): Promise<Exploration.Result | null> {
+    if (!this.bossDefeatedField || room.kind !== Room.Kind.BOSS) {
+      await Typewriter.Type("The way deeper is sealed until the boss of this floor is dead.");
+      return null;
+    }
+    const nextFloor = this.dungeonField.floor + 1;
+    this.character.shortRest(); // Warlock pact slots return.
+    const heal = Math.max(1, Math.trunc(this.character.health.max / 4));
+    const before = this.character.health.current;
+    this.character.health.Restore(heal);
+    await Typewriter.Type(
+      "\nYou rest a moment on the stairs, recovering " +
+        (this.character.health.current - before) +
+        " HP, then descend to floor " +
+        nextFloor +
+        ".",
+    );
+    // Java long arithmetic (wrapping): seed * 31 + nextFloor * 1000003.
+    const nextSeed = BigInt.asIntN(
+      64,
+      BigInt(Math.trunc(this.dungeonField.seed)) * 31n + BigInt(nextFloor) * 1000003n,
+    );
+    this.dungeonField = Dungeon.generate(nextSeed, nextFloor);
+    NpcRegistry.adoptDungeon(this.dungeonField, this.character.name, Rng.random());
+    this.currentRoomId = this.dungeonField.startId;
+    this.previousRoomId = this.dungeonField.startId;
+    this.enteredFromField = null;
+    this.bossDefeatedField = false;
+    this.character.deepestFloor = Math.max(this.character.deepestFloor, nextFloor);
+    this.current().visited = true;
+    this.autosave();
+    return null;
+  }
+
+  private async leave(room: Room): Promise<Exploration.Result | null> {
+    if (!this.bossDefeatedField) {
+      await Typewriter.Type("The entrance sealed behind you. The only way out is through the boss.");
+      return null;
+    }
+    if (room.kind !== Room.Kind.BOSS) {
+      await Typewriter.Type("The way out is through the boss chamber.");
+      return null;
+    }
+    return Exploration.Result.LEFT;
+  }
+
+  // ------------------------------------------------------------------
+  // Searching, taking, using
+  // ------------------------------------------------------------------
+
+  private async search(room: Room): Promise<Exploration.Result | null> {
+    if (room.feature != null && room.feature === "chest" && room.mimic && !room.featureResolved) {
+      if (Rng.nextInt(100) < 50) {
+        await Typewriter.Type(
+          "You peer at the chest... and notice teeth along the lid's edge. " +
+            "That is not a chest.",
+        );
+      } else {
+        await Typewriter.Type("The chest looks ordinary. Probably.");
+      }
+      room.searched = true;
+      this.autosave();
+      return null;
+    }
+    const hasHidden = room.hiddenItems.length > 0 || !room.hiddenCoins.isEmpty();
+    let chance = 65 + this.character.stats.core.GetWisdomMod() * 5 - (room.searched ? 20 : 0);
+    chance = Math.max(20, Math.min(90, chance));
+    room.searched = true;
+    if (hasHidden && Rng.nextInt(100) < chance) {
+      await this.revealHidden(room, "Searching carefully, you find:");
+    } else if (hasHidden) {
+      await Typewriter.Type(
+        "You search the room but find nothing. (Something might still be here...)",
+      );
+    } else if (Rng.nextInt(100) < 15) {
+      const foundCoins = new Coins(
+        10 + Rng.nextInt(40),
+        Rng.nextInt(5 * this.dungeonField.floor),
+        0,
+        0,
+        0,
+      );
+      room.lootCoins.addAll(foundCoins);
+      await Typewriter.Type(
+        "Tucked in a crack, you find " + foundCoins.describe() + " in old coins.",
+      );
+    } else {
+      await Typewriter.Type("You search the room and find nothing of value.");
+    }
+    this.autosave();
+    return null;
+  }
+
+  private async revealHidden(room: Room, intro: string): Promise<void> {
+    const found: string[] = [...room.hiddenItems];
+    room.lootItems.push(...room.hiddenItems);
+    room.hiddenItems.length = 0;
+    if (!room.hiddenCoins.isEmpty()) {
+      found.push(room.hiddenCoins.describe() + " in coins");
+      room.lootCoins.addAll(room.hiddenCoins);
+      room.hiddenCoins.clear();
+    }
+    await Typewriter.Type(intro + " " + found.join(", ") + ".");
+  }
+
+  private async take(room: Room, argument: string): Promise<void> {
+    const wanted = argument.replace(/^the /, "").trim();
+    if (room.lootItems.length === 0 && room.lootCoins.isEmpty()) {
+      await Typewriter.Type("There's nothing here to take.");
+      return;
+    }
+    if (wanted === "" || wanted === "all" || wanted === "everything") {
+      for (const itemName of room.lootItems) {
+        const item = Items.byName(itemName);
+        if (item != null) {
+          this.character.inventory.items.push(item.copy());
+          await Typewriter.Type("Taken: " + item.name, Style.ITEM);
+        }
+      }
+      room.lootItems.length = 0;
+      if (!room.lootCoins.isEmpty()) {
+        this.character.inventory.addCoins(room.lootCoins);
+        await Typewriter.Type("Taken: " + room.lootCoins.describe() + ".");
+        room.lootCoins.clear();
+      }
+      return;
+    }
+    if (
+      (wanted.includes("coin") || wanted.includes("gold") || wanted.includes("money")) &&
+      !room.lootCoins.isEmpty()
+    ) {
+      this.character.inventory.addCoins(room.lootCoins);
+      await Typewriter.Type("Taken: " + room.lootCoins.describe() + ".");
+      room.lootCoins.clear();
+      return;
+    }
+    const visible: Item[] = [];
+    for (const itemName of room.lootItems) {
+      const item = Items.byName(itemName);
+      if (item != null) {
+        visible.push(item);
+      }
+    }
+    const match = Items.matchIn(visible, wanted);
+    const found = match.item;
+    if (found == null) {
+      if (match.ambiguous.length > 0) {
+        await Typewriter.Type(
+          "Which one? " + Exploration.joinNames(match.ambiguous) + " -- be more specific.",
+          Style.WARNING,
+        );
+      } else {
+        await Typewriter.Type(
+          'You don\'t see "' + argument + '" here. Visible: ' + room.lootItems.join(", ") + ".",
+          Style.WARNING,
+        );
+      }
+      return;
+    }
+    const lootIndex = room.lootItems.indexOf(found.name);
+    if (lootIndex >= 0) {
+      room.lootItems.splice(lootIndex, 1);
+    }
+    this.character.inventory.items.push(found.copy());
+    await Typewriter.Type("Taken: " + found.name, Style.ITEM);
+  }
+
+  /**
+   * Feature interactions are data-driven in spirit: feature + item kind
+   * maps to weighted outcomes (treasure / nothing / noise / harm), so
+   * new interactions are content, and they port cleanly.
+   */
+  private async use(
+    room: Room,
+    command: CommandParser.Command,
+  ): Promise<Exploration.Result | null> {
+    const itemName = command.argument.replace(/^the /, "").trim();
+    const target =
+      command.target == null ? null : command.target.replace(/^the /, "").trim();
+
+    // Using a feature directly: "use fountain", "open chest".
+    if (target == null && room.feature != null && (itemName === room.feature || itemName === "")) {
+      return this.useFeature(room, null);
+    }
+    if (target != null && room.feature != null && target.includes(room.feature)) {
+      const item = await this.findCarried(itemName);
+      if (item == null && itemName !== "") {
+        await Typewriter.Type('You aren\'t carrying "' + command.argument + '".');
+        return null;
+      }
+      return this.useFeature(room, item);
+    }
+    if (target != null) {
+      await Typewriter.Type("There's no " + target + " here to use anything on.");
+      return null;
+    }
+
+    // Plain "use <item>": potions, mostly.
+    const item = await this.findCarried(itemName);
+    if (item == null) {
+      await Typewriter.Type('You aren\'t carrying "' + command.argument + '".');
+      return null;
+    }
+    if (item instanceof ItemPotion) {
+      const potion = item;
+      const potionIndex = this.character.inventory.items.indexOf(potion);
+      if (potionIndex >= 0) {
+        this.character.inventory.items.splice(potionIndex, 1);
+      }
+      const hpBefore = this.character.health.current;
+      const mpBefore = this.character.mana.current;
+      potion.onUse(this.character);
+      if (potion.type === ItemPotion.PotionType.HEALTH_POTION) {
+        await Typewriter.Type(
+          "You drink the " +
+            potion.name +
+            " and recover " +
+            (this.character.health.current - hpBefore) +
+            " HP. (" +
+            this.character.health.current +
+            "/" +
+            this.character.health.max +
+            ")",
+        );
+      } else {
+        await Typewriter.Type(
+          "You drink the " +
+            potion.name +
+            " and recover " +
+            (this.character.mana.current - mpBefore) +
+            " MP. (" +
+            this.character.mana.current +
+            "/" +
+            this.character.mana.max +
+            ")",
+        );
+      }
+      this.autosave();
+      return null;
+    }
+    await Typewriter.Type(
+      "You can't think of a use for the " +
+        item.name +
+        " right now. " +
+        (room.feature != null
+          ? "Try: use " + item.name.toLowerCase() + " on " + room.feature
+          : ""),
+    );
+    return null;
+  }
+
+  private async findCarried(name: string): Promise<Item | null> {
+    const match = this.matchCarried(name);
+    if (match.item == null && match.ambiguous.length > 0) {
+      await Typewriter.Type(
+        "Which one? " + Exploration.joinNames(match.ambiguous) + " -- be more specific.",
+        Style.WARNING,
+      );
+    }
+    return match.item;
+  }
+
+  private matchCarried(name: string): Items.Match {
+    if (name == null || name.trim() === "") {
+      return Items.matchIn([], name);
+    }
+    const inPack = Items.matchIn(this.character.inventory.items, name);
+    if (inPack.found() || inPack.ambiguous.length > 0) {
+      return inPack;
+    }
+    return Items.matchIn(this.character.inventory.equipped(), name);
+  }
+
+  private async useFeature(
+    room: Room,
+    item: Item | null,
+  ): Promise<Exploration.Result | null> {
+    const feature = room.feature;
+    if (feature == null) {
+      await Typewriter.Type("There's nothing special here to interact with.");
+      return null;
+    }
+    if (room.featureResolved) {
+      await Typewriter.Type("You've already dealt with the " + feature + ".");
+      return null;
+    }
+    const weapon = item instanceof Weapon;
+    const roll = Rng.nextInt(100);
+
+    switch (feature) {
+      case "chest":
+        room.featureResolved = true;
+        if (room.mimic && room.hasLiveEnemy()) {
+          await Typewriter.Type("The chest lunges at you, lid snapping like jaws. It's a mimic!");
+          room.mimic = false;
+          return this.combat(room);
+        }
+        await Typewriter.Type("You open the chest.");
+        if (room.hiddenItems.length > 0 || !room.hiddenCoins.isEmpty()) {
+          await this.revealHidden(room, "Inside:");
+        } else {
+          await Typewriter.Type("Empty, except for dust and disappointment.");
+        }
+        break;
+      case "cracked wall":
+        if (!weapon) {
+          await Typewriter.Type(
+            "The crack is too narrow for fingers. A weapon might widen it: " +
+              "use <weapon> on cracked wall.",
+          );
+          return null;
+        }
+        if (roll < 45) {
+          room.featureResolved = true;
+          await Typewriter.Type(
+            "Your " +
+              (item as Item).name +
+              " strikes the crack and a stone clatters loose, " +
+              "exposing a hollow behind the wall.",
+          );
+          await this.revealHidden(room, "Hidden in the hollow:");
+        } else if (roll < 80) {
+          await Typewriter.Type("You chip at the crack. Stone dust, nothing more. This time.");
+        } else {
+          await Typewriter.Type("The blow rings through the dungeon like a bell...");
+          this.autosave();
+          return this.wanderingEnemy(room);
+        }
+        break;
+      case "rubble pile":
+      case "bones":
+      case "shelves":
+        if (roll < 70) {
+          room.featureResolved = true;
+          await Typewriter.Type("You dig through the " + feature + ".");
+          if (room.hiddenItems.length > 0 || !room.hiddenCoins.isEmpty()) {
+            await this.revealHidden(room, "Buried there:");
+          } else {
+            await Typewriter.Type("Nothing but dust and old sorrow.");
+          }
+        } else {
+          await Typewriter.Type("You sift the " + feature + " and find nothing. Yet.");
+        }
+        break;
+      case "statue":
+        if (weapon && roll < 35) {
+          room.featureResolved = true;
+          await Typewriter.Type("Your blow cracks the statue's base, and something glints inside.");
+          await this.revealHidden(room, "Inside the base:");
+        } else if (roll < 55) {
+          const damage = Rng.roll("1d4");
+          this.character.health.Remove(damage);
+          await Typewriter.Type(
+            "A cold pressure fills the room. The god, or whatever it was, " +
+              "does not approve. You take " +
+              damage +
+              " damage. (" +
+              this.character.health.current +
+              "/" +
+              this.character.health.max +
+              " HP)",
+          );
+          if (this.character.health.current < 1) {
+            this.character.deathCause = "foul fountain water, on floor " + this.dungeonField.floor;
+            return Exploration.Result.DIED;
+          }
+        } else {
+          await Typewriter.Type("The statue watches. Nothing happens.");
+        }
+        break;
+      case "fountain": {
+        room.featureResolved = true;
+        if (roll < 70) {
+          const before = this.character.health.current;
+          this.character.health.Restore(Rng.roll("1d6+2"));
+          await Typewriter.Type(
+            "You drink from the fountain. The water is cold and sweet; you recover " +
+              (this.character.health.current - before) +
+              " HP.",
+          );
+        } else {
+          const damage = Rng.roll("1d4");
+          this.character.health.Remove(damage);
+          await Typewriter.Type(
+            "The water is foul. You retch and take " +
+              damage +
+              " damage. (" +
+              this.character.health.current +
+              "/" +
+              this.character.health.max +
+              " HP)",
+          );
+          if (this.character.health.current < 1) {
+            this.character.deathCause = "foul fountain water, on floor " + this.dungeonField.floor;
+            return Exploration.Result.DIED;
+          }
+        }
+        break;
+      }
+      case "altar":
+        if (Money.totalCopper(this.character.inventory) >= 1000) {
+          Money.payOffering(this.character.inventory, 1000);
+          room.featureResolved = true;
+          const before = this.character.health.current;
+          this.character.health.Restore(Math.max(1, Math.trunc(this.character.health.max / 4)));
+          await Typewriter.Type(
+            "You leave 10 gp on the altar. Warmth spreads through you; you recover " +
+              (this.character.health.current - before) +
+              " HP.",
+          );
+        } else {
+          await Typewriter.Type("The altar expects an offering of 10 gp. Your purse is too light.");
+        }
+        break;
+      default:
+        await Typewriter.Type("Nothing happens.");
+        break;
+    }
+    this.autosave();
+    return null;
+  }
+
+  /** Noise attracted something. It fights in this room, then it's gone. */
+  private async wanderingEnemy(room: Room): Promise<Exploration.Result | null> {
+    const enemy = EnemyFactory.randomEnemy(
+      this.dungeonField.floor,
+      new JavaRandom(Rng.random().nextLong()),
+    );
+    await Typewriter.Type(
+      "Something heard that. A " + enemy.name.toLowerCase() + " comes to investigate!",
+    );
+    const ambush = new Room(-1, room.x, room.y);
+    ambush.enemyName = enemy.name;
+    ambush.enemyBaseName = enemy.baseName;
+    ambush.enemyHp = enemy.hp;
+    ambush.enemyMaxHp = enemy.hp;
+    ambush.enemyAc = enemy.ac;
+    ambush.enemyXp = enemy.xp;
+    ambush.enemyAttackBonus = enemy.attackBonus;
+    for (const action of enemy.actions) {
+      ambush.enemyActions.push(action.name + "|" + action.hit);
+    }
+    const outcome = await new Combat(this.io, this.character).Encounter(enemy);
+    if (outcome === Combat.Outcome.DEFEAT) {
+      this.character.deathCause =
+        enemy.name + " (a chest mimic ambush), on floor " + this.dungeonField.floor;
+      return Exploration.Result.DIED;
+    }
+    if (outcome === Combat.Outcome.INPUT_ENDED) {
+      this.autosave();
+      return Exploration.Result.QUIT_SAVED;
+    }
+    if (outcome === Combat.Outcome.FLED) {
+      await Typewriter.Type("You slip away into the dark.");
+    }
+    this.autosave();
+    return null;
+  }
+
+  // ------------------------------------------------------------------
+  // NPCs
+  // ------------------------------------------------------------------
+
+  /** Exploration casting: heals (self or wounded NPC), mage armor, light, recovery. */
+  private async castExploration(room: Room, argument: string): Promise<void> {
+    if (!this.character.isCaster() || this.character.knownSpells.length === 0) {
+      await Typewriter.Type("You know no spells. Ali in town sells learning.", Style.WARNING);
+      return;
+    }
+    if (argument == null || argument.trim() === "") {
+      await Typewriter.Type(
+        "Known spells: " + this.character.knownSpells.join(", ") + ". Cast which?",
+        Style.COMMAND,
+      );
+      return;
+    }
+    let spell: Spells.Spell | null = null;
+    for (const known of this.character.knownSpells) {
+      if (known.toLowerCase() === argument.trim().toLowerCase()) {
+        spell = Spells.byName(known);
+      }
+    }
+    if (spell == null) {
+      await Typewriter.Type("You don't know that spell.", Style.WARNING);
+      return;
+    }
+    if (spell.level() > 0 && this.character.slotsRemaining(spell.level()) <= 0) {
+      await Typewriter.Type(
+        "No level " + spell.level() + " slots left. Rest at the inn.",
+        Style.WARNING,
+      );
+      return;
+    }
+    switch (spell.kind()) {
+      case Spells.Kind.HEAL: {
+        this.character.spendSlot(spell.level());
+        const heal = Math.max(1, Rng.roll(spell.dice()) + this.character.castingMod());
+        if (room.npcPresent() && "wounded" === room.npcKind) {
+          const applied = Math.min(heal, room.npcMaxHp - room.npcHp);
+          await Typewriter.Type(
+            "You cast " + spell.name() + " on " + room.npcPersonalName + ". +" + applied + " HP.",
+            Style.HEALING,
+          );
+          await this.afterWoundedHealed(room, applied);
+        } else {
+          this.character.health.Restore(heal);
+          await Typewriter.Type(
+            "You cast " + spell.name() + " and recover " + heal + " HP.",
+            Style.HEALING,
+          );
+        }
+        break;
+      }
+      case Spells.Kind.MAGE_ARMOR: {
+        this.character.spendSlot(spell.level());
+        this.character.mageArmor = true;
+        await Typewriter.Type(
+          "Mage Armor settles over you. AC " + this.character.recalculateAC() + ".",
+          Style.XP,
+        );
+        break;
+      }
+      case Spells.Kind.UTILITY:
+        await Typewriter.Type(
+          "Light blooms, and the room's corners confess their contents. " +
+            this.bossHint(room, this.dungeonField.bossRoom()),
+          Style.XP,
+        );
+        break;
+      default:
+        await Typewriter.Type(spell.name() + " is for combat. Save the slot.", Style.WARNING);
+        break;
+    }
+  }
+
+  private async talk(room: Room): Promise<void> {
+    if (!room.npcPresent()) {
+      await Typewriter.Type("There's no one here to talk to.");
+      return;
+    }
+    const name = room.npcPersonalName;
+    const hint = this.bossHint(room, this.dungeonField.bossRoom());
+    const hostile = room.npcOpinion <= -30;
+    const cold = room.npcOpinion < -10;
+    if (room.npcReturning && !room.npcTalked) {
+      // Fourth-wall aware, like the town: they know the player,
+      // address only the character by name.
+      if (room.npcHealedFlag || room.npcHelped) {
+        await Typewriter.Type(
+          name +
+            ' lights up. "You again -- well, ' +
+            this.character.name +
+            ', this time. You helped me once. I don\'t forget that."',
+          Style.NPC,
+        );
+      } else if (room.npcRobbed || room.npcAttacked || room.npcHarmed) {
+        await Typewriter.Type(
+          name +
+            " steps back, hand near their " +
+            room.npcWeapon +
+            '. "I remember you, whatever name you\'re wearing, ' +
+            this.character.name +
+            '. Keep your hands where I can see them."',
+          Style.NPC,
+        );
+      } else {
+        await Typewriter.Type(
+          name +
+            ' nods. "We keep meeting down here, ' +
+            this.character.name +
+            '. Funny, that."',
+          Style.NPC,
+        );
+      }
+    }
+    if (hostile) {
+      await Typewriter.Type(
+        name + ' wants nothing to do with you. "Walk away, ' + this.character.name + '."',
+        Style.NPC,
+      );
+    } else {
+      switch (room.npcKind) {
+        case "wounded":
+          await Typewriter.Type(
+            name +
+              " is clutching a wound (" +
+              room.npcHp +
+              "/" +
+              room.npcMaxHp +
+              ' HP). "' +
+              ("Paladin" === room.npcClass
+                ? "An oath doesn't stop bleeding, apparently. My own hands are " +
+                  "spent -- yours aren't."
+                : "Bit off more than I could chew. Heal me, spare a potion, " +
+                  "or leave me -- I'll still be here if you come back.") +
+              " " +
+              hint +
+              '"',
+            Style.NPC,
+          );
+          await Typewriter.Type(
+            "Options: heal (paladin Lay on Hands), give potion, " +
+              "or walk away and return later.",
+            Style.COMMAND,
+          );
+          break;
+        case "prisoner":
+          await Typewriter.Type(
+            name +
+              ' rattles their chains. "Please... the boss keeps ' +
+              "the keys. " +
+              hint +
+              ' Take this, I hid it from them."',
+            Style.NPC,
+          );
+          if (!room.npcTalked && !cold) {
+            this.character.inventory.items.push(Items.LESSER_POTION_OF_HEALING.copy());
+            await Typewriter.Type("Received: Lesser Potion of Healing.");
+            this.markHelped(room);
+          }
+          break;
+        case "pilgrim":
+          await Typewriter.Type(
+            name + ' bows. "The deep places test us all. ' + hint + '"',
+            Style.NPC,
+          );
+          if (!room.npcTalked && !cold) {
+            const before = this.character.health.current;
+            this.character.health.Restore(Rng.roll("1d6+2"));
+            await Typewriter.Type(
+              "They share blessed water; you recover " +
+                (this.character.health.current - before) +
+                " HP.",
+            );
+            this.markHelped(room);
+          }
+          break;
+        case "ghost":
+          await Typewriter.Type(
+            name +
+              "'s ghost drifts closer. \"I died down here, you know. " +
+              hint +
+              ' Don\'t make my mistake: potions, friend. Always potions."',
+            Style.NPC,
+          );
+          if (!room.npcTalked && !cold) {
+            await this.character.GainEXP(10 * this.dungeonField.floor);
+            await Typewriter.Type(
+              "Their story teaches you something. (+" + 10 * this.dungeonField.floor + " XP)",
+            );
+            this.markHelped(room);
+          }
+          break;
+        case "rival":
+          await Typewriter.Type(
+            name + ' grins. "Race you to the boss. ' + hint + ' Here, for luck."',
+            Style.NPC,
+          );
+          if (!room.npcTalked && !cold && !room.npcCoins.isEmpty()) {
+            const gift = room.npcCoins.copy();
+            room.npcCoins.clear();
+            this.character.inventory.addCoins(gift);
+            await Typewriter.Type("Received: " + gift.describe() + ".");
+            this.markHelped(room);
+          }
+          break;
+        default:
+          await Typewriter.Type(name + ' nods at you. "' + hint + '"', Style.NPC);
+          break;
+      }
+      if (cold && !room.npcTalked) {
+        await Typewriter.Type(
+          name + " helps no further. Opinion matters, even down here.",
+          Style.WARNING,
+        );
+      }
+    }
+    room.npcTalked = true;
+    await Typewriter.Type("\n" + room.npcSheet().sheet(room.npcHp, room.npcOpinion), Style.NPC);
+    NpcRegistry.updateFromRoom(room, this.character.name);
+  }
+
+  private markHelped(room: Room): void {
+    room.npcHelped = true;
+    room.npcOpinion = Math.min(100, room.npcOpinion + 5);
+  }
+
+  /** Heal the wounded NPC with Lay on Hands (paladins only). */
+  private async healWounded(room: Room, argument: string): Promise<void> {
+    if (!room.npcPresent() || !("wounded" === room.npcKind)) {
+      await Typewriter.Type("No wounded adventurer here to heal.", Style.WARNING);
+      return;
+    }
+    if (!this.character.isPaladin()) {
+      await Typewriter.Type(
+        "Only paladins can lay on hands. You could give a potion instead.",
+        Style.WARNING,
+      );
+      return;
+    }
+    const missing = room.npcMaxHp - room.npcHp;
+    let amount = Math.min(this.character.layOnHandsRemaining(), missing);
+    if (argument != null && argument.trim() !== "") {
+      const parsed = Exploration.parseJavaInt(argument.trim());
+      if (parsed == null) {
+        await Typewriter.Type("Heal how much? heal <amount>", Style.WARNING);
+        return;
+      }
+      amount = parsed;
+    }
+    // Spend from the pool without healing the player: layOnHands()
+    // heals self, so spend via a temporary full-health trick is
+    // wrong -- use the pool directly through healAmount below.
+    const healed = this.spendLayOnHandsForOther(amount, missing);
+    if (healed <= 0) {
+      await Typewriter.Type(
+        this.character.layOnHandsRemaining() <= 0
+          ? "Your lay on hands pool is empty. Rest in town to restore it."
+          : "They don't need healing.",
+        Style.WARNING,
+      );
+      return;
+    }
+    const fallen = this.character.isFallenPaladin();
+    await Typewriter.Type(
+      "You lay a " +
+        (fallen ? "cold, dark" : "glowing") +
+        " hand on " +
+        room.npcPersonalName +
+        "'s wound. +" +
+        healed +
+        " HP. (Pool left: " +
+        this.character.layOnHandsRemaining() +
+        ")",
+      Style.HEALING,
+    );
+    if ("Paladin" === room.npcClass) {
+      await Typewriter.Type(
+        room.npcPersonalName +
+          " stares at " +
+          (fallen
+            ? 'the dark light. "...An oathbreaker with mercy. Huh."'
+            : 'the light. "An oath kept. Thank you."'),
+        Style.NPC,
+      );
+    }
+    await this.afterWoundedHealed(room, healed);
+  }
+
+  /** Spend Lay on Hands pool on someone else; returns HP restored. */
+  private spendLayOnHandsForOther(amount: number, missing: number): number {
+    const healed = Math.max(
+      0,
+      Math.min(amount, Math.min(this.character.layOnHandsRemaining(), missing)),
+    );
+    if (healed > 0) {
+      this.character.spendLayOnHands(healed);
+    }
+    return healed;
+  }
+
+  /** Give the wounded NPC your weakest healing potion. */
+  private async givePotion(room: Room, argument: string): Promise<void> {
+    void argument;
+    if (!room.npcPresent() || !("wounded" === room.npcKind)) {
+      await Typewriter.Type("No wounded adventurer here to give a potion to.", Style.WARNING);
+      return;
+    }
+    // Java compares PotionLevel ordinals; index into declaration order
+    // works whatever the enum representation is.
+    const levelOrder = [
+      ItemPotion.PotionLevel.LESSER,
+      ItemPotion.PotionLevel.SMALL,
+      ItemPotion.PotionLevel.MEDIUM,
+      ItemPotion.PotionLevel.LARGE,
+      ItemPotion.PotionLevel.GREATER,
+    ];
+    let weakest: ItemPotion | null = null;
+    for (const item of this.character.inventory.items) {
+      if (item instanceof ItemPotion && item.type === ItemPotion.PotionType.HEALTH_POTION) {
+        const potion = item;
+        if (
+          weakest == null ||
+          levelOrder.indexOf(potion.level) < levelOrder.indexOf(weakest.level)
+        ) {
+          weakest = potion;
+        }
+      }
+    }
+    if (weakest == null) {
+      await Typewriter.Type("You have no healing potion to give.", Style.WARNING);
+      return;
+    }
+    const weakestIndex = this.character.inventory.items.indexOf(weakest);
+    if (weakestIndex >= 0) {
+      this.character.inventory.items.splice(weakestIndex, 1);
+    }
+    const healed = Math.min(room.npcMaxHp - room.npcHp, Rng.roll(weakest.level.getValue()));
+    await Typewriter.Type(
+      "You give " + room.npcPersonalName + " your " + weakest.name + ". +" + healed + " HP.",
+      Style.HEALING,
+    );
+    await this.afterWoundedHealed(room, healed);
+  }
+
+  /** Shared wounded resolution: partial stabilizes, full heals + reward + departs. */
+  private async afterWoundedHealed(room: Room, healed: number): Promise<void> {
+    room.npcHp += healed;
+    room.npcHealedFlag = true;
+    room.npcHelped = true;
+    room.npcOpinion = Math.min(100, room.npcOpinion + (room.npcHp >= room.npcMaxHp ? 25 : 10));
+    const hint = this.bossHint(room, this.dungeonField.bossRoom());
+    if (room.npcHp >= room.npcMaxHp) {
+      room.npcResolved = true;
+      await Typewriter.Type(
+        room.npcPersonalName +
+          ' stands, steadier. "I owe you, ' +
+          this.character.name +
+          ". " +
+          hint +
+          '"',
+        Style.NPC,
+      );
+      if (!room.npcRewardCoins.isEmpty()) {
+        this.character.inventory.addCoins(room.npcRewardCoins);
+        await Typewriter.Type(
+          "Received: " + room.npcRewardCoins.describe() + " in coins.",
+          Style.CURRENCY,
+        );
+        room.npcRewardCoins.clear();
+      }
+      if (room.npcRewardItem != null) {
+        this.character.inventory.items.push(
+          (Items.byName(room.npcRewardItem) as Item).copy(),
+        );
+        await Typewriter.Type("Received: " + room.npcRewardItem + ".", Style.ITEM);
+        room.npcRewardItem = null;
+      }
+      const xp = 25 * this.dungeonField.floor;
+      await this.character.GainEXP(xp);
+      await Typewriter.Type(
+        "Kindness teaches something too. (+" +
+          xp +
+          " XP) " +
+          room.npcPersonalName +
+          " limps off toward the entrance -- you may meet again.",
+        Style.XP,
+      );
+    } else {
+      await Typewriter.Type(
+        room.npcPersonalName +
+          " breathes easier (" +
+          room.npcHp +
+          "/" +
+          room.npcMaxHp +
+          ' HP). "Stabilized, at least. ' +
+          hint +
+          '"',
+        Style.NPC,
+      );
+      if (!room.npcPartialReward && !room.npcRewardCoins.isEmpty()) {
+        // Lesser reward: half the coins (exact coins, smallest first).
+        const half = Math.max(1, Math.trunc(room.npcRewardCoins.totalCopper() / 2));
+        const part = Coins.exactFrom(room.npcRewardCoins, half, true);
+        if (part != null) {
+          room.npcRewardCoins.subtractAll(part);
+          this.character.inventory.addCoins(part);
+          await Typewriter.Type("Received: " + part.describe() + " in coins.", Style.CURRENCY);
+        }
+        room.npcPartialReward = true;
+      }
+      await Typewriter.Type("They remain here. Heal them fully, or come back later.", Style.COMMAND);
+    }
+    NpcRegistry.updateFromRoom(room, this.character.name);
+  }
+
+  /** Unlisted steal, same hidden rule as town. Caught = combat. */
+  private async stealFromNpc(room: Room): Promise<Exploration.Result | null> {
+    if (!room.npcPresent()) {
+      await Typewriter.Type("No one here to steal from.", Style.WARNING);
+      return null;
+    }
+    const dc = room.npcStealDc + Math.max(0, Math.trunc(-room.npcOpinion / 10));
+    const bonus =
+      this.character.stats.core.GetDexterityMod() +
+      (this.character.className().toLowerCase() === "rogue"
+        ? this.character.CalculateProficiency()
+        : 0);
+    const roll = Rng.roll("d20") + bonus;
+    await Typewriter.Type(
+      "You try to steal from " + room.npcName + "... (stealth " + roll + " vs DC " + dc + ")",
+    );
+    if (roll < dc) {
+      room.npcRobbed = true;
+      room.npcHarmed = true;
+      room.npcOpinion = Math.max(-100, room.npcOpinion - 20);
+      await Typewriter.Type(
+        room.npcPersonalName + ' catches your wrist. "Really, ' + this.character.name + '?"',
+        Style.ENEMY,
+      );
+      return this.npcCombat(room);
+    }
+    room.npcRobbed = true;
+    room.npcOpinion = Math.max(-100, room.npcOpinion - 10);
+    let loot: string | null = null;
+    if (room.npcCarried.length > 0 && Rng.nextInt(100) < 50) {
+      const name = room.npcCarried.splice(Rng.nextInt(room.npcCarried.length), 1)[0];
+      this.character.inventory.items.push((Items.byName(name) as Item).copy());
+      loot = "the " + name;
+    } else if (!room.npcCoins.isEmpty()) {
+      const take = Math.min(room.npcCoins.totalCopper(), 50 + Rng.nextInt(150));
+      const exact = Coins.exactFrom(room.npcCoins, take, true);
+      if (exact != null) {
+        room.npcCoins.subtractAll(exact);
+        this.character.inventory.addCoins(exact);
+        loot = exact.describe() + " in coins";
+      }
+    }
+    await Typewriter.Type(
+      "You get away with " +
+        (loot == null ? "nothing but a racing heart" : loot) +
+        ". " +
+        room.npcPersonalName +
+        " will notice. They always notice.",
+      Style.ITEM,
+    );
+    NpcRegistry.updateFromRoom(room, this.character.name);
+    return null;
+  }
+
+  /** Combat with a dungeon NPC: defuse allowed, death -> room loot pool. */
+  private async npcCombat(room: Room): Promise<Exploration.Result | null> {
+    const sheet = room.npcSheet();
+    const enemy = sheet.toEnemy(
+      room.npcHp,
+      room.npcLayPool < 0 ? sheet.layOnHandsMax() : room.npcLayPool,
+      room.npcSmites < 0 ? sheet.smiteMax() : room.npcSmites,
+      room.npcGreaterSmites < 0 ? sheet.greaterSmiteMax() : room.npcGreaterSmites,
+      room.npcSecondWindUsed,
+    );
+    const combat = new Combat(this.io, this.character);
+    const attempts = [0];
+    combat.setDefuseHandler({
+      attempt: async (fight, foe) => {
+      void foe;
+      const dc =
+        12 +
+        Math.max(0, Math.trunc(-room.npcOpinion / 10)) +
+        Math.trunc(fight.damageDealt / 10) +
+        attempts[0] * 2;
+      attempts[0]++;
+      const roll =
+        Rng.roll("d20") +
+        this.character.stats.core.GetCharismaMod() +
+        this.character.CalculateProficiency();
+      await Typewriter.Type(
+        "\nYou lower your weapon and talk fast. (persuasion " + roll + " vs DC " + dc + ")",
+      );
+      if (roll >= dc) {
+        room.npcOpinion = Math.max(-100, room.npcOpinion - 15);
+        await Typewriter.Type(
+          room.npcPersonalName +
+            " lowers their " +
+            room.npcWeapon +
+            '. "Fine. Walk away, ' +
+            this.character.name +
+            ". We're not done, you and I.\"",
+          Style.NPC,
+        );
+        return true;
+      }
+      room.npcOpinion = Math.max(-100, room.npcOpinion - 2);
+      await Typewriter.Type(
+        room.npcPersonalName + " is not listening, " + this.character.name + ".",
+        Style.ENEMY,
+      );
+        return false;
+      },
+    });
+    const outcome = await combat.Encounter(enemy);
+    room.npcHp = Math.max(0, enemy.hp);
+    room.npcLayPool = enemy.layOnHandsPool;
+    room.npcSmites = enemy.smitesLeft;
+    room.npcGreaterSmites = enemy.greaterSmitesLeft;
+    room.npcSecondWindUsed = enemy.secondWindUsed;
+    switch (outcome) {
+      case Combat.Outcome.VICTORY:
+        room.npcDead = true;
+        room.npcHp = 0;
+        // Nothing auto-taken: gear, purse, and any wounded reward
+        // land in the room loot pool, piece by piece.
+        room.lootItems.push(...sheet.gearNames());
+        if (room.npcRewardItem != null) {
+          room.lootItems.push(room.npcRewardItem);
+          room.npcRewardItem = null;
+        }
+        room.lootCoins.addAll(room.npcCoins);
+        room.lootCoins.addAll(room.npcRewardCoins);
+        room.npcCoins.clear();
+        room.npcRewardCoins.clear();
+        await Typewriter.Type(
+          "\n" +
+            room.npcName +
+            " is dead. Their gear and coins lie here, " +
+            "unclaimed -- take what you choose.",
+          Style.ITEM,
+        );
+        break;
+      case Combat.Outcome.DEFEAT:
+        this.character.deathCause = room.npcName + ", on floor " + this.dungeonField.floor;
+        NpcRegistry.updateFromRoom(room, this.character.name);
+        this.autosave();
+        return Exploration.Result.DIED;
+      case Combat.Outcome.FLED:
+        room.npcOpinion = Math.max(-100, room.npcOpinion - 10);
+        await Typewriter.Type(
+          room.npcPersonalName +
+            " lets you run, " +
+            this.character.name +
+            ". They will remember.",
+          Style.WARNING,
+        );
+        break;
+      case Combat.Outcome.DEFUSED:
+        break;
+      default:
+        NpcRegistry.updateFromRoom(room, this.character.name);
+        this.autosave();
+        return Exploration.Result.QUIT_SAVED;
+    }
+    NpcRegistry.updateFromRoom(room, this.character.name);
+    this.autosave();
+    return null;
+  }
+
+  private bossHint(from: Room, boss: Room): string {
+    const dx = boss.x - from.x;
+    const dy = boss.y - from.y;
+    if (dx === 0 && dy === 0) {
+      return "The boss is right here!";
+    }
+    let hint = "The boss's chamber lies ";
+    if (dy < 0) {
+      hint += "north";
+    } else if (dy > 0) {
+      hint += "south";
+    }
+    if (dx !== 0) {
+      if (dy !== 0) {
+        hint += " and ";
+      }
+      hint += dx > 0 ? "east" : "west";
+    }
+    hint += " of here, as the crow flies.";
+    return hint;
+  }
+
+  // ------------------------------------------------------------------
+  // Shared displays (also used by the town menu)
+  // ------------------------------------------------------------------
+
+  static async printInventory(character: Character): Promise<void> {
+    await Typewriter.Type("\nPurse: " + Money.describePurse(character.inventory), Style.CURRENCY);
+    await Typewriter.Type(
+      "Carrying: " +
+        Units.weight(character.inventory.totalWeightPounds()) +
+        " total (" +
+        Units.coinNote() +
+        ")",
+      Style.ITEM,
+    );
+    const equipped = character.inventory.equipped();
+    await Typewriter.Type(
+      "Equipped: " +
+        (equipped.length === 0 ? "nothing" : Exploration.joinNames(equipped)) +
+        "  (AC " +
+        character.recalculateAC() +
+        ")",
+      Style.ITEM,
+    );
+    await Typewriter.Type(
+      "Pack: " +
+        (character.inventory.items.length === 0
+          ? "empty"
+          : Exploration.joinNames(character.inventory.items)),
+      Style.ITEM,
+    );
+  }
+
+  static async printCharacter(character: Character): Promise<void> {
+    await Typewriter.Type(character.toString());
+    await Typewriter.Type(
+      "AC: " +
+        character.recalculateAC() +
+        "  Weapon: " +
+        (character.inventory.mainHandWeapon() == null
+          ? "fists"
+          : (character.inventory.mainHandWeapon() as Weapon).name) +
+        "  Deepest floor: " +
+        character.deepestFloor,
+    );
+    await Exploration.printInventory(character);
+  }
+
+  private static joinNames(items: Item[]): string {
+    const names: string[] = [];
+    for (const item of items) {
+      names.push(item.name);
+    }
+    return names.join(", ");
+  }
+
+  private async equip(argument: string): Promise<void> {
+    let wanted = argument.replace(/^the /, "").trim();
+    // "equip dagger off hand" / "equip shield offhand"
+    const offHand = wanted.endsWith(" off hand") || wanted.endsWith(" offhand");
+    if (offHand) {
+      wanted = wanted.replace(/ off ?hand$/, "").trim();
+    }
+    const match = Items.matchIn(this.character.inventory.items, wanted);
+    const item = match.item;
+    if (item == null) {
+      if (match.ambiguous.length > 0) {
+        await Typewriter.Type(
+          "Which one? " + Exploration.joinNames(match.ambiguous) + " -- be more specific.",
+          Style.WARNING,
+        );
+      } else {
+        await Typewriter.Type(
+          'You don\'t have "' + argument + '" in your pack.',
+          Style.WARNING,
+        );
+      }
+      return;
+    }
+    const message = this.character.equipItem(item, offHand);
+    await Typewriter.Type(message + " (AC " + this.character.recalculateAC() + ")");
+  }
+}
+
+export namespace Exploration {
+  export enum Result {
+    /** Beat the boss and left; loot banked by the caller. */
+    LEFT = "LEFT",
+    /** Permadeath; caller deletes the saves. */
+    DIED = "DIED",
+    /** Save-and-quit (or EOF); run save is current. */
+    QUIT_SAVED = "QUIT_SAVED",
+  }
+}

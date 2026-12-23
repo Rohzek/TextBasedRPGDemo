@@ -1,0 +1,982 @@
+import type { Character } from "./character/Character.js";
+import type { Enemy } from "./enemies/Enemy.js";
+import { ItemPotion } from "./items/ItemPotion.js";
+import { Items } from "./items/Items.js";
+import type { Weapon } from "./items/Weapon.js";
+import { Spells } from "./magic/Spells.js";
+import type { GameIO } from "../util/GameIO.js";
+import { Style } from "../util/Style.js";
+import { Rng } from "../util/Rng.js";
+import { Typewriter } from "../util/Typewriter.js";
+import { Save } from "../util/savegame/Save.js";
+
+/** PotionLevel ordinal (LESSER weakest), Java enum declaration order. */
+function potionLevelOrdinal(level: ItemPotion.PotionLevel): number
+{
+	return ["LESSER", "SMALL", "MEDIUM", "LARGE", "GREATER"].indexOf(level.name);
+}
+
+/**
+ * Turn-based combat encounters.
+ *
+ * Playtest balance change (Erika: combat should be HARD, with
+ * headroom for stronger gear and magic later -- docs/BALANCE.md has
+ * the simulations). Two formula changes, both mirroring how the
+ * player already worked:
+ * - Enemies roll d20 + attackBonus against the character's AC,
+ *   then deal their action die as damage. The original rolled the
+ *   damage die against AC and dealt the roll, so armor stacked past
+ *   the die's maximum (AC 18+ vs 1d8+3) could never be hit at all.
+ * - Player weapon damage adds the Strength modifier (minimum 1),
+ *   as in the tabletop rules this is modeled on. Without it, boss
+ *   fights were unwinnable slogs at modest gear.
+ * Initiative, player attack roll, flow, and narration are otherwise
+ * the original tested ones. Attacks use the equipped weapon, AC
+ * comes from equipped armor/shield (diminishing stacking), Heal
+ * consumes a real potion, fleeing leaves the enemy alive, and
+ * Encounter reports an Outcome.
+ *
+ * Combat-test mode (--combat-test) keeps the old loop and
+ * test loadout, but uses the same enemy attack/damage formulas --
+ * the old enemy model is gone everywhere, since it was the bug.
+ *
+ * Web port: every method that prints or reads is async; narration
+ * still goes through Typewriter, choices through the GameIO handed
+ * to the constructor, and combat menus also publish tap-button
+ * commands via io.setActions?.().
+ */
+export class Combat
+{
+	private readonly io: GameIO;
+	private readonly combatTestMode: boolean;
+	private defuseHandler: Combat.DefuseHandler | null = null;
+	private defused = false;
+	/** Damage the player has dealt this fight (defuse gets harder). */
+	public damageDealt = 0;
+	/** Declared Divine Smite waiting for the next landed hit. */
+	private smiteDeclared = false;
+	private shieldBonus = 0;
+	private markDice: string | null = null;
+	private inspirationPending = false;
+	private wildShape = false;
+	private wildShapeHpBefore = -1;
+	private enemyHeld = false;
+	private greaterSmiteDeclared = false;
+	public character: Character;
+	public enemy!: Enemy;
+	private fled = false;
+	/** HP the enemy started this fight with (lay on hands triggers at half). */
+	private enemyStartHp = 0;
+
+	public constructor(io: GameIO, character: Character, combatTestMode = false)
+	{
+		this.io = io;
+		this.character = character;
+		this.combatTestMode = combatTestMode;
+	}
+
+	/** Town NPC combat: adds the Defuse option to the player's turn. */
+	public setDefuseHandler(handler: Combat.DefuseHandler): void
+	{
+		this.defuseHandler = handler;
+	}
+
+	public async Encounter(enemy: Enemy): Promise<Combat.Outcome>
+	{
+		this.enemy = enemy;
+		this.enemyStartHp = Math.max(enemy.hp, enemy.maxHp);
+		this.fled = false;
+		this.defused = false;
+		this.damageDealt = 0;
+		this.smiteDeclared = false;
+		this.greaterSmiteDeclared = false;
+		this.shieldBonus = 0;
+		this.markDice = null;
+		this.inspirationPending = false;
+		this.wildShape = false;
+		this.wildShapeHpBefore = -1;
+		this.enemyHeld = false;
+		if (!this.combatTestMode)
+		{
+			this.character.recalculateAC();
+		}
+		if (!await this.InitiativePhase())
+		{
+			return Combat.Outcome.INPUT_ENDED;
+		}
+		const outcome = this.character.stats.core.initiative > enemy.stats.initiative
+			? await this.PlayerStart()
+			: await this.EnemyStart();
+		await this.endWildShape();
+		if (outcome !== null)
+		{
+			return outcome;
+		}
+		if (this.defused)
+		{
+			return Combat.Outcome.DEFUSED;
+		}
+		if (this.fled)
+		{
+			return Combat.Outcome.FLED;
+		}
+		return this.character.health.current < 1
+			? Combat.Outcome.DEFEAT : Combat.Outcome.VICTORY;
+	}
+
+	/**
+	 * "Press Enter" scene pause + clear. Skipped when input isn't a
+	 * terminal so scripted runs don't need blank lines. False on EOF.
+	 */
+	private async pauseAndClear(prompt: string): Promise<boolean>
+	{
+		if (this.io.interactive && !this.io.interactive())
+		{
+			return true;
+		}
+		await Typewriter.Type(prompt);
+		this.io.setActions?.([""]);
+		if (await this.io.readLine() === null)
+		{
+			return false;
+		}
+		this.io.clearScreen();
+		return true;
+	}
+
+	private async InitiativePhase(): Promise<boolean>
+	{
+		await Typewriter.Type("\nRolling for " + this.character.name + "'s initiative.");
+		this.character.stats.core.initiative = this.character.stats.core.GetInitiative();
+		await Typewriter.Type("Got: " + this.character.stats.core.initiative + "\n");
+		await Typewriter.Type("Rolling for " + this.enemy.name + "'s initiative.");
+		this.enemy.stats.initiative = this.enemy.stats.GetInitiative();
+		await Typewriter.Type("Got: " + this.enemy.stats.initiative + "\n");
+		return this.pauseAndClear("\n\nPress Enter to start...");
+	}
+
+	/** Returns INPUT_ENDED, or null when the fight resolved normally. */
+	private async PlayerStart(): Promise<Combat.Outcome | null>
+	{
+		this.UpdateTitleWindow();
+
+		while (this.character.health.current > 0 && this.enemy.hp > 0 && !this.fled && !this.defused)
+		{
+			if (!await this.PlayerTurn())
+			{
+				return Combat.Outcome.INPUT_ENDED;
+			}
+			if (this.enemy.hp > 0 && !this.fled && !this.defused)
+			{
+				await this.EnemyTurn();
+				if (!await this.pauseAndClear("\n\nPress Enter to continue..."))
+				{
+					return Combat.Outcome.INPUT_ENDED;
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Returns INPUT_ENDED, or null when the fight resolved normally. */
+	private async EnemyStart(): Promise<Combat.Outcome | null>
+	{
+		this.UpdateTitleWindow();
+
+		while (this.enemy.hp > 0 && this.character.health.current > 0 && !this.fled && !this.defused)
+		{
+			await this.EnemyTurn();
+			if (this.character.health.current > 0)
+			{
+				if (!await this.PlayerTurn())
+				{
+					return Combat.Outcome.INPUT_ENDED;
+				}
+				if (!this.fled && !this.defused && this.enemy.hp > 0
+					&& !await this.pauseAndClear("\n\nPress Enter to continue..."))
+				{
+					return Combat.Outcome.INPUT_ENDED;
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Returns false only when input ended. */
+	private async PlayerTurn(): Promise<boolean>
+	{
+		this.UpdateTitleWindow();
+		while (true)
+		{
+			await Typewriter.Type("\nWhat would you like to do?");
+			let options = "[Attack, Heal";
+			const actions: string[] = ["attack", "heal"];
+			if (this.character.isPaladin() && this.character.layOnHandsRemaining() > 0)
+			{
+				options += ", Lay on Hands (" + this.character.layOnHandsRemaining()
+					+ " pool)";
+				actions.push("lay on hands");
+			}
+			if (this.character.isPaladin() && this.character.level >= 2
+				&& (this.character.smiteRemaining() > 0
+					|| this.character.greaterSmiteRemaining() > 0)
+				&& !this.smiteDeclared && !this.greaterSmiteDeclared)
+			{
+				options += ", Smite (" + this.character.smiteRemaining()
+					+ " uses";
+				if (this.character.greaterSmiteRemaining() > 0)
+				{
+					options += ", " + this.character.greaterSmiteRemaining()
+						+ " greater";
+				}
+				options += ")";
+				actions.push("smite");
+			}
+			if (this.character.isCaster() && this.character.knownSpells.length > 0)
+			{
+				options += ", Cast <spell>";
+				actions.push("cast");
+			}
+			const feature = this.featureOption();
+			if (feature !== null)
+			{
+				options += ", " + feature;
+				actions.push(feature.split(" (")[0].toLowerCase());
+			}
+			if (this.defuseHandler !== null)
+			{
+				options += ", Defuse";
+				actions.push("defuse");
+			}
+			options += ", Run]";
+			actions.push("run");
+			await Typewriter.Type(options);
+			this.io.setActions?.(actions);
+			const rawInput = await this.io.readLine();
+			if (rawInput === null)
+			{
+				return false;
+			}
+			const playerInput = rawInput.trim().toLowerCase();
+
+			if (playerInput === "attack" || playerInput === "a")
+			{
+				await this.Attack();
+				return true;
+			}
+			if (playerInput === "heal" || playerInput === "h")
+			{
+				if (await this.Heal())
+				{
+					return true;
+				}
+				// No potion: don't waste the turn, ask again.
+				continue;
+			}
+			if (playerInput === "lay on hands" || playerInput === "lay"
+				|| playerInput === "hands")
+			{
+				if (await this.LayOnHands())
+				{
+					return true;
+				}
+				continue;
+			}
+			if (playerInput === "smite" || playerInput === "greater smite"
+				|| playerInput === "divine smite")
+			{
+				// Declaring is free; the use is spent when a hit lands.
+				let greater = playerInput.startsWith("greater");
+				if (greater && this.character.greaterSmiteRemaining() <= 0)
+				{
+					await Typewriter.Type("\nNo greater smites left.", Style.WARNING);
+					continue;
+				}
+				if (!greater && this.character.smiteRemaining() <= 0
+					&& this.character.greaterSmiteRemaining() > 0)
+				{
+					greater = true;
+				}
+				if (!greater && this.character.smiteRemaining() <= 0)
+				{
+					await Typewriter.Type("\nNo smite uses left. Rest in town to restore them.",
+						Style.WARNING);
+					continue;
+				}
+				this.smiteDeclared = !greater;
+				this.greaterSmiteDeclared = greater;
+				await Typewriter.Type("\nYou ready a " + (greater ? "greater " : "")
+					+ "divine smite. Your next landed hit will carry it.", Style.XP);
+				continue;
+			}
+			if (playerInput === "cast" || playerInput.startsWith("cast "))
+			{
+				if (await this.Cast(playerInput.substring(4).trim()))
+				{
+					return true;
+				}
+				continue;
+			}
+			if (playerInput === "inspire" || playerInput === "channel"
+				|| playerInput === "turn" || playerInput === "wild shape"
+				|| playerInput === "shape")
+			{
+				if (await this.UseFeature(playerInput))
+				{
+					return true;
+				}
+				continue;
+			}
+			if (playerInput === "run" || playerInput === "r" || playerInput === "flee")
+			{
+				await this.Run();
+				return true;
+			}
+			if (this.defuseHandler !== null && (playerInput === "defuse"
+				|| playerInput === "talk" || playerInput === "d"))
+			{
+				// Success ends the fight; failure wastes the turn.
+				this.defused = typeof this.defuseHandler === "function"
+					? await this.defuseHandler(this, this.enemy)
+					: await this.defuseHandler.attempt(this, this.enemy);
+				return true;
+			}
+			await Typewriter.Type("\nInvalid action. Try again.");
+		}
+	}
+
+	private featureOption(): string | null
+	{
+		if (this.character.featureUsesRemaining() <= 0)
+		{
+			return null;
+		}
+		switch (this.character.className())
+		{
+		case "Bard": return "Inspire (" + this.character.featureUsesRemaining() + ")";
+		case "Cleric": return "Channel (" + this.character.featureUsesRemaining() + ")";
+		case "Druid": return this.wildShape ? null
+			: "Wild Shape (" + this.character.featureUsesRemaining() + ")";
+		default: return null;
+		}
+	}
+
+	/** Signature features: Bard inspiration, Cleric channel, Druid wild shape. */
+	private async UseFeature(input: string): Promise<boolean>
+	{
+		const cls = this.character.className();
+		if (input === "inspire" && cls === "Bard" && this.character.spendFeatureUse())
+		{
+			this.inspirationPending = true;
+			await Typewriter.Type("\nYou inspire yourself with a cutting verse. +1d6 to your next "
+				+ "attack roll.", Style.XP);
+			return false; // free-ish: still take your turn
+		}
+		if ((input === "channel" || input === "turn") && cls === "Cleric"
+			&& this.character.spendFeatureUse())
+		{
+			const foe = this.enemy.name.toLowerCase();
+			const undead = foe.includes("ghost") || foe.includes("skeleton")
+				|| foe.includes("zombie");
+			const damage = Rng.roll("2d6") + this.character.castingMod();
+			if (undead)
+			{
+				this.enemy.hp -= damage;
+				this.damageDealt += damage;
+				await Typewriter.Type("\nChannel Divinity! Radiant power sears the undead for "
+					+ damage + ".", Style.XP);
+				await this.CheckEnemyHP();
+			} else
+			{
+				const heal = Math.max(1, damage);
+				this.character.health.Restore(heal);
+				await Typewriter.Type("\nChannel Divinity: preserving life, you recover " + heal
+					+ " HP.", Style.HEALING);
+			}
+			return true;
+		}
+		if ((input === "wild shape" || input === "shape") && cls === "Druid"
+			&& !this.wildShape && this.character.spendFeatureUse())
+		{
+			this.wildShape = true;
+			this.wildShapeHpBefore = this.character.health.current;
+			const temp = 10 + this.character.level;
+			this.character.health.current += temp;
+			await Typewriter.Type("\nWild Shape! You become a bear (+"
+				+ temp + " HP for this fight, claws 1d8+Str). The extra HP fades after.",
+				Style.XP);
+			return true;
+		}
+		await Typewriter.Type("\nYou can't do that.", Style.WARNING);
+		return false;
+	}
+
+	/** Bear HP is temporary: whatever of it remains fades at fight's end. */
+	private async endWildShape(): Promise<void>
+	{
+		if (this.wildShape && this.wildShapeHpBefore >= 0
+			&& this.character.health.current > this.wildShapeHpBefore)
+		{
+			this.character.health.current = this.wildShapeHpBefore;
+			await Typewriter.Type("\nYour bear shape fades; the borrowed HP goes with it.", Style.XP);
+		}
+		this.wildShape = false;
+	}
+
+	/** Cast a known spell. False = no turn spent (unknown/no slot). */
+	private async Cast(argument: string): Promise<boolean>
+	{
+		const empowered = argument.startsWith("empowered ");
+		if (empowered)
+		{
+			argument = argument.substring("empowered ".length).trim();
+		}
+		if (argument === "")
+		{
+			await Typewriter.Type("\nKnown spells: " + this.character.knownSpells.join(", ")
+				+ "\nCast which? (cast <spell>)", Style.COMMAND);
+			this.io.setActions?.([...this.character.knownSpells]);
+			const input = await this.io.readLine();
+			if (input === null || input.trim() === "")
+			{
+				return false;
+			}
+			argument = input.trim().toLowerCase();
+		}
+		let spell: Spells.Spell | null = null;
+		for (const known of this.character.knownSpells)
+		{
+			if (known.toLowerCase() === argument.toLowerCase())
+			{
+				spell = Spells.byName(known);
+			}
+		}
+		if (spell === null || spell === undefined)
+		{
+			await Typewriter.Type("\nYou don't know that spell. Known: "
+				+ this.character.knownSpells.join(", "), Style.WARNING);
+			return false;
+		}
+		const spellName = spell.name();
+		const spellLevel = spell.level();
+		const spellKind = spell.kind();
+		const spellDice = spell.dice();
+		const saveForHalf = spell.saveForHalf();
+		if (spellLevel > 0 && this.character.slotsRemaining(spellLevel) <= 0)
+		{
+			await Typewriter.Type("\nNo level " + spellLevel + " slots left. Rest at the inn.",
+				Style.WARNING);
+			return false;
+		}
+		if (empowered && this.character.className() !== "Sorcerer")
+		{
+			await Typewriter.Type("\nOnly sorcerers empower spells.", Style.WARNING);
+			return false;
+		}
+		if (empowered && !this.character.spendFeatureUse())
+		{
+			await Typewriter.Type("\nNo sorcery points left.", Style.WARNING);
+			return false;
+		}
+		this.character.spendSlot(spellLevel);
+		const mod = this.character.castingMod();
+		switch (spellKind)
+		{
+		case Spells.Kind.HEAL:
+		{
+			const heal = Math.max(1, Rng.roll(spellDice) + mod
+				+ (spellName === "Mass Healing Word" ? this.character.level : 0));
+			this.character.health.Restore(heal);
+			await Typewriter.Type("\nYou cast " + spellName + " and recover " + heal + " HP.",
+				Style.HEALING);
+			break;
+		}
+		case Spells.Kind.SHIELD:
+			this.shieldBonus = 5;
+			await Typewriter.Type("\nShield! +5 AC until your next turn.", Style.XP);
+			break;
+		case Spells.Kind.MAGE_ARMOR:
+			this.character.mageArmor = true;
+			this.character.recalculateAC();
+			await Typewriter.Type("\nMage Armor settles over you. AC " + this.character.ac + ".",
+				Style.XP);
+			break;
+		case Spells.Kind.MARK:
+			this.markDice = spellDice;
+			await Typewriter.Type("\nYou cast " + spellName + ". Your hits bite deeper.",
+				Style.XP);
+			break;
+		case Spells.Kind.HOLD:
+		{
+			const save = Rng.roll("d20") + 2;
+			if (save >= this.character.spellSaveDc())
+			{
+				await Typewriter.Type("\n" + this.enemy.name + " shrugs off Hold Person.",
+					Style.WARNING);
+			} else
+			{
+				this.enemyHeld = true;
+				await Typewriter.Type("\nHold Person! " + this.enemy.name + " freezes.", Style.XP);
+			}
+			break;
+		}
+		case Spells.Kind.UTILITY:
+			await Typewriter.Type("\nLight blooms. The dark thinks better of it.", Style.XP);
+			break;
+		default:
+		{
+			const autoHit = spellName === "Magic Missile";
+			const attack = Rng.roll("d20") + this.character.spellAttackBonus();
+			if (!autoHit && !saveForHalf && attack < this.enemy.ac)
+			{
+				await Typewriter.Type("\nYour " + spellName + " misses " + this.enemy.name + ".",
+					Style.WARNING);
+				break;
+			}
+			let dice = spellDice;
+			if (spellName === "Eldritch Blast" && this.character.level >= 5)
+			{
+				dice = "2d10";
+			}
+			let damage = Math.max(1, Rng.roll(dice)
+				+ (spellLevel === 0 ? mod : 0) + (empowered ? Math.max(1, mod) : 0));
+			if (saveForHalf)
+			{
+				const save = Rng.roll("d20") + 2;
+				if (save >= this.character.spellSaveDc())
+				{
+					damage = Math.max(1, Math.trunc(damage / 2));
+					await Typewriter.Type(this.enemy.name + " saves for half.", Style.WARNING);
+				}
+			}
+			if (this.enemy.rageActive && damage > 1)
+			{
+				damage = Math.max(1, Math.trunc(damage / 2));
+			}
+			this.enemy.hp -= damage;
+			this.damageDealt += damage;
+			await Typewriter.Type("\n" + spellName + " hits " + this.enemy.name + " for "
+				+ damage + " damage.", Style.DAMAGE_DEALT);
+			await this.CheckEnemyHP();
+			break;
+		}
+		}
+		return true;
+	}
+
+	private async Attack(): Promise<void>
+	{
+		const weapon: Weapon | null = this.combatTestMode
+			? Items.LONGSWORD : this.character.inventory.mainHandWeapon();
+		let weaponName = weapon === null ? "fists" : weapon.name;
+		const damageDice = this.wildShape ? "1d8" : weapon === null ? "1d2" : weapon.damage;
+		if (this.wildShape)
+		{
+			weaponName = "bear claws";
+		}
+
+		await Typewriter.Type("\nRolling for attack.");
+		let roll = this.character.stats.core.GetAttackRoll();
+		if (this.inspirationPending)
+		{
+			this.inspirationPending = false;
+			const inspiration = Rng.roll("1d6");
+			roll += inspiration;
+			await Typewriter.Type("Bardic Inspiration adds +" + inspiration + ".");
+		}
+		await Typewriter.Type("Got: " + roll);
+		if (roll >= this.enemy.ac)
+		{
+			await Typewriter.Type("\nAttacking " + this.enemy.name + " with " + weaponName);
+			await Typewriter.Type("Rolling for damage");
+			roll = Math.max(1, Rng.roll(damageDice) + this.character.stats.core.GetStrengthMod());
+			if (this.smiteDeclared || this.greaterSmiteDeclared)
+			{
+				const greater = this.greaterSmiteDeclared;
+				if (this.character.spendSmite(greater))
+				{
+					const smite = Rng.roll(greater ? "3d8" : "2d8");
+					roll += smite;
+					const fallen = this.character.isFallenPaladin();
+					await Typewriter.Type("Divine smite! Your blade flares with "
+						+ (fallen ? "dark, necrotic" : "radiant") + " light. +" + smite
+						+ " damage.", Style.XP);
+				}
+				this.smiteDeclared = false;
+				this.greaterSmiteDeclared = false;
+			}
+			if (this.markDice !== null)
+			{
+				const mark = Rng.roll(this.markDice);
+				roll += mark;
+				await Typewriter.Type("Your mark bites for +" + mark + " damage.", Style.XP);
+			}
+			if (this.enemy.rageActive && roll > 1)
+			{
+				roll = Math.max(1, Math.trunc(roll / 2));
+				await Typewriter.Type(this.enemy.name + "'s rage shrugs off half of it.", Style.ENEMY);
+			}
+			await Typewriter.Type("Hit " + this.enemy.name + " for " + roll + " damage",
+				Style.DAMAGE_DEALT);
+			this.enemy.hp -= roll;
+			this.damageDealt += roll;
+			await this.CheckEnemyHP();
+		} else
+		{
+			await Typewriter.Type("\nYou missed with " + weaponName, Style.WARNING);
+		}
+	}
+
+	/** Returns false when there's no healing potion to drink. */
+	private async Heal(): Promise<boolean>
+	{
+		if (this.combatTestMode)
+		{
+			this.character.health.Restore(
+				Rng.roll(Items.LESSER_POTION_OF_HEALING.level.getValue()));
+			await Typewriter.Type("\nYou have " + this.character.health.current + " HP left.");
+			return true;
+		}
+		const potion = this.weakestHealingPotion();
+		if (potion === null)
+		{
+			await Typewriter.Type("\nYou have no healing potion to drink!", Style.WARNING);
+			return false;
+		}
+		const index = this.character.inventory.items.indexOf(potion);
+		if (index >= 0)
+		{
+			this.character.inventory.items.splice(index, 1);
+		}
+		const before = this.character.health.current;
+		potion.onUse(this.character);
+		await Typewriter.Type("\nYou drink the " + potion.name + " and recover "
+			+ (this.character.health.current - before) + " HP.", Style.HEALING);
+		await Typewriter.Type("You have " + this.character.health.current + " HP left.");
+		return true;
+	}
+
+	/**
+	 * Paladin Lay on Hands in combat: choose an amount up to pool and
+	 * missing HP (blank = as much as helps). False when unavailable,
+	 * so the turn isn't wasted.
+	 */
+	private async LayOnHands(): Promise<boolean>
+	{
+		if (!this.character.isPaladin() || this.character.layOnHandsRemaining() <= 0)
+		{
+			await Typewriter.Type("\nNo lay on hands pool left. Rest in town to restore it.",
+				Style.WARNING);
+			return false;
+		}
+		const missing = this.character.health.max - this.character.health.current;
+		if (missing <= 0)
+		{
+			await Typewriter.Type("\nYou're already at full health.", Style.WARNING);
+			return false;
+		}
+		const most = Math.min(this.character.layOnHandsRemaining(), missing);
+		await Typewriter.Type("\nHeal how much? (1-" + most + ", blank for " + most + ")");
+		this.io.setActions?.([String(most)]);
+		const input = await this.io.readLine();
+		if (input === null)
+		{
+			return false;
+		}
+		let amount = most;
+		if (input.trim() !== "")
+		{
+			if (!/^[+-]?\d+$/.test(input.trim()))
+			{
+				await Typewriter.Type("\nThat's not a number.", Style.WARNING);
+				return false;
+			}
+			amount = Number.parseInt(input.trim(), 10);
+		}
+		const healed = this.character.layOnHands(amount);
+		if (healed <= 0)
+		{
+			return false;
+		}
+		const fallen = this.character.isFallenPaladin();
+		await Typewriter.Type("\nYou lay a " + (fallen ? "cold, dark" : "glowing")
+			+ " hand on your wounds and recover " + healed + " HP. (Pool left: "
+			+ this.character.layOnHandsRemaining() + ")", Style.HEALING);
+		await Typewriter.Type("You have " + this.character.health.current + " HP left.");
+		return true;
+	}
+
+	/** Weakest healing potion in the backpack, so big ones are saved for later. */
+	private weakestHealingPotion(): ItemPotion | null
+	{
+		let weakest: ItemPotion | null = null;
+		for (const item of this.character.inventory.items)
+		{
+			if (item instanceof ItemPotion
+				&& item.type === ItemPotion.PotionType.HEALTH_POTION)
+			{
+				if (weakest === null
+					|| potionLevelOrdinal(item.level) < potionLevelOrdinal(weakest.level))
+				{
+					weakest = item;
+				}
+			}
+		}
+		return weakest;
+	}
+
+	private async Run(): Promise<void>
+	{
+		if (this.combatTestMode)
+		{
+			// Original combat-test behavior.
+			this.enemy.hp = 0;
+			await Save.Write(this.character, this.character.name + ".char");
+		}
+		this.fled = true;
+		await Typewriter.Type("\nYou run away!");
+	}
+
+	private async EnemyTurn(): Promise<void>
+	{
+		this.UpdateTitleWindow();
+		if (this.enemyHeld)
+		{
+			this.enemyHeld = false;
+			await Typewriter.Type("\n" + this.enemy.name + " is held fast and loses its turn.",
+				Style.XP);
+			this.shieldBonus = 0;
+			return;
+		}
+		// Barbarian rage: once bloodied, for the rest of the fight.
+		if (this.enemy.canRage && !this.enemy.rageActive && this.enemy.hp * 2 <= this.enemyStartHp)
+		{
+			this.enemy.rageActive = true;
+			this.enemy.damageBonus += 2;
+			await Typewriter.Type("\n" + this.enemy.name + " ROARS. Rage! (+2 damage, weapon damage "
+				+ "against them halved)", Style.ENEMY);
+		}
+		// Fighter Second Wind: once per fight, costs the turn.
+		if (this.enemy.secondWindDice !== null && !this.enemy.secondWindUsed
+			&& this.enemy.hp * 2 <= this.enemyStartHp)
+		{
+			this.enemy.secondWindUsed = true;
+			const heal = Rng.roll(this.enemy.secondWindDice);
+			this.enemy.hp += heal;
+			await Typewriter.Type("\n" + this.enemy.name + " catches a second wind and recovers "
+				+ heal + " HP.", Style.HEALING);
+			await Typewriter.Type("Enemy has " + this.enemy.hp + " HP left.");
+			return;
+		}
+		// Paladin lay on hands: once per fight, when badly hurt, and
+		// it costs her the turn. Clearly messaged, never silent.
+		if (this.enemy.layOnHandsPool > 0 && !this.enemy.layOnHandsUsed
+			&& this.enemy.hp * 2 <= this.enemyStartHp)
+		{
+			this.enemy.layOnHandsUsed = true;
+			// Same pool rule as player paladins (5 x level), spent at
+			// most 10 at a time: she is defending her inn, not
+			// executing a guest. The rest of the pool persists.
+			const heal = Math.min(10, this.enemy.layOnHandsPool);
+			this.enemy.layOnHandsPool -= heal;
+			this.enemy.hp += heal;
+			await Typewriter.Type("\n" + this.enemy.name
+				+ " presses a glowing hand to her wounds. Lay on hands -- she recovers "
+				+ heal + " HP.", Style.HEALING);
+			await Typewriter.Type("Enemy has " + this.enemy.hp + " HP left.");
+			return;
+		}
+		// Caster NPCs: heal when hurt, else cantrip sometimes.
+		if (this.enemy.healSpellDice !== null && this.enemy.spellUses > 0
+			&& this.enemy.hp * 2 <= this.enemyStartHp)
+		{
+			this.enemy.spellUses--;
+			const heal = Math.max(1, Rng.roll(this.enemy.healSpellDice) + 3);
+			this.enemy.hp += heal;
+			await Typewriter.Type("\n" + this.enemy.name + " casts Cure Wounds and recovers "
+				+ heal + " HP.", Style.HEALING);
+			this.shieldBonus = 0;
+			return;
+		}
+		if (this.enemy.cantripDice !== null && Rng.nextInt(100) < 45)
+		{
+			await Typewriter.Type("\n" + this.enemy.name + " casts " + this.enemy.cantripName + ".",
+				Style.ENEMY);
+			const attack = Rng.roll("d20") + this.enemy.spellAttackBonus;
+			if (attack >= this.character.ac + this.shieldBonus)
+			{
+				const damage = Math.max(1, Rng.roll(this.enemy.cantripDice) + 2);
+				this.character.health.Remove(damage);
+				await Typewriter.Type("It hits you for " + damage + ".", Style.DAMAGE_TAKEN);
+			} else
+			{
+				await Typewriter.Type("It misses you.");
+			}
+			this.shieldBonus = 0;
+			await this.CheckPlayerHP();
+			return;
+		}
+		const act = this.enemy.actions[Rng.nextInt(this.enemy.actions.length)];
+		await Typewriter.Type("\n" + this.enemy.name + " readies to use " + act.name, Style.ENEMY);
+		await Typewriter.Type("\nRolling for attack.");
+		const roll = Rng.roll("d20") + this.enemy.attackBonus;
+		await Typewriter.Type("Got: " + roll);
+		if (roll >= this.character.ac + this.shieldBonus)
+		{
+			await Typewriter.Type("\n" + this.enemy.name + " attacks with " + act.name, Style.ENEMY);
+			let damage = Math.max(1, Rng.roll(act.hit) + this.enemy.damageBonus);
+			if (this.enemy.sneakAttackDice !== null)
+			{
+				const sneak = Rng.roll(this.enemy.sneakAttackDice);
+				damage += sneak;
+				this.enemy.sneakAttackDice = null;
+				await Typewriter.Type("Sneak attack! +" + sneak + " damage.", Style.ENEMY);
+			}
+			if (this.enemy.smiteDice !== null && this.enemy.smitesLeft > 0
+				&& !this.enemy.smiteUsedThisFight)
+			{
+				const smite = Rng.roll(this.enemy.smiteDice);
+				damage += smite;
+				this.enemy.smitesLeft--;
+				this.enemy.smiteUsedThisFight = true;
+				await Typewriter.Type("Divine smite! " + this.enemy.name + "'s blade flares with "
+					+ (this.enemy.smiteNecrotic ? "dark, necrotic" : "radiant") + " light. +"
+					+ smite + " damage.", Style.ENEMY);
+			}
+			this.character.health.Remove(damage);
+			await Typewriter.Type("Hits you for " + damage, Style.DAMAGE_TAKEN);
+			if (this.enemy.canFlurry && !this.enemy.flurryUsed && this.character.health.current > 0)
+			{
+				this.enemy.flurryUsed = true;
+				const flurryRoll = Rng.roll("d20") + this.enemy.attackBonus;
+				if (flurryRoll >= this.character.ac)
+				{
+					const flurry = Math.max(1, Rng.roll("1d4") + this.enemy.damageBonus);
+					this.character.health.Remove(flurry);
+					await Typewriter.Type("Flurry of Blows! An extra strike hits you for " + flurry + ".",
+						Style.ENEMY);
+				} else
+				{
+					await Typewriter.Type("Flurry of Blows! The extra strike whistles past you.",
+						Style.ENEMY);
+				}
+			}
+			await this.CheckPlayerHP();
+		} else
+		{
+			await Typewriter.Type("\n" + this.enemy.name + " misses with " + act.name
+				+ (this.shieldBonus > 0 ? " -- your Shield turns it aside." : ""));
+		}
+		this.shieldBonus = 0;
+	}
+
+	private async CheckPlayerHP(): Promise<void>
+	{
+		if (this.character.health.current < 1)
+		{
+			await Typewriter.Type("\nYou have died.", Style.ENEMY);
+		} else
+		{
+			await Typewriter.Type("\nYou have " + this.character.health.current + " HP left.");
+		}
+	}
+
+	private async CheckEnemyHP(): Promise<void>
+	{
+		if (this.enemy.hp < 1)
+		{
+			this.enemy.hp = 0;
+			await Typewriter.Type("\nEnemy has died.", Style.XP);
+			await Typewriter.Type("Gained " + this.enemy.xp + " XP.", Style.XP);
+			await this.character.GainEXP(this.enemy.xp);
+			await this.LootDrops();
+			this.character.battles++;
+			if (this.combatTestMode)
+			{
+				await Save.Write(this.character, this.character.name + ".char");
+			}
+			// In the dungeon, banking happens when you leave after the
+			// boss; the run save (not the .char) tracks progress meanwhile.
+		} else
+		{
+			await Typewriter.Type("\nEnemy has " + this.enemy.hp + " HP left.");
+		}
+	}
+
+	private async LootDrops(): Promise<void>
+	{
+		await Typewriter.Type("\nSearching enemy inventory.\n");
+		if (!this.enemy.fixedLoot)
+		{
+			this.enemy.RandomizeInventory();
+		}
+		for (const item of this.enemy.inventory.items)
+		{
+			this.character.inventory.items.push(item.copy());
+			await Typewriter.Type("Found " + item.name, Style.ITEM);
+		}
+
+		if (this.enemy.inventory.platinum > 0)
+		{
+			this.character.inventory.platinum += this.enemy.inventory.platinum;
+			await Typewriter.Type("Found " + this.enemy.inventory.platinum + " platinum!",
+				Style.CURRENCY);
+		}
+
+		if (this.enemy.inventory.gold > 0)
+		{
+			this.character.inventory.gold += this.enemy.inventory.gold;
+			await Typewriter.Type("Found " + this.enemy.inventory.gold + " gold!", Style.CURRENCY);
+		}
+
+		if (this.enemy.inventory.electrum > 0)
+		{
+			this.character.inventory.electrum += this.enemy.inventory.electrum;
+			await Typewriter.Type("Found " + this.enemy.inventory.electrum + " electrum!",
+				Style.CURRENCY);
+		}
+
+		if (this.enemy.inventory.silver > 0)
+		{
+			this.character.inventory.silver += this.enemy.inventory.silver;
+			await Typewriter.Type("Found " + this.enemy.inventory.silver + " silver!",
+				Style.CURRENCY);
+		}
+
+		if (this.enemy.inventory.copper > 0)
+		{
+			this.character.inventory.copper += this.enemy.inventory.copper;
+			await Typewriter.Type("Found " + this.enemy.inventory.copper + " copper!",
+				Style.CURRENCY);
+		}
+	}
+
+	private UpdateTitleWindow(): void
+	{
+		this.io.setTitle(this.character.name + " HP: " + this.character.health.current + "  "
+			+ this.enemy.name + " HP: " + this.enemy.hp + "\n");
+	}
+}
+
+export namespace Combat
+{
+	export enum Outcome
+	{
+		VICTORY = "VICTORY",
+		DEFEAT = "DEFEAT",
+		FLED = "FLED",
+		INPUT_ENDED = "INPUT_ENDED",
+		/** Talked a town NPC down; combat ends, opinion suffers. */
+		DEFUSED = "DEFUSED",
+	}
+
+	/**
+	 * How a defuse attempt is judged, for town NPC combat. Returns
+	 * true when the NPC stands down. The town owns the DC, opinion
+	 * changes, and dialogue; combat owns the turn. May be async when
+	 * the handler prints.
+	 */
+	export type DefuseHandler =
+		| { attempt(combat: Combat, enemy: Enemy): boolean | Promise<boolean> }
+		| ((combat: Combat, enemy: Enemy) => boolean | Promise<boolean>);
+}
