@@ -50,6 +50,12 @@ public class Character
 	 * characters, but each new character pays again.
 	 */
 	public boolean innRoomAccess = false;
+	/**
+	 * Paid Elior 5 gp for bank access: THIS character may deposit
+	 * and withdraw. The balance itself persists in the town save
+	 * across characters; each new face pays the access fee again.
+	 */
+	public boolean bankAccess = false;
 	/** Where in town this character is standing (TownMap tile id). */
 	public String townTile = "gate";
 	/**
@@ -127,6 +133,7 @@ public class Character
 		copied.deepestFloor = this.deepestFloor;
 		copied.bossesBeaten = this.bossesBeaten;
 		copied.innRoomAccess = this.innRoomAccess;
+		copied.bankAccess = this.bankAccess;
 		copied.townTile = this.townTile;
 		copied.lookedTiles = new java.util.ArrayList<>(this.lookedTiles);
 		copied.visitedTiles = new java.util.ArrayList<>(this.visitedTiles);
@@ -700,27 +707,34 @@ public class Character
 		}
 	}
 
+	/**
+	 * Gender from creation: 1/female, 2/male, 3/non-binary are
+	 * first-class options (the creation prompt lists all three);
+	 * blank rolls random, and any other typed word is kept as-is.
+	 */
 	public void ChooseGender(String name)
 	{
-		if (name.length() < 1)
+		String wanted = name == null ? "" : name.trim().toLowerCase();
+		if (wanted.isEmpty())
 		{
 			int number = Rng.nextInt(100) + 1;
-			if (number < 51)
-			{
-				this.gender = "Female";
-			} else
-			{
-				this.gender = "Male";
-			}
-		} else if (name.toLowerCase().contains("f"))
+			this.gender = number < 51 ? "Female" : "Male";
+		} else if (wanted.equals("1") || wanted.equals("f") || wanted.equals("female")
+				|| wanted.equals("woman") || wanted.equals("girl"))
 		{
 			this.gender = "Female";
-		} else if (name.toLowerCase().contains("m"))
+		} else if (wanted.equals("2") || wanted.equals("m") || wanted.equals("male")
+				|| wanted.equals("man") || wanted.equals("boy"))
 		{
 			this.gender = "Male";
-		} else
+		} else if (wanted.equals("3") || wanted.equals("nb") || wanted.equals("enby")
+				|| wanted.equals("non-binary") || wanted.equals("nonbinary")
+				|| wanted.equals("non binary"))
 		{
 			this.gender = "Non-Binary";
+		} else
+		{
+			this.gender = name.trim();
 		}
 	}
 

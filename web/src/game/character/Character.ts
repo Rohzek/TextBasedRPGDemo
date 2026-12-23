@@ -48,6 +48,8 @@ export class Character
 	 * characters, but each new character pays again.
 	 */
 	public innRoomAccess = false;
+	/** Paid Elior 5 gp: THIS character may use the bank; balance persists across characters. */
+	public bankAccess = false;
 	/** Where in town this character is standing (TownMap tile id). */
 	public townTile = "gate";
 	/**
@@ -132,6 +134,7 @@ export class Character
 		copied.deepestFloor = this.deepestFloor;
 		copied.bossesBeaten = this.bossesBeaten;
 		copied.innRoomAccess = this.innRoomAccess;
+		copied.bankAccess = this.bankAccess;
 		copied.townTile = this.townTile;
 		copied.lookedTiles = [...this.lookedTiles];
 		copied.visitedTiles = [...this.visitedTiles];
@@ -724,27 +727,34 @@ export class Character
 		}
 	}
 
+	/**
+	 * Gender from creation: female, male, and non-binary are
+	 * first-class options (the creation buttons list all three);
+	 * blank rolls random, and any other typed word is kept as-is.
+	 */
 	public ChooseGender(name: string): void
 	{
-		if (name.length < 1)
+		const wanted = (name ?? "").trim().toLowerCase();
+		if (wanted === "")
 		{
 			const number = Rng.nextInt(100) + 1;
-			if (number < 51)
-			{
-				this.gender = "Female";
-			} else
-			{
-				this.gender = "Male";
-			}
-		} else if (name.toLowerCase().includes("f"))
+			this.gender = number < 51 ? "Female" : "Male";
+		} else if (wanted === "1" || wanted === "f" || wanted === "female"
+				|| wanted === "woman" || wanted === "girl")
 		{
 			this.gender = "Female";
-		} else if (name.toLowerCase().includes("m"))
+		} else if (wanted === "2" || wanted === "m" || wanted === "male"
+				|| wanted === "man" || wanted === "boy")
 		{
 			this.gender = "Male";
-		} else
+		} else if (wanted === "3" || wanted === "nb" || wanted === "enby"
+				|| wanted === "non-binary" || wanted === "nonbinary"
+				|| wanted === "non binary")
 		{
 			this.gender = "Non-Binary";
+		} else
+		{
+			this.gender = name.trim();
 		}
 	}
 

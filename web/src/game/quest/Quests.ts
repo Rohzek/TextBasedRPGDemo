@@ -15,7 +15,7 @@ import type { Town } from "../town/Town.js";
  */
 export namespace Quests {
   export type Kind = "SLAY" | "BOSS" | "DEPTH" | "EXPLORE" | "RETRIEVE"
-    | "BRING" | "SELL" | "DEPOSIT" | "LEARN" | "HEAL" | "DONATE" | "GIVE_COIN";
+    | "BRING" | "SELL" | "DEPOSIT" | "LEARN" | "HEAL" | "DONATE" | "GIVE_COIN" | "CAT";
 
   export class Quest {
     id = "";
@@ -32,6 +32,10 @@ export namespace Quests {
     rewardItem: string | null = null;
     opinion = 5;
     acceptedBy = "";
+    /** CAT quests: coat color, hiding tile id, carried home. */
+    catColor = "";
+    catTile = "";
+    catCarried = false;
 
     giverNpc(): TownNpc | null {
       for (const npc of TownNpc.values()) {
@@ -62,6 +66,10 @@ export namespace Quests {
         case "LEARN": return this.progress + "/" + this.goal + " spells learned";
         case "HEAL": return this.progress + "/" + this.goal + " wounded healed";
         case "GIVE_COIN": return this.progress + "/" + this.goal + " coins given";
+        case "CAT":
+          return this.catCarried
+            ? this.target + " in your arms -- return to Mousey"
+            : "find " + this.target + " (" + this.catColor + ")";
       }
     }
 
@@ -108,6 +116,8 @@ export namespace Quests {
   new Template("mousey-heal", TownNpc.MOUSEY, "HEAL", "", 1, 500, "Small Potion of Healing", 8, "Mercy, Delivered", "Heal a wounded adventurer down there, all the way back to standing."),
   new Template("mousey-donate", TownNpc.MOUSEY, "DONATE", "", 500, 300, null, 5, "The Donation Box", "Donate 5 gp at the church. It patches people you will never meet."),
   new Template("mousey-slay", TownNpc.MOUSEY, "SLAY", "Gnoll", 2, 700, null, 6, "Gnolls at the Door", "Gnolls have been testing the stairs. The graveyard is full enough."),
+  // The lost-cat poster, made real: name/coat/hiding place rolled per posting.
+  new Template("mousey-cat", TownNpc.MOUSEY, "CAT", "", 1, 500, null, 7, "Lost: One Cat", "Answers to nothing. Bring them home to Mousey."),
   new Template("lamp-wine", TownNpc.LAMP, "BRING", "Bottle of Cheap Wine", 1, 300, null, 6, "A Bottle for Lamp", "One bottle of the cheap stuff. Rose stocks it. For morale. Mine."),
   new Template("lamp-coins", TownNpc.LAMP, "GIVE_COIN", "", 3, 200, null, 5, "Three Coins for a Song", "Three coins, three verses. That is the whole contract."),
   new Template("lamp-string", TownNpc.LAMP, "RETRIEVE", "Lute String", 1, 500, null, 7, "The Lost String", "Lost a lute string down there years ago. It still hums, probably."),
@@ -217,6 +227,9 @@ export namespace Quests {
       + Math.min(300, town.townBossesBeaten * 100);
     quest.rewardItem = chosen.rewardItem;
     quest.opinion = chosen.opinion;
+    if (quest.kind === "CAT") {
+      dressCatQuest(quest, town);
+    }
     return quest;
   }
 
@@ -284,7 +297,11 @@ export namespace Quests {
     quest.progress = 0;
     quest.baseline = character.knownSpells.length;
     if (quest.kind === "DEPOSIT") {
-      quest.goal = Math.max(quest.goal, town.bankBalance.totalCopper() + 1000);
+      quest.goal = Math.max(quest.goal, (character.bankAccess ? town.bankBalance.totalCopper() : 0) + 1000);
+    }
+    if (quest.kind === "CAT") {
+      quest.catTile = catHidingTile(quest);
+      quest.catCarried = false;
     }
     if (quest.kind === "DEPTH" && character.deepestFloor >= quest.goal) {
       quest.goal = character.deepestFloor + 1;
@@ -321,6 +338,8 @@ export namespace Quests {
     quest.acceptedBy = "";
     quest.progress = 0;
     quest.baseline = 0;
+    quest.catTile = "";
+    quest.catCarried = false;
     const giver = quest.giverNpc();
     if (giver != null && town.alive(giver)
       && town.questBoard.length < BOARD_MAX
@@ -413,6 +432,10 @@ export namespace Quests {
         + "\" in a careful hand. " + quest.giver
         + " would have wanted it honored, " + characterName + ".";
     }
+    if (quest.kind === "CAT") {
+      return "\"" + quest.target + "! Oh, you found them, " + characterName
+        + ". Look at that purr. The church is whole again.\"";
+    }
     switch (quest.giver) {
       case "Rose":
         return "\"Done, " + characterName + "? Done. Coin where coin is due -- "
@@ -483,7 +506,7 @@ export namespace Quests {
         case "BRING": case "RETRIEVE":
           counted = countInPack(character, quest.target); break;
         case "DEPOSIT":
-          counted = town.bankBalance.totalCopper(); break;
+          counted = character.bankAccess ? town.bankBalance.totalCopper() : 0; break;
         case "LEARN":
           counted = Math.max(0, character.knownSpells.length - quest.baseline);
           break;
@@ -594,4 +617,107 @@ export namespace Quests {
     town.adjustOpinion(TownNpc.LAMP, delta);
     return delta;
   }
+
+  // ------------------------------------------------------------------
+  // The missing cat (the poster's cat, made real)
+  // ------------------------------------------------------------------
+
+  const CAT_NAMES = ["Biscuit", "Miso", "Pepper", "Waffles",
+    "Nimbus", "Pickle", "Sable", "Mochi"];
+  const CAT_COLORS = ["orange tabby", "grey", "black",
+    "calico", "cream", "tuxedo", "ginger-and-white", "smoke-grey"];
+  const CAT_TILES = ["alley", "market", "well", "square",
+    "north-street", "south-street", "graveyard"];
+
+  function dressCatQuest(quest: Quest, town: Town): void {
+    const random = new Lcg(hash32(town.name + "|cat|" + quest.id));
+    quest.target = CAT_NAMES[random.nextInt(CAT_NAMES.length)];
+    quest.catColor = CAT_COLORS[random.nextInt(CAT_COLORS.length)];
+    quest.title = "Lost: " + quest.target + " the Cat";
+    quest.blurb = quest.target + ", a " + quest.catColor
+      + " church cat, slipped out and answers to nothing. "
+      + "Coax them gently ('coax cat' where you find them) "
+      + "and carry them home to Mousey.";
+  }
+
+  function catHidingTile(quest: Quest): string {
+    const random = new Lcg(hash32("cat-tile|" + quest.id));
+    return CAT_TILES[random.nextInt(CAT_TILES.length)];
+  }
+
+  export function catQuest(town: Town, character: Character): Quest | null {
+    for (const quest of town.activeQuests) {
+      if (quest.kind === "CAT" && quest.acceptedBy === character.name) {
+        return quest;
+      }
+    }
+    return null;
+  }
+
+  export function catHere(town: Town, character: Character,
+    tileId: string): boolean {
+    const quest = catQuest(town, character);
+    return quest != null && !quest.catCarried && quest.catTile === tileId;
+  }
+
+  export function catLine(town: Town, character: Character,
+    tileId: string): string | null {
+    const quest = catQuest(town, character);
+    if (quest == null) {
+      return null;
+    }
+    if (quest.catCarried) {
+      return quest.target + " the " + quest.catColor
+        + " cat rides in your arms, purring like a small engine. "
+        + "Mousey is waiting at the church.";
+    }
+    if (quest.catTile === tileId) {
+      return "A " + quest.catColor + " cat watches you from the shadows -- "
+        + quest.target + ", surely. ('coax cat' to win them over.)";
+    }
+    return null;
+  }
+
+  export function coaxCat(town: Town, character: Character,
+    tileId: string, roll: number): string {
+    const quest = catQuest(town, character);
+    if (quest == null) {
+      return "No missing cat is yours to find. The board at the gate posts work.";
+    }
+    if (quest.catCarried) {
+      return quest.target + " is already in your arms, purring. "
+        + "Carry them home to Mousey at the church.";
+    }
+    if (quest.catTile !== tileId) {
+      return "No sign of " + quest.target + " here. Cats keep their own hours; "
+        + "check the quiet corners -- alley, market, well, rooftops.";
+    }
+    const bonus = Math.max(character.stats.core.GetCharismaMod(),
+      character.stats.core.GetWisdomMod());
+    const total = roll + bonus;
+    if (total >= 10) {
+      quest.catCarried = true;
+      quest.progress = 1;
+      return "You crouch, look away, and let " + quest.target
+        + " decide. A headbutt. A purr. (coax " + total + " vs DC 10) "
+        + quest.target + " settles into your arms like they pay rent there. "
+        + "Carry them home to Mousey at the church. (Quest complete: \""
+        + quest.title + "\" -- turn in to Mousey.)";
+    }
+    if (total <= 5) {
+      const random = new Lcg(hash32("cat-flee|" + quest.id + "|" + roll + "|"
+        + town.questSerial));
+      let next = quest.catTile;
+      while (next === quest.catTile) {
+        next = CAT_TILES[random.nextInt(CAT_TILES.length)];
+      }
+      quest.catTile = next;
+      return quest.target + " considers you, unimpressed, and slips away "
+        + "over the rooftops. (coax " + total + " vs DC 10) "
+        + "They will surface in another quiet corner.";
+    }
+    return quest.target + " watches your hand like it owes them money. "
+      + "(coax " + total + " vs DC 10) Not yet. Try again, slower.";
+  }
+
 }

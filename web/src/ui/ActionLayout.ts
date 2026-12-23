@@ -955,7 +955,7 @@ export function planActions(input: PlanInput): ActionPlan {
 		// The top-bar quests button owns the quest popup/log; a
 		// duplicate strip button would shift its neighbours.
 		"quests",
-		// Core talk already submits/pops up Skye when she is a
+		// Core talk already submits/pops up Skye when they are a
 		// context choice; keep the strip copy only as a fallback.
 		...(choices.talk.some(
 			(c) => c.command.trim().toLowerCase() === "talk to skye")

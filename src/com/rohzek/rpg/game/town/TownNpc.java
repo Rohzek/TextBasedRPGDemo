@@ -46,31 +46,31 @@ import com.rohzek.rpg.game.npc.NpcSheet;
  */
 public enum TownNpc
 {
-	ROSE("Rose", "the Merchant", "Half-Elf", "Rogue", 5, 42, 250, "Shortsword+1",
+	ROSE("Rose", "the Merchant", "she", "her", "her", "herself", "Half-Elf", "Rogue", 5, 42, 250, "Shortsword+1",
 			new String[] { "Studded Leather Breastplate", "Studded Leather Greaves",
 					"Studded Leather Boots" },
 			null, new String[] { "Small Potion of Healing" },
 			new int[] { 12, 17, 13, 14, 15, 16 }, 14,
 			"Rose keeps the only shop for miles and prices like she knows it. "
 					+ "Her stock is finite, her memory is not."),
-	ELIOR("Elior", "the Banker", "Dwarf", "Fighter", 6, 52, 300, "Mace+1",
+	ELIOR("Elior", "the Banker", "he", "him", "his", "himself", "Dwarf", "Fighter", 6, 52, 300, "Mace+1",
 			new String[] { "Iron Breastplate", "Iron Greaves" }, "Leather Heater Shield",
 			new String[] { "Potion of Healing" },
 			new int[] { 16, 11, 17, 15, 14, 12 }, 13,
 			"Elior counts coins the way other people breathe. The vault behind "
 					+ "him holds whatever the town has trusted him with."),
-	ERIKA("Erika", "the Innkeeper", "Human", "Paladin", 5, 44, 300, "Longsword+1",
+	ERIKA("Erika", "the Innkeeper", "she", "her", "her", "herself", "Human", "Paladin", 5, 44, 300, "Longsword+1",
 			new String[] { "Iron Breastplate", "Iron Greaves" }, "Leather Kite Shield",
 			new String[] { "Holy Symbol", "Potion of Healing" },
 			new int[] { 16, 11, 15, 11, 14, 16 }, 12,
 			"Erika runs the inn, remembers every guest, and keeps an oath the "
 					+ "way other people keep a ledger. The holy symbol is not decoration."),
-	ALI("Ali", "the Spell Merchant", "Elf", "Wizard", 6, 32, 350, "Quarterstaff",
+	ALI("Ali", "the Spell Merchant", "she", "her", "her", "herself", "Elf", "Wizard", 6, 32, 350, "Quarterstaff",
 			new String[] {}, null, new String[] { "Spellbook", "Potion of Healing" },
 			new int[] { 8, 14, 12, 18, 13, 12 }, 13,
 			"Ali sells spells the way Rose sells swords: finite scrolls, exact prices, "
-					+ "and opinions about your handwriting."),
-	MOUSEY("Mousey", "the Cleric", "Halfling", "Cleric", 5, 38, 300, "Mace+1",
+					+ "and she has opinions about your handwriting."),
+	MOUSEY("Mousey", "the Cleric", "she", "her", "her", "herself", "Halfling", "Cleric", 5, 38, 300, "Mace+1",
 			new String[] { "Studded Leather Breastplate", "Leather Greaves" },
 			"Leather Heater Shield", new String[] { "Holy Symbol", "Potion of Healing" },
 			new int[] { 12, 12, 14, 11, 17, 15 }, 12,
@@ -79,7 +79,7 @@ public enum TownNpc
 	// Lamp has no building: he wanders the town (see Town.wanderLamp).
 	// A Bard 2 fallen on hard times -- dangerous-ish to a fresh
 	// character, a shameful errand for a mid-level one.
-	LAMP("Lamp", "the Drunk", "Human", "Bard", 2, 18, 50, "Dagger",
+	LAMP("Lamp", "the Drunk", "he", "him", "his", "himself", "Human", "Bard", 2, 18, 50, "Dagger",
 			new String[] { "Leather Boots" }, null,
 			new String[] { "Cracked Lute", "Bottle of Cheap Wine" },
 			new int[] { 11, 13, 12, 10, 9, 15 }, 9,
@@ -91,7 +91,7 @@ public enum TownNpc
 	// dungeon entrance room, where returning to them never ends the
 	// run. They recover what dead characters carried and sell it
 	// back to whoever comes next. They/them, always.
-	SKYE("Skye", "the Recovery Broker", "Half-Elf", "Ranger", 5, 40, 300, "Scimitar",
+	SKYE("Skye", "the Recovery Broker", "they", "them", "their", "themselves", "Half-Elf", "Ranger", 5, 40, 300, "Scimitar",
 			new String[] { "Studded Leather Breastplate", "Studded Leather Greaves",
 					"Studded Leather Boots" },
 			"Leather Buckler", new String[] { "Ledger of the Fallen", "Small Potion of Healing" },
@@ -102,6 +102,11 @@ public enum TownNpc
 
 	public final String name;
 	public final String title;
+	/** Canonical pronouns: Rose/Ali/Erika/Mousey she/her, Elior/Lamp he/him, Skye they/them. */
+	public final String subjectPronoun;
+	public final String objectPronoun;
+	public final String possessivePronoun;
+	public final String reflexivePronoun;
 	public final String race;
 	public final String characterClass;
 	public final int level;
@@ -120,12 +125,18 @@ public enum TownNpc
 	public final int stealDc;
 	public final String blurb;
 
-	TownNpc(String name, String title, String race, String characterClass, int level, int maxHp,
+	TownNpc(String name, String title, String subjectPronoun, String objectPronoun,
+			String possessivePronoun, String reflexivePronoun, String race,
+			String characterClass, int level, int maxHp,
 			int xp, String weaponName, String[] armorNames, String shieldName,
 			String[] carriedNames, int[] stats, int stealDc, String blurb)
 	{
 		this.name = name;
 		this.title = title;
+		this.subjectPronoun = subjectPronoun;
+		this.objectPronoun = objectPronoun;
+		this.possessivePronoun = possessivePronoun;
+		this.reflexivePronoun = reflexivePronoun;
 		this.race = race;
 		this.characterClass = characterClass;
 		this.level = level;
@@ -148,12 +159,7 @@ public enum TownNpc
 	/** Pronouns, for sheets and dialogue. Skye is they/them, always. */
 	public String pronouns()
 	{
-		return switch (this)
-		{
-		case ROSE, ERIKA, MOUSEY -> "she/her";
-		case ELIOR, ALI, LAMP -> "he/him";
-		case SKYE -> "they/them";
-		};
+		return subjectPronoun + "/" + objectPronoun;
 	}
 
 	/** 5e alignment. Erika is Lawful Good -- a paladin whose oath holds. */

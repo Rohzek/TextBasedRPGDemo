@@ -54,7 +54,7 @@ public final class Quests
 	public enum Kind
 	{
 		SLAY, BOSS, DEPTH, EXPLORE, RETRIEVE, BRING, SELL, DEPOSIT, LEARN, HEAL, DONATE,
-		GIVE_COIN
+		GIVE_COIN, CAT
 	}
 
 	/** One posting / active quest. Plain fields; town.json mirrors them. */
@@ -77,6 +77,10 @@ public final class Quests
 		public int opinion = 5;
 		/** Character who accepted it; "" while it is only posted. */
 		public String acceptedBy = "";
+		/** CAT quests: coat color, hiding tile id, carried home. */
+		public String catColor = "";
+		public String catTile = "";
+		public boolean catCarried = false;
 
 		public Quest copy()
 		{
@@ -95,6 +99,9 @@ public final class Quests
 			quest.rewardItem = this.rewardItem;
 			quest.opinion = this.opinion;
 			quest.acceptedBy = this.acceptedBy;
+			quest.catColor = this.catColor;
+			quest.catTile = this.catTile;
+			quest.catCarried = this.catCarried;
 			return quest;
 		}
 
@@ -130,6 +137,9 @@ public final class Quests
 			case LEARN -> this.progress + "/" + this.goal + " spells learned";
 			case HEAL -> this.progress + "/" + this.goal + " wounded healed";
 			case GIVE_COIN -> this.progress + "/" + this.goal + " coins given";
+			case CAT -> this.catCarried
+					? this.target + " in your arms -- return to Mousey"
+					: "find " + this.target + " (" + this.catColor + ")";
 			};
 		}
 
@@ -204,6 +214,11 @@ public final class Quests
 			new Template("mousey-slay", TownNpc.MOUSEY, Kind.SLAY, "Gnoll", 2, 700, null, 6,
 					"Gnolls at the Door",
 					"Gnolls have been testing the stairs. The graveyard is full enough."),
+			// The lost-cat poster, made real: name/coat/hiding place
+			// are rolled per posting (see dressCatQuest).
+			new Template("mousey-cat", TownNpc.MOUSEY, Kind.CAT, "", 1, 500, null, 7,
+					"Lost: One Cat",
+					"Answers to nothing. Bring them home to Mousey."),
 			new Template("lamp-wine", TownNpc.LAMP, Kind.BRING, "Bottle of Cheap Wine", 1, 300,
 					null, 6, "A Bottle for Lamp",
 					"One bottle of the cheap stuff. Rose stocks it. For morale. Mine."),
@@ -350,6 +365,10 @@ public final class Quests
 				+ Math.min(300, town.townBossesBeaten * 100);
 		quest.rewardItem = chosen.rewardItem();
 		quest.opinion = chosen.opinion();
+		if (quest.kind == Kind.CAT)
+		{
+			dressCatQuest(quest, town);
+		}
 		return quest;
 	}
 
@@ -466,7 +485,13 @@ public final class Quests
 		if (quest.kind == Kind.DEPOSIT)
 		{
 			// The larger ask: 20 gp held, or 10 gp more than now.
-			quest.goal = Math.max(quest.goal, town.bankBalance.totalCopper() + 1000);
+			quest.goal = Math.max(quest.goal,
+					(character.bankAccess ? town.bankBalance.totalCopper() : 0) + 1000);
+		}
+		if (quest.kind == Kind.CAT)
+		{
+			quest.catTile = catHidingTile(quest);
+			quest.catCarried = false;
 		}
 		if (quest.kind == Kind.DEPTH && character.deepestFloor >= quest.goal)
 		{
@@ -508,6 +533,8 @@ public final class Quests
 		quest.acceptedBy = "";
 		quest.progress = 0;
 		quest.baseline = 0;
+		quest.catTile = "";
+		quest.catCarried = false;
 		if (quest.giverNpc() != null && town.alive(quest.giverNpc())
 				&& town.questBoard.size() < BOARD_MAX
 				&& !templateInUse(town, quest.template))
@@ -623,6 +650,11 @@ public final class Quests
 			return "The board pays out for \"" + quest.title + "\" in a careful hand. "
 					+ quest.giver + " would have wanted it honored, " + characterName + ".";
 		}
+		if (quest.kind == Kind.CAT)
+		{
+			return "\"" + quest.target + "! Oh, you found them, " + characterName
+					+ ". Look at that purr. The church is whole again.\"";
+		}
 		return switch (quest.giver)
 		{
 		case "Rose" -> "\"Done, " + characterName + "? Done. Coin where coin is due -- "
@@ -705,7 +737,7 @@ public final class Quests
 			int counted = switch (quest.kind)
 			{
 			case BRING, RETRIEVE -> countInPack(character, quest.target);
-			case DEPOSIT -> town.bankBalance.totalCopper();
+			case DEPOSIT -> character.bankAccess ? town.bankBalance.totalCopper() : 0;
 			case LEARN -> Math.max(0, character.knownSpells.size() - quest.baseline);
 			case DEPTH -> Math.max(quest.progress, character.deepestFloor);
 			default -> quest.progress;
@@ -832,6 +864,134 @@ public final class Quests
 				chosen.lootItems.add(quest.target);
 			}
 		}
+	}
+
+
+	// ------------------------------------------------------------------
+	// The missing cat (the poster's cat, made real)
+	// ------------------------------------------------------------------
+
+	/** Repeatable variants: a new name and coat on every posting. */
+	private static final String[] CAT_NAMES = { "Biscuit", "Miso", "Pepper", "Waffles",
+			"Nimbus", "Pickle", "Sable", "Mochi" };
+	private static final String[] CAT_COLORS = { "orange tabby", "grey", "black",
+			"calico", "cream", "tuxedo", "ginger-and-white", "smoke-grey" };
+	/** Rooftops and quiet corners; never the church (home) or gate. */
+	private static final String[] CAT_TILES = { "alley", "market", "well", "square",
+			"north-street", "south-street", "graveyard" };
+
+	private static void dressCatQuest(Quest quest, Town town)
+	{
+		Lcg random = new Lcg(hash32(town.name + "|cat|" + quest.id));
+		quest.target = CAT_NAMES[random.nextInt(CAT_NAMES.length)];
+		quest.catColor = CAT_COLORS[random.nextInt(CAT_COLORS.length)];
+		quest.title = "Lost: " + quest.target + " the Cat";
+		quest.blurb = quest.target + ", a " + quest.catColor
+				+ " church cat, slipped out and answers to nothing. "
+				+ "Coax them gently ('coax cat' where you find them) "
+				+ "and carry them home to Mousey.";
+	}
+
+	/** Where the cat hides once accepted (seeded by quest id). */
+	private static String catHidingTile(Quest quest)
+	{
+		Lcg random = new Lcg(hash32("cat-tile|" + quest.id));
+		return CAT_TILES[random.nextInt(CAT_TILES.length)];
+	}
+
+	/** The active cat quest this character is on, or null. */
+	public static Quest catQuest(Town town, Character character)
+	{
+		for (Quest quest : town.activeQuests)
+		{
+			if (quest.kind == Kind.CAT && quest.acceptedBy.equals(character.name))
+			{
+				return quest;
+			}
+		}
+		return null;
+	}
+
+	/** Is the missing cat on this tile, waiting to be coaxed? */
+	public static boolean catHere(Town town, Character character, String tileId)
+	{
+		Quest quest = catQuest(town, character);
+		return quest != null && !quest.catCarried && quest.catTile.equals(tileId);
+	}
+
+	/** Tile presence line, or the purring passenger. */
+	public static String catLine(Town town, Character character, String tileId)
+	{
+		Quest quest = catQuest(town, character);
+		if (quest == null)
+		{
+			return null;
+		}
+		if (quest.catCarried)
+		{
+			return quest.target + " the " + quest.catColor
+					+ " cat rides in your arms, purring like a small engine. "
+					+ "Mousey is waiting at the church.";
+		}
+		if (quest.catTile.equals(tileId))
+		{
+			return "A " + quest.catColor + " cat watches you from the shadows -- "
+					+ quest.target + ", surely. ('coax cat' to win them over.)";
+		}
+		return null;
+	}
+
+	/**
+	 * Coax the cat: gentle hands win. Roll is d20 + the better of
+	 * Charisma/Wisdom modifier vs DC 10; a bad miss (by 5+) sends
+	 * the cat slipping to another corner of town.
+	 */
+	public static String coaxCat(Town town, Character character, String tileId, int roll)
+	{
+		Quest quest = catQuest(town, character);
+		if (quest == null)
+		{
+			return "No missing cat is yours to find. The board at the gate posts work.";
+		}
+		if (quest.catCarried)
+		{
+			return quest.target + " is already in your arms, purring. "
+					+ "Carry them home to Mousey at the church.";
+		}
+		if (!quest.catTile.equals(tileId))
+		{
+			return "No sign of " + quest.target + " here. Cats keep their own hours; "
+					+ "check the quiet corners -- alley, market, well, rooftops.";
+		}
+		int bonus = Math.max(character.stats.core.GetCharismaMod(),
+				character.stats.core.GetWisdomMod());
+		int total = roll + bonus;
+		if (total >= 10)
+		{
+			quest.catCarried = true;
+			quest.progress = 1;
+			return "You crouch, look away, and let " + quest.target
+					+ " decide. A headbutt. A purr. (coax " + total + " vs DC 10) "
+					+ quest.target + " settles into your arms like they pay rent there. "
+					+ "Carry them home to Mousey at the church. (Quest complete: \""
+					+ quest.title + "\" -- turn in to Mousey.)";
+		}
+		if (total <= 5)
+		{
+			Lcg random = new Lcg(hash32("cat-flee|" + quest.id + "|" + roll + "|"
+					+ town.questSerial));
+			String next = quest.catTile;
+			while (next.equals(quest.catTile))
+			{
+				next = CAT_TILES[random.nextInt(CAT_TILES.length)];
+			}
+			quest.catTile = next;
+			return quest.target + " considers you, unimpressed, and slips away "
+					+ "over the rooftops. (coax " + total + " vs DC 10) "
+					+ "They will surface in another quiet corner.";
+		}
+		return quest.target + " watches your hand like it owes them money. "
+				+ "(coax " + total + " vs DC 10) Not yet. Try again, slower.";
 	}
 
 	// ------------------------------------------------------------------

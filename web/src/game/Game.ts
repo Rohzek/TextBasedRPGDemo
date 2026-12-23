@@ -167,17 +167,19 @@ export class Game {
 			choices.push({ kind: "npc", label: TownNpc.SKYE.fullName(),
 				command: "talk to skye",
 				detail: Town.opinionLabel(this.town().opinion(TownNpc.SKYE)) });
-			for (const name of this.town().skyeStock) {
+			for (const [name, count] of this.town().skyeStockGrouped()) {
 				const item = Items.byName(name);
 				if (item != null) {
-					const price = this.town().skyePriceCopper(item);
+					const price = this.town().skyeEffectivePriceCopper(item);
 					const afford =
 						this.character.inventory.coins().totalCopper() >= price;
-					choices.push({ kind: "buyback", label: item.name,
+					const sources = this.town().skyeStockSourcesFor(item.name);
+					choices.push({ kind: "buyback",
+						label: item.name + (count > 1 ? " x" + count : ""),
 						command: "buy " + item.name.toLowerCase(),
-						detail: Money.describeCopper(price)
-							+ (this.town().skyeStockFrom === "" ? ""
-								: " -- recovered from " + this.town().skyeStockFrom),
+						detail: (price === 0 ? "FREE" : Money.describeCopper(price) + " each")
+							+ (sources.length === 0 ? ""
+								: " -- recovered from " + sources.join(", ")),
 						disabled: !afford,
 						disabledReason: afford ? undefined : "can't afford it" });
 				}
@@ -204,6 +206,12 @@ export class Game {
 					command: "turn in " + quest.title.toLowerCase(),
 					detail: "to " + quest.giver });
 			}
+		}
+		if (Quests.catHere(this.town(), this.character, tile.id)) {
+			const catQuest = Quests.catQuest(this.town(), this.character)!;
+			choices.push({ kind: "quest",
+				label: "Coax " + catQuest.target + " the cat", command: "coax cat",
+				detail: catQuest.catColor + ", answers to nothing" });
 		}
 		choices.push({ kind: "quest", label: "Quest log", command: "quests",
 			detail: this.town().activeQuests.length + " active" });
@@ -1027,12 +1035,15 @@ export class Game {
 		{
 			await Typewriter.Type("Skye the Recovery Broker keeps a blanket stall by the stairs"
 					+ (this.town().skyeStock.length === 0 ? " -- bare just now."
-							: this.town().skyeStockFrom === ""
-									? " -- one lesser potion on it, priced like they mean it."
-									: " -- " + this.town().skyeStockFrom
-											+ "'s recovered gear, priced at a markup.")
+							: " -- " + this.town().skyeStock.length
+								+ " recovered item(s) on it, priced at a markup.")
 					+ " Opinion of you: " + Town.opinionLabel(this.town().opinion(TownNpc.SKYE))
 					+ ". ('buyback' to browse, 'talk to Skye' to talk.)", Style.NPC);
+		}
+		const catLine = Quests.catLine(this.town(), this.character, tile.id);
+		if (catLine != null)
+		{
+			await Typewriter.Type(catLine, Style.NPC);
 		}
 		let pool: Town.LootPool | null = (this.town().lootPools.get(tile.id) ?? null);
 		if (pool !== null && !pool.isEmpty())
@@ -1088,7 +1099,7 @@ export class Game {
 		if (tile.npc === TownNpc.ELIOR && this.town().alive(TownNpc.ELIOR))
 		{
 			actions.push("bank");
-			if (!this.town().bankAccountOpen)
+			if (!this.character.bankAccess)
 			{
 				actions.push("open account");
 			} else
@@ -1151,6 +1162,10 @@ export class Game {
 				|| this.town().skyeHere(tile.id))
 		{
 			actions.push("tip");
+		}
+		if (Quests.catHere(this.town(), this.character, tile.id))
+		{
+			actions.push("coax cat");
 		}
 		actions.push("quests");
 		let actionPool: Town.LootPool | null = (this.town().lootPools.get(tile.id) ?? null);
@@ -1488,11 +1503,8 @@ export class Game {
 				targets.push(new Examine.Target("blanket", ["stall", "buyback"],
 						this.town().skyeStock.length === 0
 								? "Skye's blanket, bare just now. A new run restocks their one potion."
-								: "On Skye's blanket: " + this.town().skyeStock.join(", ")
-										+ (this.town().skyeStockFrom === ""
-												? ". One potion, finite as everything here."
-												: ". Recovered from " + this.town().skyeStockFrom
-														+ ", at a markup. 'buyback' to browse.")));
+								: "On Skye's blanket: " + this.town().skyeStockSummary()
+									+ ". Finite as everything here; 'buyback' to browse."));
 			}
 			targets.push(new Examine.Target("sign", ["welcome sign"],
 					"WELCOME TO " + this.town().name + ". Underneath, smaller: MIND THE STAIRS."));
@@ -1632,6 +1644,12 @@ export class Game {
 		{
 			this.greetedCharacter = this.character.name;
 			this.knownFace = this.town().noteCharacterSeen(this.character.name);
+			if (this.knownFace && this.town().bankAccountOpen
+					&& !this.character.bankAccess)
+			{
+				// Migration: known faces keep once-ever access.
+				this.character.bankAccess = true;
+			}
 			if (!this.knownFace && this.character.isFallenPaladin()
 					&& this.town().alive(TownNpc.ERIKA))
 			{
@@ -2377,6 +2395,15 @@ export class Game {
 	 */
 	private async handleQuestCommand(choice: string,
 			tile: TownMap.Tile): Promise<boolean> {
+		if (choice === "coax" || choice === "coax cat"
+				|| choice === "call cat" || choice === "pick up cat"
+				|| choice === "carry cat" || choice.startsWith("coax "))
+		{
+			await Typewriter.Type(Quests.coaxCat(this.town(), this.character,
+					tile.id, Rng.roll("d20")), Style.NPC);
+			this.town().save();
+			return true;
+		}
 		if (choice === "quests" || choice === "journal"
 				|| choice === "quest log" || choice === "quest")
 		{
@@ -2456,8 +2483,9 @@ export class Game {
 					Style.NPC);
 			return;
 		}
+		// Numbered as the grouped blanket listing shows them.
 		let stock: Item[] = [];
-		for (const name of this.town().skyeStock)
+		for (const name of this.town().skyeStockGrouped().keys())
 		{
 			let item: Item | null = Items.byName(name);
 			if (item !== null)
@@ -2522,18 +2550,26 @@ export class Game {
 						+ ". The rest restocks the sad way.\"", Style.WARNING);
 			} else
 			{
-				await Typewriter.TypeInstant(this.town().skyeStockFrom === ""
-						? "On the blanket (one potion, finite):"
-						: "Recovered from " + this.town().skyeStockFrom
-								+ ", at a markup (150% of value, opinion-adjusted):",
-						Style.TITLE);
-				for (let i = 0; i < this.town().skyeStock.length; i++)
+				if (this.town().skyeFreeCount() > 0)
 				{
-					let item: Item | null = Items.byName(this.town().skyeStock[i]);
+					await Typewriter.TypeInstant(this.town().skyeGenerosityLine(), Style.NPC);
+				}
+				await Typewriter.TypeInstant("On the blanket, at a markup "
+						+ "(150% of value, opinion-adjusted; price is each):",
+						Style.TITLE);
+				let listing = 0;
+				for (const [name, count] of this.town().skyeStockGrouped())
+				{
+					let item: Item | null = Items.byName(name);
 					if (item !== null)
 					{
-						await Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name + " -- "
-								+ Money.describeCopper(this.town().skyePriceCopper(item)),
+						listing++;
+						const sources = this.town().skyeStockSourcesFor(item.name);
+						await Typewriter.TypeInstant("  " + listing + ". " + item.name
+								+ (count > 1 ? " x" + count : "") + " -- "
+								+ (this.town().skyeEffectivePriceCopper(item) === 0 ? "FREE" : Money.describeCopper(this.town().skyePriceCopper(item)) + " each")
+								+ (sources.length === 0 ? ""
+									: " (from " + sources.join(", ") + ")"),
 								Style.PRICE);
 					}
 				}
@@ -2542,17 +2578,18 @@ export class Game {
 			this.setActions(["talk", "quests", "leave"]);
 			let buyItems: ClickableItem[] = [];
 			let purseCopper: number = this.character.inventory.coins().totalCopper();
-			for (const name of this.town().skyeStock)
+			for (const [name, count] of this.town().skyeStockGrouped())
 			{
 				let item: Item | null = Items.byName(name);
 				if (item !== null)
 				{
-					let price: number = this.town().skyePriceCopper(item);
+					let price: number = this.town().skyeEffectivePriceCopper(item);
+					const sources = this.town().skyeStockSourcesFor(item.name);
 					buyItems.push({
-						label: "Buy " + item.name,
-						detail: Money.describeCopper(price)
-							+ (this.town().skyeStockFrom === "" ? ""
-								: " -- recovered from " + this.town().skyeStockFrom),
+						label: "Buy " + item.name + (count > 1 ? " x" + count : ""),
+						detail: (price === 0 ? "FREE" : Money.describeCopper(price) + " each")
+							+ (sources.length === 0 ? ""
+								: " -- recovered from " + sources.join(", ")),
 						command: "buy " + item.name.toLowerCase(),
 						disabled: purseCopper < price,
 						disabledReason: purseCopper < price ? "can't afford it" : undefined,
@@ -2717,7 +2754,7 @@ export class Game {
 			await Typewriter.TypeInstant(line, Style.ITEM);
 		}
 		await Typewriter.Type("- Lost: one cat. Answers to nothing. -- the alley");
-		await Typewriter.Type("- Bank accounts outlive account holders. Five gold, once. -- E.");
+		await Typewriter.Type("- Bank balances outlive account holders. Access is five gold a face. -- E.");
 		if (this.town().deaths > 0)
 		{
 			await Typewriter.Type("- In memory of " + this.town().lastDeathName + ". "
@@ -3641,6 +3678,7 @@ export class Game {
 		case TownNpc.SKYE:
 			pool.items.push(...this.town().skyeStock);
 			this.town().skyeStock.length = 0;
+			this.town().skyeStockSources.length = 0;
 			this.town().skyeStockFrom = "";
 			pool.coins.addAll(this.town().skyeTill);
 			this.town().skyeTill.clear();
@@ -3964,25 +4002,29 @@ export class Game {
 			}
 			await Typewriter.TypeInstant("\nYour purse: " + Money.describePurse(this.character.inventory),
 					Style.CURRENCY);
-			if (this.town().bankAccountOpen)
+			if (this.character.bankAccess)
 			{
 				await Typewriter.TypeInstant("Account balance: " + this.town().bankBalance.describe()
 						+ " (" + this.town().bankBalance.describeWeight() + ")", Style.CURRENCY);
 			} else
 			{
-				await Typewriter.TypeInstant("No account. Opening one costs "
+				await Typewriter.TypeInstant((this.town().bankAccountOpen
+						? "The vault holds what earlier faces stored, "
+								+ this.character.name + ". Access for a new face costs "
+						: "No account yet. Opening one costs ")
 						+ Money.describeCopper(this.town().feeCopper(TownNpc.ELIOR,
 								Town.BANK_ACCOUNT_FEE_COPPER))
-						+ ", once, ever -- it outlives characters.", Style.PRICE);
+						+ " -- per character, like Erika's room. "
+						+ "The balance itself outlives characters.", Style.PRICE);
 			}
-			await this.printActionOptions(this.town().bankAccountOpen
+			await this.printActionOptions(this.character.bankAccess
 					? "[deposit <coins|all> / withdraw <coins|all> / convert all / "
 						+ "convert <coins> to <unit> / talk / leave]"
 					: "[open account / convert all / convert <coins> to <unit> / "
 						+ "talk / leave]");
 			// Re-set every loop: buttons must survive every bank
 			// action (open/deposit/withdraw/convert/talk/invalid).
-			this.setActions(this.town().bankAccountOpen
+			this.setActions(this.character.bankAccess
 				? ["deposit all", "withdraw all", "convert all", "talk", "leave"]
 				: ["open account", "convert all", "talk", "leave"]);
 			this.setClickable("", null);
@@ -4044,10 +4086,10 @@ export class Game {
 	}
 
 	private async openBankAccount(): Promise<void> {
-		if (this.town().bankAccountOpen)
+		if (this.character.bankAccess)
 		{
-			await Typewriter.Type("\"The account is already open, " + this.character.name
-					+ ". It was paid for once. Once is the whole point.\"", Style.NPC);
+			await Typewriter.Type("\"You already have access, " + this.character.name
+					+ ". Your fee is paid; the balance is yours to use.\"", Style.NPC);
 			return;
 		}
 		let fee: number = this.town().feeCopper(TownNpc.ELIOR, Town.BANK_ACCOUNT_FEE_COPPER);
@@ -4061,18 +4103,20 @@ export class Game {
 			return;
 		}
 		this.character.inventory.setCoins(purse);
+		this.character.bankAccess = true;
 		this.town().bankAccountOpen = true;
-		await Typewriter.Type("Account opened for " + Money.describeCopper(fee) + ". "
+		await Typewriter.Type("Bank access granted for " + Money.describeCopper(fee) + ". "
 				+ transaction.describe("You hand over")
 				+ " Whatever you store here survives you, " + this.character.name + ".",
 				Style.CURRENCY);
 	}
 
 	private async bankDeposit(argument: string): Promise<void> {
-		if (!this.town().bankAccountOpen)
+		if (!this.character.bankAccess)
 		{
-			await Typewriter.Type("\"No account, no deposits, " + this.character.name
-					+ ". Five gold, once. Conversion is free either way.\"", Style.WARNING);
+			await Typewriter.Type("\"No access, no deposits, " + this.character.name
+					+ ". Five gold for your face; the balance keeps. "
+					+ "Conversion is free either way.\"", Style.WARNING);
 			return;
 		}
 		let purse: Coins = this.character.inventory.coins();
@@ -4097,9 +4141,10 @@ export class Game {
 	}
 
 	private async bankWithdraw(argument: string): Promise<void> {
-		if (!this.town().bankAccountOpen)
+		if (!this.character.bankAccess)
 		{
-			await Typewriter.Type("\"No account, nothing to withdraw, " + this.character.name + ".\"",
+			await Typewriter.Type("\"No access, nothing to withdraw, " + this.character.name
+					+ ". Five gold opens the vault to you.\"",
 					Style.WARNING);
 			return;
 		}
@@ -5165,8 +5210,8 @@ export class Game {
 			this.character = new Character();
 			let halfElfBonus: string | null = null;
 
-			await Typewriter.Type("\nWhat is your character's gender? (Leave blank for random gender)");
-			this.setActions(["female", "male", "random"]);
+			await Typewriter.Type("\nWhat is your character's gender? (Tap one, leave blank for random, or type your own)");
+			this.setActions(["female", "male", "non-binary", "random"]);
 			let gender: string | null = await this.readLine();
 			if (gender === null)
 			{

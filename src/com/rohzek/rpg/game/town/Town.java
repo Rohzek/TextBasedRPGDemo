@@ -39,8 +39,9 @@ import com.rohzek.rpg.util.Rng;
  * (the old per-character merchant tiers, made persistent), then is
  * finite like everything else. There is exactly one longsword in
  * her shop unless somebody sells her another.</li>
- * <li>Elior's bank: a one-time 5 gp account (once ever, not per
- * character), the stored balance as individual coins, and his
+ * <li>Elior's bank: 5 gp access per character (flag on the .char,
+ * like the inn room), the stored balance as individual coins
+ * persisting across characters, and his
  * conversion reserve. Conversion itself needs no account.</li>
  * <li>Erika's inn room storage. Access is 2 gp per character for
  * that character's lifetime (flag on the .char); the stored items
@@ -73,7 +74,7 @@ public class Town
 	 * one lesser potion until somebody dies.
 	 */
 	public static final int VERSION = 5;
-	public static final int BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp, once ever
+	public static final int BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp access, per character
 	public static final int INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
 
 	/** Shipments by tier: item name -> quantity delivered, once. */
@@ -243,13 +244,18 @@ public class Town
 
 	/**
 	 * Skye the Recovery Broker (v5): finite buyback stock -- before
-	 * any death, a single lesser potion; after a death, whatever the
-	 * dead character carried (pack + equipped, quest items excluded)
-	 * plus one lesser potion, replacing unsold prior stock. The dead
+	 * any death, a single lesser potion; after each death, whatever
+	 * that character carried (pack + equipped, quest items excluded)
+	 * ACCUMULATES on the blanket: unsold stock from earlier deaths
+	 * stays available, each item remembering whose it was
+	 * (skyeStockSources, parallel to skyeStock). The dead
 	 * character's coins are Skye's finder's fee, into the till.
 	 * Inn storage and the bank are never touched.
 	 */
 	public final List<String> skyeStock = new ArrayList<>(List.of("Lesser Potion of Healing"));
+	/** Parallel provenance: who each stock item was recovered from ("" = Skye's own). */
+	public final List<String> skyeStockSources = new ArrayList<>(List.of(""));
+	/** Most recent death stocked; kept for old saves/display. */
 	public String skyeStockFrom = "";
 	public Coins skyeTill = new Coins(50, 30, 5, 10, 0);
 
@@ -779,6 +785,94 @@ public class Town
 				Money.priceCopper(item) * 1.5 * priceMultiplier(TownNpc.SKYE) - 1e-9));
 	}
 
+
+	/**
+	 * Skye's generosity (Erika): when the blanket holds more than
+	 * the threshold, the excess (capped at 4) is FREE to claim --
+	 * cheapest and most-duplicated items first -- so stock stays
+	 * low across many deaths. Fond opinion lowers the threshold
+	 * to 5 (more free, sooner); hostile raises it to 8. Recalculated
+	 * from current stock every time, so purchases and deaths move
+	 * the free set naturally; each free item is finite, claimed once.
+	 */
+	public int skyeGenerosityThreshold()
+	{
+		int opinion = opinion(TownNpc.SKYE);
+		return opinion >= 20 ? 5 : opinion <= -20 ? 8 : 6;
+	}
+
+	public int skyeFreeCount()
+	{
+		return Math.max(0, Math.min(4,
+				this.skyeStock.size() - skyeGenerosityThreshold()));
+	}
+
+	/** Indexes into skyeStock currently free to claim. */
+	public List<Integer> skyeFreeIndexes()
+	{
+		int free = skyeFreeCount();
+		List<Integer> indexes = new ArrayList<>();
+		if (free == 0)
+		{
+			return indexes;
+		}
+		Map<String, Integer> counts = skyeStockGrouped();
+		List<Integer> order = new ArrayList<>();
+		for (int i = 0; i < this.skyeStock.size(); i++)
+		{
+			order.add(i);
+		}
+		order.sort((a, b) -> {
+			String nameA = this.skyeStock.get(a);
+			String nameB = this.skyeStock.get(b);
+			int byDuplicates = Integer.compare(
+					counts.getOrDefault(nameB, 0), counts.getOrDefault(nameA, 0));
+			if (byDuplicates != 0)
+			{
+				return byDuplicates;
+			}
+			Item itemA = Items.byName(nameA);
+			Item itemB = Items.byName(nameB);
+			int priceA = itemA == null ? Integer.MAX_VALUE : skyePriceCopper(itemA);
+			int priceB = itemB == null ? Integer.MAX_VALUE : skyePriceCopper(itemB);
+			int byPrice = Integer.compare(priceA, priceB);
+			return byPrice != 0 ? byPrice : Integer.compare(a, b);
+		});
+		indexes.addAll(order.subList(0, free));
+		return indexes;
+	}
+
+	public int skyeFreeCountFor(String itemName)
+	{
+		int count = 0;
+		for (int index : skyeFreeIndexes())
+		{
+			if (this.skyeStock.get(index).equals(itemName))
+			{
+				count++;
+			}
+		}
+		return count;
+	}
+
+	/** Price to claim one of this item now: 0 when a free one waits. */
+	public int skyeEffectivePriceCopper(Item item)
+	{
+		return skyeFreeCountFor(item.name) > 0 ? 0 : skyePriceCopper(item);
+	}
+
+	public String skyeGenerosityLine()
+	{
+		int free = skyeFreeCount();
+		if (free == 0)
+		{
+			return "";
+		}
+		return "\"Blanket's getting heavy, and I am not a warehouse. "
+				+ free + " item(s) on it are free to a good home -- "
+				+ "cheapest first, no catch but the carrying.\"";
+	}
+
 	/**
 	 * Restock rule: the single starter potion returns when a new run
 	 * begins and the blanket is empty. Death stock (with its own
@@ -789,15 +883,46 @@ public class Town
 		if (alive(TownNpc.SKYE) && this.skyeStock.isEmpty())
 		{
 			this.skyeStock.add("Lesser Potion of Healing");
+			this.skyeStockSources.add("");
 			this.skyeStockFrom = "";
 		}
+	}
+
+	/** Stock grouped by item name: name -> count, insertion order. */
+	public Map<String, Integer> skyeStockGrouped()
+	{
+		Map<String, Integer> grouped = new LinkedHashMap<>();
+		for (String name : this.skyeStock)
+		{
+			grouped.merge(name, 1, Integer::sum);
+		}
+		return grouped;
+	}
+
+	/** Whose recoveries of this item are on the blanket, distinct. */
+	public List<String> skyeStockSourcesFor(String itemName)
+	{
+		List<String> sources = new ArrayList<>();
+		for (int i = 0; i < this.skyeStock.size(); i++)
+		{
+			if (this.skyeStock.get(i).equals(itemName) && i < this.skyeStockSources.size())
+			{
+				String source = this.skyeStockSources.get(i);
+				if (!source.isEmpty() && !sources.contains(source))
+				{
+					sources.add(source);
+				}
+			}
+		}
+		return sources;
 	}
 
 	/**
 	 * A character died: Skye recovers what they carried -- pack and
 	 * equipped, quest items excluded (those return to the board with
-	 * their quest) -- and stocks it at a markup, replacing unsold
-	 * prior stock, plus one lesser potion. Their coins are Skye's
+	 * their quest) -- and stocks it at a markup, accumulating
+	 * with unsold stock from earlier deaths. One lesser potion is
+	 * kept on the blanket (topped up only when none remains). Their coins are Skye's
 	 * finder's fee. No Skye, no recovery: the loot is simply gone.
 	 */
 	public void stockSkyeFromDeath(Character dead)
@@ -832,10 +957,34 @@ public class Town
 			}
 		}
 		this.skyeTill.addAll(dead.inventory.coins());
-		this.skyeStock.clear();
-		this.skyeStock.addAll(recovered);
-		this.skyeStock.add("Lesser Potion of Healing");
+		for (String name : recovered)
+		{
+			this.skyeStock.add(name);
+			this.skyeStockSources.add(dead.name);
+		}
+		if (!this.skyeStock.contains("Lesser Potion of Healing"))
+		{
+			this.skyeStock.add("Lesser Potion of Healing");
+			this.skyeStockSources.add("");
+		}
 		this.skyeStockFrom = dead.name;
+	}
+
+	/** Grouped blanket listing: "Dagger x2 (from A, B), Potion". */
+	public String skyeStockSummary()
+	{
+		List<String> parts = new ArrayList<>();
+		for (Map.Entry<String, Integer> entry : skyeStockGrouped().entrySet())
+		{
+			List<String> sources = skyeStockSourcesFor(entry.getKey());
+			int freeHere = skyeFreeCountFor(entry.getKey());
+			parts.add(entry.getKey()
+					+ (entry.getValue() > 1 ? " x" + entry.getValue() : "")
+					+ (freeHere > 0 ? " (" + freeHere + " FREE)" : "")
+					+ (sources.isEmpty() ? ""
+							: " (from " + String.join(", ", sources) + ")"));
+		}
+		return String.join(", ", parts);
 	}
 
 	/** Buy one item back from Skye. Real coins purse -> till. */
@@ -850,7 +999,7 @@ public class Town
 			return "\"Not on the blanket, " + character.name + ". What you see is what "
 					+ "came back up.\"";
 		}
-		int price = skyePriceCopper(item);
+		int price = skyeEffectivePriceCopper(item);
 		Coins purse = character.inventory.coins();
 		if (purse.totalCopper() < price)
 		{
@@ -864,8 +1013,29 @@ public class Town
 					+ ". Smaller coins, or see Elior.\"";
 		}
 		character.inventory.setCoins(purse);
-		this.skyeStock.remove(item.name);
+		// Claim a free instance first when one is marked free.
+		int stockIndex = this.skyeStock.indexOf(item.name);
+		for (int freeIndex : skyeFreeIndexes())
+		{
+			if (this.skyeStock.get(freeIndex).equals(item.name))
+			{
+				stockIndex = freeIndex;
+				break;
+			}
+		}
+		this.skyeStock.remove(stockIndex);
+		if (stockIndex >= 0 && stockIndex < this.skyeStockSources.size())
+		{
+			this.skyeStockSources.remove(stockIndex);
+		}
 		character.inventory.items.add(item.copy());
+		if (price == 0)
+		{
+			return "Skye waves the coins away. \"Free, " + character.name
+					+ ". Blanket was getting heavy.\" You take the "
+					+ item.name + ". Purse: "
+					+ Money.describePurse(character.inventory) + ".";
+		}
 		return "You buy back the " + item.name + " for " + Money.describeCopper(price)
 				+ ". " + transaction.describe("You hand over") + " Purse: "
 				+ Money.describePurse(character.inventory) + ".";
@@ -1221,6 +1391,13 @@ public class Town
 			skyeStockJson.add(name);
 		}
 		json.add("skye_stock", skyeStockJson);
+		JsonArray skyeSourcesJson = new JsonArray();
+		for (int i = 0; i < this.skyeStock.size(); i++)
+		{
+			skyeSourcesJson.add(i < this.skyeStockSources.size()
+					? this.skyeStockSources.get(i) : "");
+		}
+		json.add("skye_stock_sources", skyeSourcesJson);
 		json.addProperty("skye_stock_from", this.skyeStockFrom);
 		json.add("skye_till", coinsJson(this.skyeTill));
 		Gson gson = new GsonBuilder().setPrettyPrinting().create();
@@ -1431,6 +1608,19 @@ public class Town
 				town.skyeStock.add(element.getAsString());
 			}
 			town.skyeStockFrom = stringOrEmpty(json, "skye_stock_from");
+			// Migration: old saves have one provenance for all stock.
+			town.skyeStockSources.clear();
+			if (json.has("skye_stock_sources") && json.get("skye_stock_sources").isJsonArray())
+			{
+				for (JsonElement element : json.getAsJsonArray("skye_stock_sources"))
+				{
+					town.skyeStockSources.add(element.getAsString());
+				}
+			}
+			while (town.skyeStockSources.size() < town.skyeStock.size())
+			{
+				town.skyeStockSources.add(town.skyeStockFrom);
+			}
 			town.skyeTill = coinsFromJson(json.getAsJsonObject("skye_till"));
 		}
 		if (!json.has("quest_board"))
@@ -1478,6 +1668,9 @@ public class Town
 			}
 			json.addProperty("opinion", quest.opinion);
 			json.addProperty("accepted_by", quest.acceptedBy);
+			json.addProperty("cat_color", quest.catColor);
+			json.addProperty("cat_tile", quest.catTile);
+			json.addProperty("cat_carried", quest.catCarried);
 			array.add(json);
 		}
 		return array;
@@ -1515,6 +1708,10 @@ public class Town
 					? questJson.get("reward_item").getAsString() : null;
 			quest.opinion = getOrZero(questJson, "opinion");
 			quest.acceptedBy = stringOrEmpty(questJson, "accepted_by");
+			quest.catColor = stringOrEmpty(questJson, "cat_color");
+			quest.catTile = stringOrEmpty(questJson, "cat_tile");
+			quest.catCarried = questJson.has("cat_carried")
+					&& questJson.get("cat_carried").getAsBoolean();
 			quests.add(quest);
 		}
 		return quests;

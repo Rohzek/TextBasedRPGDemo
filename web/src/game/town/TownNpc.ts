@@ -43,31 +43,31 @@ import { Town } from "./Town.js";
  * the ordinal order (TownDialogue indexes its line table by it).
  */
 export class TownNpc {
-  static readonly ROSE = new TownNpc(0, "Rose", "the Merchant", "Half-Elf", "Rogue", 5, 42, 250, "Shortsword+1",
+  static readonly ROSE = new TownNpc(0, "Rose", "the Merchant", "she", "her", "her", "herself", "Half-Elf", "Rogue", 5, 42, 250, "Shortsword+1",
     ["Studded Leather Breastplate", "Studded Leather Greaves",
       "Studded Leather Boots"],
     null, ["Small Potion of Healing"],
     [12, 17, 13, 14, 15, 16], 14,
     "Rose keeps the only shop for miles and prices like she knows it. "
     + "Her stock is finite, her memory is not.");
-  static readonly ELIOR = new TownNpc(1, "Elior", "the Banker", "Dwarf", "Fighter", 6, 52, 300, "Mace+1",
+  static readonly ELIOR = new TownNpc(1, "Elior", "the Banker", "he", "him", "his", "himself", "Dwarf", "Fighter", 6, 52, 300, "Mace+1",
     ["Iron Breastplate", "Iron Greaves"], "Leather Heater Shield",
     ["Potion of Healing"],
     [16, 11, 17, 15, 14, 12], 13,
     "Elior counts coins the way other people breathe. The vault behind "
     + "him holds whatever the town has trusted him with.");
-  static readonly ERIKA = new TownNpc(2, "Erika", "the Innkeeper", "Human", "Paladin", 5, 44, 300, "Longsword+1",
+  static readonly ERIKA = new TownNpc(2, "Erika", "the Innkeeper", "she", "her", "her", "herself", "Human", "Paladin", 5, 44, 300, "Longsword+1",
     ["Iron Breastplate", "Iron Greaves"], "Leather Kite Shield",
     ["Holy Symbol", "Potion of Healing"],
     [16, 11, 15, 11, 14, 16], 12,
     "Erika runs the inn, remembers every guest, and keeps an oath the "
     + "way other people keep a ledger. The holy symbol is not decoration.");
-  static readonly ALI = new TownNpc(3, "Ali", "the Spell Merchant", "Elf", "Wizard", 6, 32, 350, "Quarterstaff",
+  static readonly ALI = new TownNpc(3, "Ali", "the Spell Merchant", "she", "her", "her", "herself", "Elf", "Wizard", 6, 32, 350, "Quarterstaff",
     [], null, ["Spellbook", "Potion of Healing"],
     [8, 14, 12, 18, 13, 12], 13,
     "Ali sells spells the way Rose sells swords: finite scrolls, exact prices, "
-    + "and opinions about your handwriting.");
-  static readonly MOUSEY = new TownNpc(4, "Mousey", "the Cleric", "Halfling", "Cleric", 5, 38, 300, "Mace+1",
+    + "and she has opinions about your handwriting.");
+  static readonly MOUSEY = new TownNpc(4, "Mousey", "the Cleric", "she", "her", "her", "herself", "Halfling", "Cleric", 5, 38, 300, "Mace+1",
     ["Studded Leather Breastplate", "Leather Greaves"],
     "Leather Heater Shield", ["Holy Symbol", "Potion of Healing"],
     [12, 12, 14, 11, 17, 15], 12,
@@ -76,7 +76,7 @@ export class TownNpc {
   // Lamp has no building: he wanders the town (see Town.wanderLamp).
   // A Bard 2 fallen on hard times -- dangerous-ish to a fresh
   // character, a shameful errand for a mid-level one.
-  static readonly LAMP = new TownNpc(5, "Lamp", "the Drunk", "Human", "Bard", 2, 18, 50, "Dagger",
+  static readonly LAMP = new TownNpc(5, "Lamp", "the Drunk", "he", "him", "his", "himself", "Human", "Bard", 2, 18, 50, "Dagger",
     ["Leather Boots"], null,
     ["Cracked Lute", "Bottle of Cheap Wine"],
     [11, 13, 12, 10, 9, 15], 9,
@@ -88,7 +88,7 @@ export class TownNpc {
   // dungeon entrance room, where returning to them never ends the
   // run. They recover what dead characters carried and sell it
   // back to whoever comes next. They/them, always.
-  static readonly SKYE = new TownNpc(6, "Skye", "the Recovery Broker", "Half-Elf", "Ranger", 5, 40, 300, "Scimitar",
+  static readonly SKYE = new TownNpc(6, "Skye", "the Recovery Broker", "they", "them", "their", "themselves", "Half-Elf", "Ranger", 5, 40, 300, "Scimitar",
     ["Studded Leather Breastplate", "Studded Leather Greaves",
       "Studded Leather Boots"],
     "Leather Buckler", ["Ledger of the Fallen", "Small Potion of Healing"],
@@ -110,6 +110,11 @@ export class TownNpc {
   readonly ordinalValue: number;
   readonly name: string;
   readonly title: string;
+  /** Canonical pronouns: Rose/Ali/Erika/Mousey she/her, Elior/Lamp he/him, Skye they/them. */
+  readonly subjectPronoun: string;
+  readonly objectPronoun: string;
+  readonly possessivePronoun: string;
+  readonly reflexivePronoun: string;
   readonly race: string;
   readonly characterClass: string;
   readonly level: number;
@@ -128,13 +133,19 @@ export class TownNpc {
   readonly stealDc: number;
   readonly blurb: string;
 
-  private constructor(ordinalValue: number, name: string, title: string, race: string,
+  private constructor(ordinalValue: number, name: string, title: string,
+    subjectPronoun: string, objectPronoun: string, possessivePronoun: string,
+    reflexivePronoun: string, race: string,
     characterClass: string, level: number, maxHp: number, xp: number, weaponName: string,
     armorNames: string[], shieldName: string | null, carriedNames: string[], stats: number[],
     stealDc: number, blurb: string) {
     this.ordinalValue = ordinalValue;
     this.name = name;
     this.title = title;
+    this.subjectPronoun = subjectPronoun;
+    this.objectPronoun = objectPronoun;
+    this.possessivePronoun = possessivePronoun;
+    this.reflexivePronoun = reflexivePronoun;
     this.race = race;
     this.characterClass = characterClass;
     this.level = level;
@@ -159,12 +170,7 @@ export class TownNpc {
 
   /** Pronouns, for sheets and dialogue. Skye is they/them, always. */
   pronouns(): string {
-    switch (this) {
-      case TownNpc.ROSE: case TownNpc.ERIKA: case TownNpc.MOUSEY: return "she/her";
-      case TownNpc.ELIOR: case TownNpc.ALI: case TownNpc.LAMP: return "he/him";
-      case TownNpc.SKYE: return "they/them";
-      default: return "they/them";
-    }
+    return this.subjectPronoun + "/" + this.objectPronoun;
   }
 
   /** 5e alignment. Erika is Lawful Good -- a paladin whose oath holds. */

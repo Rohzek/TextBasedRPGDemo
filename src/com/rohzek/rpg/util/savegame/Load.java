@@ -91,6 +91,8 @@ public class Load
 			// Inn room access is per character; old saves never paid.
 			character.innRoomAccess = json.has("inn_room_access")
 					&& json.get("inn_room_access").getAsBoolean();
+			character.bankAccess = json.has("bank_access")
+					&& json.get("bank_access").getAsBoolean();
 			// Town position; old saves start at the gate.
 			character.townTile = json.has("town_tile") ? getString(json, "town_tile") : "gate";
 			if (json.has("looked_tiles") && json.get("looked_tiles").isJsonArray())

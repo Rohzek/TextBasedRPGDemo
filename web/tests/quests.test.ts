@@ -68,7 +68,7 @@ test("board is seeded deterministic with distinct givers", () => {
     first.questBoard.length);
   // Parity vector with the Java reference (same seed inputs).
   assert.deepEqual(first.questBoard.map((q) => q.template),
-    ["ali-learn", "elior-deposit", "skye-ledger", "rose-slay"]);
+    ["rose-sell", "mousey-donate", "ali-scroll", "elior-depth"]);
 });
 
 test("accept -> progress -> turn in lifecycle", () => {
@@ -243,6 +243,9 @@ test("death stocks Skye: pack + equipped, coins fee, quest items out", () => {
   const town = new Town();
   const dead = character("Deadpan");
   dead.inventory.items.length = 0;
+  dead.inventory.main_hand = Items.NOTHING;
+  dead.inventory.off_hand = Items.NOTHING;
+  dead.inventory.armor.length = 0;
   dead.inventory.items.push(Items.byName("Dagger")!.copy());
   dead.inventory.items.push(Items.byName("Sealed Scroll")!.copy());
   const sword = Items.byName("Longsword")!.copy();
@@ -254,8 +257,7 @@ test("death stocks Skye: pack + equipped, coins fee, quest items out", () => {
   assert.ok(town.skyeStock.includes("Dagger"));
   assert.ok(town.skyeStock.includes("Longsword"));
   assert.equal(town.skyeStock.includes("Sealed Scroll"), false);
-  assert.equal(town.skyeStock[town.skyeStock.length - 1],
-    "Lesser Potion of Healing");
+  assert.equal(town.skyeStockGrouped().get("Lesser Potion of Healing"), 1);
   assert.equal(town.skyeStockFrom, "Deadpan");
   assert.equal(town.skyeTill.totalCopper(),
     tillBefore + new Coins(10, 5, 1, 7, 0).totalCopper());
@@ -265,10 +267,62 @@ test("death stocks Skye: pack + equipped, coins fee, quest items out", () => {
   second.inventory.off_hand = Items.NOTHING;
   second.inventory.armor.length = 0;
   second.inventory.items.push(Items.byName("Mace")!.copy());
+  second.inventory.items.push(Items.byName("Dagger")!.copy());
   town.stockSkyeFromDeath(second);
-  assert.equal(town.skyeStock.includes("Dagger"), false);
+  // Stock ACCUMULATES across deaths (Erika).
+  assert.ok(town.skyeStock.includes("Dagger"));
+  assert.ok(town.skyeStock.includes("Longsword"));
   assert.ok(town.skyeStock.includes("Mace"));
   assert.equal(town.skyeStockFrom, "Second");
+  assert.equal(town.skyeStockGrouped().get("Dagger"), 2);
+  assert.ok(town.skyeStockSummary()
+    .includes("Dagger x2 (from Deadpan, Second)"));
+  assert.equal(town.skyeStockGrouped().get("Lesser Potion of Healing"), 1);
+  const buyer = character("Buyer");
+  buyer.inventory.setCoins(new Coins(0, 0, 0, 50, 0));
+  town.buyFromSkye(buyer, Items.byName("Dagger")!);
+  assert.equal(town.skyeStockGrouped().get("Dagger"), 1);
+  const reloaded = Town.fromJson(town.toJson());
+  assert.deepEqual(reloaded.skyeStock, town.skyeStock);
+  assert.deepEqual(reloaded.skyeStockSources, town.skyeStockSources);
+  const oldJson = JSON.parse(town.toJson());
+  delete oldJson["skye_stock_sources"];
+  const migrated = Town.fromJson(JSON.stringify(oldJson));
+  assert.deepEqual(migrated.skyeStock, town.skyeStock);
+  assert.equal(migrated.skyeStockSources.length, town.skyeStock.length);
+});
+
+test("Skye generosity frees excess stock, cheapest/duplicated first", () => {
+  const town = new Town();
+  town.skyeStock.length = 0;
+  town.skyeStockSources.length = 0;
+  for (let i = 0; i < 4; i++) {
+    town.skyeStock.push("Dagger");
+    town.skyeStockSources.push("Dead" + i);
+  }
+  town.skyeStock.push("Longsword", "Mace");
+  town.skyeStockSources.push("DeadA", "DeadB");
+  assert.equal(town.skyeFreeCount(), 0);
+  town.skyeStock.push("Dagger", "Longsword", "Lesser Potion of Healing");
+  town.skyeStockSources.push("DeadC", "DeadD", "");
+  assert.equal(town.skyeFreeCount(), 3);
+  assert.equal(town.skyeFreeCountFor("Dagger"), 3);
+  assert.equal(town.skyeEffectivePriceCopper(Items.byName("Dagger")!), 0);
+  assert.ok(town.skyeEffectivePriceCopper(Items.byName("Longsword")!) > 0);
+  assert.ok(town.skyeStockSummary().includes("Dagger x5 (3 FREE)"));
+  assert.ok(town.skyeGenerosityLine().includes("3 item(s)"));
+  const broke = character("Broke");
+  broke.inventory.setCoins(new Coins(0, 0, 0, 0, 0));
+  const claimed = town.buyFromSkye(broke, Items.byName("Dagger")!);
+  assert.ok(claimed.includes("Free"), claimed);
+  assert.equal(town.skyeStock.length, 8);
+  assert.equal(town.skyeFreeCount(), 2);
+  town.adjustOpinion(TownNpc.SKYE, 25);
+  assert.equal(town.skyeGenerosityThreshold(), 5);
+  assert.equal(town.skyeFreeCount(), 3);
+  town.adjustOpinion(TownNpc.SKYE, -50);
+  assert.equal(town.skyeGenerosityThreshold(), 8);
+  assert.equal(town.skyeFreeCount(), 0);
 });
 
 test("buyback markup 150% with opinion tiers", () => {
@@ -450,4 +504,93 @@ test("bank interest: exact math, cap, pending persists", () => {
   loaded.bankBalance = Coins.canonical(100000);
   assert.equal(loaded.payBankInterest(), 500);
   assert.equal(loaded.bankBalance.totalCopper(), 100500);
+});
+
+test("canonical NPC pronouns", () => {
+  assert.equal(TownNpc.ROSE.pronouns(), "she/her");
+  assert.equal(TownNpc.ALI.pronouns(), "she/her");
+  assert.equal(TownNpc.MOUSEY.pronouns(), "she/her");
+  assert.equal(TownNpc.ERIKA.pronouns(), "she/her");
+  assert.equal(TownNpc.ELIOR.pronouns(), "he/him");
+  assert.equal(TownNpc.LAMP.pronouns(), "he/him");
+  assert.equal(TownNpc.SKYE.pronouns(), "they/them");
+  assert.equal(TownNpc.ALI.possessivePronoun, "her");
+  assert.equal(TownNpc.ALI.reflexivePronoun, "herself");
+  assert.equal(TownNpc.LAMP.reflexivePronoun, "himself");
+  assert.equal(TownNpc.SKYE.reflexivePronoun, "themselves");
+  for (const npc of TownNpc.values()) {
+    assert.match(npc.sheet(npc.maxHp, 0),
+      new RegExp("Pronouns: " + npc.pronouns().replace("/", "\\/")));
+    assert.equal(npc.toSheet().pronouns, npc.pronouns());
+  }
+});
+
+test("gender options are first-class", () => {
+  const c = character("Testa");
+  c.ChooseGender("female");
+  assert.equal(c.gender, "Female");
+  c.ChooseGender("male");
+  assert.equal(c.gender, "Male");
+  c.ChooseGender("non-binary");
+  assert.equal(c.gender, "Non-Binary");
+  c.ChooseGender("3");
+  assert.equal(c.gender, "Non-Binary");
+  c.ChooseGender("agender");
+  assert.equal(c.gender, "agender");
+});
+
+test("missing cat quest lifecycle", () => {
+  const town = townWithPosting("mousey-cat");
+  const testa = character("Testa");
+  const posting = town.questBoard.find((q) => q.template === "mousey-cat")!;
+  assert.match(posting.title, /^Lost: /);
+  assert.notEqual(posting.target, "");
+  assert.notEqual(posting.catColor, "");
+  assert.match(Quests.accept(town, testa, "mousey-cat"), /Accepted/);
+  const quest = Quests.catQuest(town, testa)!;
+  assert.notEqual(quest.catTile, "");
+  assert.equal(Quests.catHere(town, testa, quest.catTile), true);
+  assert.match(Quests.catLine(town, testa, quest.catTile)!, new RegExp(quest.target));
+  assert.match(Quests.coaxCat(town, testa, quest.catTile, 20), /purr/);
+  assert.equal(quest.complete(), true);
+  assert.match(Quests.catLine(town, testa, "church")!, /purring/);
+  const opinionBefore = town.opinion(TownNpc.MOUSEY);
+  const coinsBefore = testa.inventory.coins().totalCopper();
+  assert.match(Quests.turnIn(town, testa, quest, false), /church is whole again/);
+  assert.ok(town.opinion(TownNpc.MOUSEY) > opinionBefore);
+  assert.ok(testa.inventory.coins().totalCopper() > coinsBefore);
+  const town2 = townWithPosting("mousey-cat");
+  Quests.accept(town2, testa, "mousey-cat");
+  Quests.onDeath(town2, testa.name);
+  assert.equal(town2.activeQuests.length, 0);
+  assert.ok(town2.questBoard.some(
+    (q) => q.template === "mousey-cat" && !q.catCarried));
+  const town3 = townWithPosting("mousey-cat");
+  Quests.accept(town3, testa, "mousey-cat");
+  const tile = Quests.catQuest(town3, testa)!.catTile;
+  const loaded = Town.fromJson(town3.toJson())!;
+  assert.equal(Quests.catQuest(loaded, testa)!.catTile, tile);
+});
+
+test("bank access is per character, balance persists", () => {
+  const town = new Town();
+  const first = character("First");
+  first.bankAccess = true;
+  town.bankAccountOpen = true;
+  town.bankBalance = Coins.canonical(3000);
+  assert.equal(town.payBankInterest(), 60);
+  const second = character("Second");
+  assert.equal(second.bankAccess, false);
+  assert.equal(town.bankBalance.totalCopper(), 3060);
+  const boardTown = townWithPosting("elior-deposit");
+  boardTown.bankAccountOpen = true;
+  boardTown.bankBalance = Coins.canonical(5000);
+  Quests.accept(boardTown, second, "elior-deposit");
+  Quests.refreshProgress(boardTown, second);
+  const deposit = boardTown.activeQuests[0];
+  assert.equal(deposit.progress, 0);
+  second.bankAccess = true;
+  Quests.refreshProgress(boardTown, second);
+  assert.ok(deposit.progress > 0);
+  assert.equal(second.copy().bankAccess, true);
 });

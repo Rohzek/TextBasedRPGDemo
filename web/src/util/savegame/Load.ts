@@ -81,6 +81,10 @@ export class Load
 			// Inn room access is per character; old saves never paid.
 			character.innRoomAccess = has(json, "inn_room_access")
 				&& asBoolean(json["inn_room_access"]);
+			// Bank access is per character too; migration for known
+			// faces happens when they next enter town.
+			character.bankAccess = has(json, "bank_access")
+				&& asBoolean(json["bank_access"]);
 			// Town position; old saves start at the gate.
 			character.townTile = has(json, "town_tile") ? getString(json, "town_tile") : "gate";
 			if (has(json, "looked_tiles") && Array.isArray(json["looked_tiles"]))
