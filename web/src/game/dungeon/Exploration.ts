@@ -6,6 +6,7 @@ import { Rng } from "../../util/Rng.js";
 import { Style } from "../../util/Style.js";
 import { Typewriter } from "../../util/Typewriter.js";
 import { RunSave } from "../../util/savegame/RunSave.js";
+import { characterSnapshot } from "../CharacterSnapshot.js";
 import { Combat } from "../Combat.js";
 import { Examine } from "../Examine.js";
 import { SettingsMenu } from "../SettingsMenu.js";
@@ -123,6 +124,7 @@ export class Exploration {
         ? MapView.dungeon(this.dungeonField, this.currentRoomId)
         : null,
     );
+    this.io.setCharacterSnapshot?.(characterSnapshot(this.character));
   }
 
   private autosave(): void {
@@ -258,13 +260,22 @@ export class Exploration {
       case CommandParser.Type.FIGHT:
         return this.fight(room);
       case CommandParser.Type.INVENTORY:
+        this.io.clearScreen();
         await Exploration.printInventory(this.character);
         return null;
       case CommandParser.Type.CHARACTER:
+        this.io.clearScreen();
         await Exploration.printCharacter(this.character);
         return null;
       case CommandParser.Type.EQUIP:
-        await this.equip(command.argument);
+        if (command.argument.trim() === "") {
+          // Bare "equip" (the web inventory/equip button): the
+          // equip screen, same as town. "equip <item>" below is
+          // unchanged.
+          await this.equipScreen();
+        } else {
+          await this.equip(command.argument);
+        }
         this.autosave();
         return null;
       case CommandParser.Type.UNEQUIP:
@@ -306,6 +317,7 @@ export class Exploration {
         this.autosave();
         return null;
       case CommandParser.Type.MAP:
+        this.io.clearScreen();
         // Explicit request shows the map even while show_map is off.
         this.io.setMap?.(MapView.dungeon(this.dungeonField, this.currentRoomId));
         await Typewriter.TypeInstant(
@@ -314,6 +326,7 @@ export class Exploration {
         );
         return null;
       case CommandParser.Type.HELP:
+        this.io.clearScreen();
         await this.printHelp();
         return null;
       case CommandParser.Type.SAVE:
@@ -2121,6 +2134,76 @@ export class Exploration {
       names.push(item.name);
     }
     return names.join(", ");
+  }
+
+  /**
+   * Dungeon equip screen (bare "equip"): lists the pack in the
+   * terminal with equip/unequip clickable rows, mirroring town's
+   * Game.equipScreen. Web front ends swap the map panel for the
+   * paper cut-out panel while it is open (setInventoryPanel).
+   */
+  private async equipScreen(): Promise<void> {
+    this.io.clearScreen();
+    this.io.setInventoryPanel?.(true);
+    this.io.setCharacterSnapshot?.(characterSnapshot(this.character));
+    try {
+      while (true) {
+        this.io.setCharacterSnapshot?.(characterSnapshot(this.character));
+        await Exploration.printInventory(this.character);
+        await Typewriter.Type(
+          "[equip <item> / equip <item> off hand / unequip <item> / back]",
+          Style.COMMAND,
+        );
+        this.io.setActions?.(["back"]);
+        const gearItems: { label: string; detail: string; command: string }[] = [];
+        for (const item of this.character.inventory.items) {
+          gearItems.push({
+            label: "Equip " + item.name,
+            detail: "in your pack",
+            command: "equip " + item.name.toLowerCase(),
+          });
+        }
+        for (const item of this.character.inventory.equipped()) {
+          gearItems.push({
+            label: "Unequip " + item.name,
+            detail: "equipped",
+            command: "unequip " + item.name.toLowerCase(),
+          });
+        }
+        this.io.setClickableItems?.("Your gear -- equip / unequip", gearItems);
+        const input = await this.io.readLine();
+        if (input == null) {
+          this.autosave();
+          return;
+        }
+        const text = input.trim().toLowerCase();
+        if (text === "back" || text === "done" || text === "leave" || text === "exit") {
+          this.autosave();
+          return;
+        }
+        if (text.startsWith("equip ")) {
+          await this.equip(text.substring(6).trim());
+        } else if (text.startsWith("unequip ")) {
+          await Typewriter.Type(
+            this.character.inventory.unequip(text.substring(8).trim()),
+            Style.ITEM,
+          );
+          this.character.recalculateAC();
+        } else {
+          await Typewriter.Type(
+            "Try: equip shortsword, equip wooden buckler off hand, unequip dagger, back.",
+            Style.WARNING,
+          );
+        }
+        this.autosave();
+        this.io.setCharacterSnapshot?.(characterSnapshot(this.character));
+        if (!(await this.pauseAndClear())) {
+          return;
+        }
+      }
+    } finally {
+      this.io.setInventoryPanel?.(false);
+    }
   }
 
   private async equip(argument: string): Promise<void> {

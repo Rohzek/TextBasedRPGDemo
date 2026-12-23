@@ -1480,6 +1480,7 @@ public class Game
 
 			if (choice.equals("map"))
 			{
+				io.clearScreen();
 				// Explicit request prints even while show_map is off.
 				Typewriter.TypeInstant(MapView.ascii(MapView.town(town().name,
 						this.character.visitedTiles, this.character.townTile)),
@@ -1748,10 +1749,12 @@ public class Game
 			case "inventory":
 			case "inv":
 			case "i":
+				io.clearScreen();
 				Exploration.printInventory(this.character);
 				break;
 			case "character":
 			case "stats":
+				io.clearScreen();
 				Exploration.printCharacter(this.character);
 				break;
 			case "dungeon":
@@ -1781,6 +1784,7 @@ public class Game
 				pauseAndClear();
 				return;
 			case "help":
+				io.clearScreen();
 				Typewriter.Type("Walk with walk/go/north/south/east/west (or n/s/e/w); "
 						+ "back (or leave) returns the way you came. "
 						+ "Rose southwest, Elior by the gate, Erika northeast, Ali west of "
@@ -3146,6 +3150,7 @@ public class Game
 		}
 		if (choice.equals("map"))
 		{
+			io.clearScreen();
 			Typewriter.TypeInstant(MapView.ascii(MapView.town(town().name,
 					this.character.visitedTiles, this.character.townTile)),
 					Style.EXIT);
@@ -3172,11 +3177,13 @@ public class Game
 		if (choice.equals("inventory") || choice.equals("inv")
 				|| choice.equals("i"))
 		{
+			io.clearScreen();
 			Exploration.printInventory(this.character);
 			return 0;
 		}
 		if (choice.equals("character") || choice.equals("stats"))
 		{
+			io.clearScreen();
 			Exploration.printCharacter(this.character);
 			return 0;
 		}
@@ -3233,6 +3240,7 @@ public class Game
 		}
 		if (choice.equals("help"))
 		{
+			io.clearScreen();
 			Typewriter.Type("Your room: store/retrieve move items between pack "
 					+ "and chest, inventory/equip sort your gear, rest restores "
 					+ "slots/pool (not HP), back goes downstairs. 'map' shows "

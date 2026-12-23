@@ -2,6 +2,21 @@
    No inline styles anywhere; index.html links this file so a strict
    Content-Security-Policy (style-src 'self') keeps working. */
 
+/* Erika's handwriting, for the paper character sheet / inventory
+   panel only. Same-origin relative file (copied beside rpg.css in
+   dist/ by the build), so font-src 'self' / default-src 'self'
+   covers it; no CDN. Swap point: replace ErikasHandwriting.woff2
+   (src/ui/) with a new conversion -- see web/README.md. The font
+   has digits/Latin/punctuation but no symbol glyphs (♥ ★ ⚔), so
+   symbols use .sheet-symbol's fallback stack below. */
+@font-face {
+	font-family: "Erikas Handwriting";
+	src: url("ErikasHandwriting.woff2") format("woff2");
+	font-weight: 400;
+	font-style: normal;
+	font-display: swap;
+}
+
 :root {
 	--bg: #05070f;
 	--panel: #0a0e1d;
@@ -796,5 +811,446 @@ body {
 @media (prefers-reduced-motion: reduce) {
 	* {
 		text-shadow: none !important;
+	}
+}
+
+/* -- Paper character sheet + inventory cut-out panel -------------------- */
+/* Hand-drawn paper pinned over the neon terminal: cream paper,
+   sketchy double borders, a tape strip, faint ruled lines, and
+   Erika's handwriting at sizes where numbers stay legible. */
+
+.sheet-button {
+	border-color: rgba(255, 191, 63, 0.65);
+	color: var(--gold);
+	font-weight: 700;
+}
+
+.sheet-button[hidden] {
+	display: none;
+}
+
+.sheet-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 40;
+	background: rgba(2, 3, 8, 0.78);
+	display: grid;
+	place-items: center;
+	padding: max(0.6rem, env(safe-area-inset-top))
+		max(0.6rem, env(safe-area-inset-right))
+		max(0.6rem, env(safe-area-inset-bottom))
+		max(0.6rem, env(safe-area-inset-left));
+}
+
+.sheet-dialog {
+	position: relative;
+	width: min(46rem, 100%);
+	max-height: 100%;
+	min-height: 0;
+	display: flex;
+}
+
+.sheet-scroll {
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	width: 100%;
+	border-radius: 4px;
+	scrollbar-color: rgba(122, 94, 58, 0.55) transparent;
+}
+
+.sheet-close {
+	position: absolute;
+	top: -0.7rem;
+	right: -0.4rem;
+	z-index: 2;
+	width: 2.9rem;
+	height: 2.9rem;
+	border-radius: 50%;
+	border: 2px solid #4a3826;
+	background: #fdf6df;
+	color: #4a3826;
+	font-size: 1.6rem;
+	line-height: 1;
+	cursor: pointer;
+	box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+	transform: rotate(4deg);
+}
+
+.sheet-close:hover,
+.sheet-close:focus-visible {
+	background: #fff3c4;
+}
+
+.paper {
+	position: relative;
+	background:
+		repeating-linear-gradient(
+			to bottom,
+			transparent 0,
+			transparent 1.85rem,
+			rgba(96, 140, 190, 0.16) 1.85rem,
+			rgba(96, 140, 190, 0.16) calc(1.85rem + 1px)
+		),
+		linear-gradient(160deg, #fdf8e3, #f7ecc8 55%, #f1dfae);
+	color: #3a2c1c;
+	font-family: "Erikas Handwriting", "Segoe Print", "Bradley Hand",
+		"Comic Sans MS", cursive;
+	font-size: 1.32rem;
+	line-height: 1.4;
+	border: 2px solid #4a3826;
+	border-radius: 255px 12px 225px 12px / 12px 225px 12px 255px;
+	box-shadow:
+		0 14px 38px rgba(0, 0, 0, 0.6),
+		inset 0 0 0 3px rgba(253, 248, 227, 0.9),
+		inset 0 0 0 5px rgba(74, 56, 38, 0.35);
+	padding: 1.5rem 1.4rem 1.2rem;
+}
+
+.paper-tape {
+	position: absolute;
+	top: -0.65rem;
+	left: 50%;
+	width: 8.5rem;
+	height: 1.7rem;
+	transform: translateX(-50%) rotate(-2deg);
+	background: rgba(255, 231, 150, 0.55);
+	border-left: 2px dashed rgba(122, 94, 58, 0.35);
+	border-right: 2px dashed rgba(122, 94, 58, 0.35);
+	pointer-events: none;
+}
+
+/* Symbols the handwriting font lacks (♥ ★): never tofu, never
+   handwriting -- a plain fallback stack renders them. */
+.sheet-symbol {
+	font-family: "Segoe UI Symbol", "Noto Sans Symbols 2",
+		"DejaVu Sans", sans-serif;
+	font-size: 0.72em;
+	margin-right: 0.3em;
+	vertical-align: 0.08em;
+}
+
+.sheet-header {
+	text-align: center;
+	margin-bottom: 0.5rem;
+}
+
+.sheet-name {
+	margin: 0;
+	font-size: 2.6rem;
+	font-weight: 400;
+	line-height: 1.1;
+	overflow-wrap: anywhere;
+}
+
+.sheet-identity {
+	font-size: 1.45rem;
+}
+
+.sheet-details {
+	font-size: 1.18rem;
+	color: #5d4630;
+	overflow-wrap: anywhere;
+}
+
+.sheet-vitals {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	justify-content: center;
+	margin: 0.6rem 0 0.9rem;
+}
+
+.sheet-vital {
+	border: 2px solid rgba(74, 56, 38, 0.75);
+	border-radius: 225px 10px 255px 10px / 10px 255px 10px 225px;
+	padding: 0.15rem 0.8rem 0.3rem;
+	text-align: center;
+	min-width: 5.2rem;
+	background: rgba(255, 255, 255, 0.28);
+}
+
+.sheet-vital-label {
+	font-size: 1.05rem;
+	color: #7a3b2e;
+	line-height: 1.15;
+}
+
+.sheet-vital-value {
+	font-size: 1.55rem;
+	line-height: 1.15;
+	white-space: nowrap;
+}
+
+.sheet-doll {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+	gap: 0.7rem;
+	align-items: start;
+	margin-bottom: 0.6rem;
+}
+
+.sheet-slots {
+	display: grid;
+	gap: 0.45rem;
+}
+
+.sheet-slot {
+	border: 2px dashed rgba(74, 56, 38, 0.55);
+	border-radius: 12px 225px 12px 255px / 255px 12px 225px 12px;
+	padding: 0.25rem 0.65rem 0.4rem;
+	background: rgba(255, 255, 255, 0.22);
+	overflow-wrap: anywhere;
+}
+
+.sheet-slot-label {
+	font-size: 1.02rem;
+	color: #7a3b2e;
+	line-height: 1.2;
+}
+
+.sheet-slot-item {
+	font-size: 1.3rem;
+	line-height: 1.2;
+}
+
+.sheet-slot-detail {
+	font-size: 1.05rem;
+	color: #5d4630;
+	line-height: 1.2;
+}
+
+.sheet-slot-empty {
+	opacity: 0.55;
+}
+
+.sheet-figure {
+	width: 9.5rem;
+	max-width: 34vw;
+	transform: rotate(-1.2deg);
+}
+
+.sheet-figure svg {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+
+.sheet-figure .cut-line {
+	fill: rgba(255, 255, 255, 0.35);
+	stroke: rgba(74, 56, 38, 0.65);
+	stroke-width: 1.6;
+	stroke-dasharray: 6 5;
+	stroke-linecap: round;
+}
+
+.sheet-figure .fig-skin {
+	fill: #f6d7b8;
+	stroke: #4a3826;
+	stroke-width: 2;
+}
+
+.sheet-figure .fig-hair {
+	fill: #3a2c1c;
+	stroke: #3a2c1c;
+	stroke-width: 1.6;
+	stroke-linejoin: round;
+}
+
+.sheet-figure .fig-eye {
+	fill: #3a2c1c;
+}
+
+.sheet-figure .fig-line {
+	fill: none;
+	stroke: #4a3826;
+	stroke-width: 2.2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.sheet-figure .fig-cloth {
+	fill: rgba(122, 59, 46, 0.28);
+	stroke: #4a3826;
+	stroke-width: 2.2;
+	stroke-linejoin: round;
+}
+
+.sheet-figure .fig-gear {
+	fill: rgba(150, 160, 175, 0.55);
+	stroke: #4a3826;
+	stroke-width: 2.2;
+	stroke-linejoin: round;
+}
+
+.sheet-figure .fig-blade {
+	fill: rgba(200, 212, 228, 0.85);
+	stroke: #4a3826;
+	stroke-width: 1.8;
+	stroke-linejoin: round;
+}
+
+.sheet-section {
+	margin-top: 0.8rem;
+}
+
+.sheet-section-title {
+	margin: 0 0 0.3rem;
+	font-size: 1.55rem;
+	font-weight: 400;
+	color: #7a3b2e;
+	border-bottom: 2px solid rgba(122, 59, 46, 0.4);
+}
+
+.sheet-line {
+	margin: 0.15rem 0;
+	overflow-wrap: anywhere;
+}
+
+.sheet-abilities {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: 0.5rem;
+}
+
+.sheet-ability {
+	border: 2px solid rgba(74, 56, 38, 0.75);
+	border-radius: 10px 255px 10px 225px / 225px 10px 255px 10px;
+	text-align: center;
+	padding: 0.2rem 0.2rem 0.35rem;
+	background: rgba(255, 255, 255, 0.28);
+}
+
+.sheet-ability-label {
+	font-size: 1.05rem;
+	color: #7a3b2e;
+	line-height: 1.15;
+}
+
+.sheet-ability-score {
+	font-size: 1.8rem;
+	line-height: 1.1;
+}
+
+.sheet-ability-mod {
+	font-size: 1.2rem;
+	line-height: 1.1;
+}
+
+.sheet-records {
+	margin-top: 1rem;
+	text-align: center;
+	font-size: 1.15rem;
+	color: #5d4630;
+}
+
+/* Inventory paper panel: lives in #map-panel's slot on the equip
+   screen, so it inherits that panel's sizing/scroll; the paper
+   itself is compact. */
+#map-panel.inventory-panel {
+	background: transparent;
+	border: none;
+	box-shadow: none;
+	padding: 0.35rem 0.15rem;
+}
+
+.inventory-paper {
+	font-size: 1.18rem;
+	padding: 1.1rem 0.95rem 0.9rem;
+}
+
+.inventory-name {
+	font-size: 1.9rem;
+	line-height: 1.1;
+	text-align: center;
+	overflow-wrap: anywhere;
+}
+
+.inventory-identity {
+	text-align: center;
+	font-size: 1.2rem;
+	color: #5d4630;
+}
+
+.inventory-paper .sheet-vitals {
+	gap: 0.35rem;
+	margin: 0.45rem 0 0.6rem;
+}
+
+.inventory-paper .sheet-vital {
+	min-width: 4.2rem;
+	padding: 0.1rem 0.5rem 0.25rem;
+}
+
+.inventory-paper .sheet-vital-value {
+	font-size: 1.3rem;
+}
+
+.inventory-paper .sheet-figure {
+	width: 6.8rem;
+	margin: 0 auto 0.5rem;
+}
+
+.inventory-slots {
+	display: grid;
+	gap: 0.12rem;
+}
+
+.inventory-slot {
+	display: flex;
+	gap: 0.45rem;
+	align-items: baseline;
+	border-bottom: 1px dashed rgba(74, 56, 38, 0.35);
+	overflow-wrap: anywhere;
+}
+
+.inventory-slot-label {
+	color: #7a3b2e;
+	font-size: 1.05rem;
+	white-space: nowrap;
+}
+
+.inventory-purse {
+	margin-top: 0.4rem;
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 36rem) {
+	.sheet-close {
+		top: 0.35rem;
+		right: 0.35rem;
+	}
+
+	.paper {
+		font-size: 1.22rem;
+		padding: 1.25rem 0.9rem 1rem;
+	}
+
+	.sheet-name {
+		font-size: 2.15rem;
+	}
+
+	.sheet-doll {
+		gap: 0.45rem;
+	}
+
+	.sheet-figure {
+		width: 6.8rem;
+	}
+
+	.sheet-slot {
+		padding: 0.2rem 0.45rem 0.3rem;
+	}
+
+	.sheet-slot-item {
+		font-size: 1.15rem;
+	}
+
+	.sheet-abilities {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+
+	.sheet-vital {
+		min-width: 4.4rem;
 	}
 }

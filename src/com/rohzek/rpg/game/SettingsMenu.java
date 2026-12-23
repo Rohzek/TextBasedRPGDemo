@@ -47,6 +47,8 @@ public final class SettingsMenu
 	 */
 	public static boolean open(GameIO io, String initialCommand)
 	{
+		// A screen like the shops: start cleared, not on the scene.
+		io.clearScreen();
 		if (initialCommand != null)
 		{
 			apply(initialCommand.trim().toLowerCase(Locale.ROOT));

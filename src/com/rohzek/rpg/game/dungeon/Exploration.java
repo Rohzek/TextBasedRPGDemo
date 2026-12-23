@@ -201,9 +201,11 @@ public class Exploration
 		case FIGHT:
 			return fight(room);
 		case INVENTORY:
+			io.clearScreen();
 			printInventory(this.character);
 			return null;
 		case CHARACTER:
+			io.clearScreen();
 			printCharacter(this.character);
 			return null;
 		case EQUIP:
@@ -246,11 +248,13 @@ public class Exploration
 			autosave();
 			return null;
 		case MAP:
+			io.clearScreen();
 			// Explicit request prints even while show_map is off.
 			Typewriter.TypeInstant(MapView.ascii(
 					MapView.dungeon(this.dungeon, this.currentRoomId)), Style.EXIT);
 			return null;
 		case HELP:
+			io.clearScreen();
 			printHelp();
 			return null;
 		case SAVE:
@@ -1841,7 +1845,12 @@ public class Exploration
 	}
 
 	// ------------------------------------------------------------------
-	// Shared displays (also used by the town menu)
+	// Shared displays (also used by the town menu). Callers clear
+	// the screen first when these are a command's whole result
+	// (character/inventory), so the sheet never dumps onto the
+	// scene behind it; the caller's press-Enter pause then
+	// clears again and redraws the scene. printCharacter embeds
+	// printInventory, so the clear must not live in either one.
 	// ------------------------------------------------------------------
 
 	public static void printInventory(Character character)

@@ -1,6 +1,13 @@
 import { Settings } from "../util/Settings.js";
 import { Style } from "../util/Style.js";
 import type { ClickableItem, GameIO, MapCell, MapState } from "../util/GameIO.js";
+import type { CharacterSnapshot } from "../game/CharacterSnapshot.js";
+import {
+	buildInventoryPaper,
+	buildSheetPaper,
+	collapseActions,
+	isSheetCommand,
+} from "./CharacterSheet.js";
 
 export type { ClickableItem, MapCell, MapState };
 
@@ -32,6 +39,14 @@ export type { ClickableItem, MapCell, MapState };
  * - Answering a normal prompt clears that prompt's buttons, unless
  *   the engine replaced them while the read was pending (the newer
  *   set belongs to the next prompt and is kept).
+ * - The paper character sheet (ui/CharacterSheet.ts) is an overlay:
+ *   the persistent Sheet button, or typing character/sheet/class
+ *   (aliases stats/status) while a snapshot exists, opens it without
+ *   submitting anything to the engine -- the pending read, queued
+ *   lines, and typewriter underneath are untouched, and closing
+ *   (X / Esc / backdrop) returns to exactly that prompt. On the
+ *   equip screen the engine's setInventoryPanel swaps the map panel
+ *   for the paper cut-out panel; the map returns on leaving.
  * - Button/clickable taps are accepted only while a read is pending
  *   and only once per prompt: after a submit, further taps are
  *   ignored until the next readLine(), so a double-tap cannot buy
@@ -51,6 +66,8 @@ export interface TerminalIOElements {
 	input?: HTMLInputElement;
 	clickablePanel?: HTMLElement;
 	mapPanel?: HTMLElement;
+	sheetButton?: HTMLButtonElement;
+	sheetModalRoot?: HTMLElement;
 }
 
 /** localStorage key for the player's map collapsed/expanded choice. */
@@ -150,6 +167,8 @@ export class TerminalIO implements GameIO {
 	private readonly input: HTMLInputElement;
 	private readonly clickablePanel: HTMLElement;
 	private readonly mapPanel: HTMLElement;
+	private readonly sheetButton: HTMLButtonElement;
+	private readonly sheetModalRoot: HTMLElement;
 
 	/** Serializes prints so lines never interleave mid-typewriter. */
 	private printChain: Promise<void> = Promise.resolve();
@@ -168,6 +187,14 @@ export class TerminalIO implements GameIO {
 	private clickableGeneration = 0;
 	/** Visual map state from the engine, if any. */
 	private mapState: MapState | null = null;
+	/** Latest character snapshot; null at title/creation. */
+	private snapshot: CharacterSnapshot | null = null;
+	/** True on the equip screen: paper panel replaces the map. */
+	private inventoryPanelActive = false;
+	/** Sheet modal overlay element while open, else null. */
+	private sheetOverlay: HTMLElement | null = null;
+	/** Element to refocus when the sheet modal closes. */
+	private sheetReturnFocus: HTMLElement | null = null;
 	private mapCollapsed: boolean;
 	/** Resolver for the readLine() currently waiting, if any. */
 	private pendingRead: ((line: string | null) => void) | null = null;
@@ -197,6 +224,12 @@ export class TerminalIO implements GameIO {
 		this.mapPanel =
 			elements.mapPanel ?? ensurePanel("map-panel", this.terminal, "after");
 		this.mapCollapsed = initialMapCollapsed();
+		this.sheetButton =
+			elements.sheetButton ?? ensureSheetButton();
+		this.sheetModalRoot =
+			elements.sheetModalRoot ?? ensureSheetModalRoot();
+		this.sheetButton.addEventListener("click", () => this.openSheet());
+		this.renderSheetButton();
 
 		this.form.addEventListener("submit", (event) => {
 			event.preventDefault();
@@ -311,6 +344,150 @@ export class TerminalIO implements GameIO {
 		this.renderMap();
 	}
 
+	/**
+	 * Latest character snapshot from the engine (null at title /
+	 * creation). Drives the persistent Sheet button (hidden with no
+	 * character), the sheet modal contents, and the inventory paper
+	 * panel; re-rendered in place when a fresh snapshot arrives
+	 * while either is showing (e.g. AC after equipping).
+	 */
+	setCharacterSnapshot(snapshot: CharacterSnapshot | null): void {
+		this.snapshot = snapshot;
+		this.renderSheetButton();
+		if (snapshot === null) {
+			this.closeSheet();
+		} else if (this.sheetOverlay !== null) {
+			this.renderSheetModal();
+		}
+		if (this.inventoryPanelActive) {
+			this.renderMap();
+		}
+	}
+
+	/**
+	 * Equip screen on/off: while on, the paper cut-out panel
+	 * replaces the map panel; the stored map state is untouched, so
+	 * the map returns exactly as it was when the screen closes.
+	 */
+	setInventoryPanel(active: boolean): void {
+		this.inventoryPanelActive = active;
+		this.renderMap();
+	}
+
+	private renderSheetButton(): void {
+		const snapshot = this.snapshot;
+		this.sheetButton.hidden = snapshot === null;
+		this.sheetButton.disabled = snapshot === null;
+		if (snapshot !== null) {
+			this.sheetButton.setAttribute(
+				"aria-label",
+				`Open character sheet for ${snapshot.name}`,
+			);
+		}
+	}
+
+	/** Open the paper sheet overlay; a no-op without a character. */
+	private openSheet(): void {
+		if (this.snapshot === null || this.sheetOverlay !== null) {
+			return;
+		}
+		this.sheetReturnFocus =
+			document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: this.input;
+		const overlay = document.createElement("div");
+		overlay.className = "sheet-overlay";
+		overlay.addEventListener("pointerdown", (event) => {
+			if (event.target === overlay) {
+				this.closeSheet();
+			}
+		});
+		overlay.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				this.closeSheet();
+			} else if (event.key === "Tab") {
+				this.trapSheetFocus(event);
+			}
+		});
+		this.sheetOverlay = overlay;
+		this.sheetModalRoot.appendChild(overlay);
+		this.renderSheetModal();
+		overlay
+			.querySelector<HTMLButtonElement>(".sheet-close")
+			?.focus({ preventScroll: true });
+	}
+
+	private renderSheetModal(): void {
+		const overlay = this.sheetOverlay;
+		if (overlay === null || this.snapshot === null) {
+			return;
+		}
+		const scrollTop =
+			overlay.querySelector(".sheet-scroll")?.scrollTop ?? 0;
+		overlay.textContent = "";
+		const dialog = document.createElement("div");
+		dialog.className = "sheet-dialog";
+		dialog.setAttribute("role", "dialog");
+		dialog.setAttribute("aria-modal", "true");
+		dialog.setAttribute(
+			"aria-label",
+			`Character sheet for ${this.snapshot.name}`,
+		);
+		const close = document.createElement("button");
+		close.type = "button";
+		close.className = "sheet-close";
+		close.textContent = "×";
+		close.setAttribute("aria-label", "Close character sheet");
+		close.addEventListener("click", () => this.closeSheet());
+		const scroll = document.createElement("div");
+		scroll.className = "sheet-scroll";
+		scroll.appendChild(buildSheetPaper(this.snapshot));
+		dialog.append(close, scroll);
+		overlay.appendChild(dialog);
+		scroll.scrollTop = scrollTop;
+	}
+
+	private closeSheet(): void {
+		if (this.sheetOverlay === null) {
+			return;
+		}
+		this.sheetOverlay.remove();
+		this.sheetOverlay = null;
+		const target = this.sheetReturnFocus;
+		this.sheetReturnFocus = null;
+		if (target !== null && target.isConnected && !target.hidden) {
+			target.focus({ preventScroll: true });
+		} else {
+			this.focusInput();
+		}
+	}
+
+	/** Keep Tab inside the sheet dialog while it is open. */
+	private trapSheetFocus(event: KeyboardEvent): void {
+		if (this.sheetOverlay === null) {
+			return;
+		}
+		const focusable = Array.from(
+			this.sheetOverlay.querySelectorAll<HTMLElement>(
+				'button, [href], input, [tabindex]:not([tabindex="-1"])',
+			),
+		).filter((node) => !node.hidden);
+		if (focusable.length === 0) {
+			event.preventDefault();
+			return;
+		}
+		const first = focusable[0];
+		const last = focusable[focusable.length - 1];
+		if (event.shiftKey && document.activeElement === first) {
+			event.preventDefault();
+			last.focus();
+		} else if (!event.shiftKey && document.activeElement === last) {
+			event.preventDefault();
+			first.focus();
+		}
+	}
+
 	clearScreen(): void {
 		this.terminal.textContent = "";
 		this.lastPrinted = "";
@@ -394,6 +571,18 @@ export class TerminalIO implements GameIO {
 	 * pending and only once per prompt; typed lines may type ahead.
 	 */
 	private submitLine(value: string, source: "typed" | "tap"): void {
+		if (
+			source === "typed" &&
+			this.snapshot !== null &&
+			isSheetCommand(value)
+		) {
+			// Paper sheet instead of a chatbox listing: open the
+			// overlay and submit nothing -- the pending prompt (or
+			// pause, or type-ahead queue) waits underneath exactly
+			// as it was. No echo line either.
+			this.openSheet();
+			return;
+		}
 		if (this.pendingRead === null) {
 			if (source === "tap") {
 				// Buttons are disabled in this state; this guard is
@@ -464,8 +653,12 @@ export class TerminalIO implements GameIO {
 				this.actionButton("Continue", "", "action-button continue-button"),
 			);
 		} else {
-			for (const action of this.actions) {
-				const button = this.actionButton(action, action, "action-button");
+			for (const action of collapseActions(this.actions)) {
+				const button = this.actionButton(
+					action.label,
+					action.command,
+					"action-button",
+				);
 				// Visible as a hint before the read starts, tappable
 				// only once it has (see lifecycle note).
 				button.disabled = !waiting;
@@ -600,6 +793,22 @@ export class TerminalIO implements GameIO {
 	private renderMap(): void {
 		const panel = this.mapPanel;
 		panel.textContent = "";
+		if (this.inventoryPanelActive && this.snapshot !== null) {
+			// Equip screen: paper cut-out instead of the map. The
+			// map state/collapsed preference are left alone, so the
+			// map returns untouched when the screen closes.
+			panel.hidden = false;
+			delete panel.dataset.kind;
+			panel.classList.remove("map-collapsed");
+			panel.classList.add("inventory-panel");
+			panel.setAttribute(
+				"aria-label",
+				`Your gear: ${this.snapshot.name}`,
+			);
+			panel.appendChild(buildInventoryPaper(this.snapshot));
+			return;
+		}
+		panel.classList.remove("inventory-panel");
 		const state = this.mapState;
 		if (state === null) {
 			panel.hidden = true;
@@ -666,6 +875,39 @@ export class TerminalIO implements GameIO {
 	private scrollToBottom(): void {
 		this.terminal.scrollTop = this.terminal.scrollHeight;
 	}
+}
+
+/** Persistent Sheet button: from index.html, or created in the toolbar. */
+function ensureSheetButton(): HTMLButtonElement {
+	const existing = document.getElementById("sheet-button");
+	if (existing instanceof HTMLButtonElement) {
+		return existing;
+	}
+	const button = document.createElement("button");
+	button.type = "button";
+	button.id = "sheet-button";
+	button.className = "toolbar-button sheet-button";
+	button.textContent = "Sheet";
+	button.hidden = true;
+	const toolbar = document.getElementById("toolbar");
+	if (toolbar !== null) {
+		toolbar.appendChild(button);
+	} else {
+		document.body.appendChild(button);
+	}
+	return button;
+}
+
+/** Modal mount point: from index.html, or created at body end. */
+function ensureSheetModalRoot(): HTMLElement {
+	const existing = document.getElementById("sheet-modal-root");
+	if (existing !== null) {
+		return existing;
+	}
+	const root = document.createElement("div");
+	root.id = "sheet-modal-root";
+	document.body.appendChild(root);
+	return root;
 }
 
 /** Find a panel by id, creating it beside its anchor if absent. */

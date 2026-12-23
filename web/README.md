@@ -9,17 +9,18 @@ account. Saves live in the browser's `localStorage` under `rpg:` keys.
 
 ```sh
 npm install
-npm run build   # typechecks, bundles to dist/rpg.js, copies index.html + rpg.css
+npm run build   # typechecks, bundles to dist/rpg.js, copies index.html + rpg.css + font
 npm test        # node:test suite (engine parity + UI pure logic)
 ```
 
-Serve the three files in `dist/` (`index.html`, `rpg.js`, `rpg.css`)
+Serve the four files in `dist/` (`index.html`, `rpg.js`, `rpg.css`,
+`ErikasHandwriting.woff2`)
 from any static host or subfolder. Paths are relative, so
 `example.com/rpg/` works as-is. There are no inline scripts or styles,
 so a strict CSP such as the following works:
 
 ```
-Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'
 ```
 
 ## URL parameters
@@ -57,6 +58,23 @@ phone and desktop.
   command string, so typed and tapped play are identical.
 - "Press Enter to continue..." pauses get a big **Continue** button.
 - Tap/click the terminal text to finish the line being typed.
+- **Sheet** (toolbar button, once a character exists) opens the paper
+  character sheet as an overlay -- identity, HP/MP/AC/XP, ability
+  scores, the paper cut-out figure with equipped gear in slots around
+  it, purse/pack, spells, class notes. Typing `character`, `sheet`,
+  or `class` (aliases `stats`/`status`) opens it too, instead of
+  printing the sheet into the chatbox. It never consumes a turn or a
+  prompt: close with the X, Esc, or tapping outside, and the game is
+  exactly where you left it. (The downloadable app keeps the printed
+  sheet; `talk` still shows an NPC's sheet in town.)
+- Town/dungeon scenes have one combined **inventory / equip** button
+  instead of separate inventory/equip (and no character button --
+  that's the Sheet button now). It opens the equip screen: the pack
+  listed in the terminal, equip/unequip rows below, and a paper
+  cut-out panel with current HP/AC/gear where the map usually is;
+  the map returns when you leave. Typed `inventory` still just lists,
+  typed `equip <item>` / `unequip <item>` work as before, and bare
+  typed `equip` opens the same screen in town and dungeon.
 - Text speed, color, dynamic text, and units are the in-game settings
   (`settings` command), same as the downloadable app. Color off
   renders all text in the default color; meaning is never carried by
@@ -77,9 +95,43 @@ phone and desktop.
   Continue button for press-enter pauses, input echo, auto-scroll.
   Also exports the pure helpers `main.ts` and `tests/ui.test.ts` use
   (style mapping, launch params, save-bundle encode/decode).
+- `src/ui/CharacterSheet.ts` — the paper sheet modal contents and
+  inventory cut-out panel (rendered from the engine's
+  `CharacterSnapshot`), plus the pure button/command logic
+  (`isSheetCommand`, `collapseActions`) its tests pin.
+- `src/ui/ErikasHandwriting.woff2` — Erika's handwriting font, used
+  only on the paper sheet/panel (see below).
 - `src/ui/rpg.css` — Night City terminal theme: dark background,
   cyan/magenta neon, monospace, big touch targets, 16px input text
   (no iOS focus zoom), responsive down to phone widths.
 
 See `CONTRACT.md` for the port-wide rules (async IO, seed hashing,
 storage seam) the rest of `src/` follows.
+
+## The handwriting font (swap point)
+
+The paper sheet is set in Erika's own handwriting. Source:
+`ErikasHandwriting.otf` (Fontself export, family "ErikasHandwriting",
+200 codepoints: Latin letters, digits, common punctuation, Latin-1
+accents, curly quotes/dashes). The shipped file is a woff2
+conversion/subset made with fontTools, keeping every codepoint the
+original has (58 KB OTF -> ~25 KB woff2):
+
+```sh
+python3 -m fontTools.subset ErikasHandwriting.otf \
+  --output-file=src/ui/ErikasHandwriting.woff2 --flavor=woff2 \
+  --unicodes="U+0000-00FF,U+0100-024F,U+2000-206F,U+20AC,U+2122,U+2212" \
+  --layout-features='*' --name-IDs='*' \
+  --notdef-glyph --notdef-outline --recommended-glyphs
+```
+
+To swap in a new version of her handwriting, re-run that conversion
+over `src/ui/ErikasHandwriting.woff2` (the build copies it beside
+`rpg.css` in `dist/`; `@font-face` in `rpg.css` references it by
+relative same-origin URL, family name "Erikas Handwriting", with
+cursive/handwriting fallbacks). Note the font has no symbol glyphs
+(♥ ★ ⚔ etc.): the sheet renders those few symbols in a fallback
+font stack (`.sheet-symbol`) and draws the figure's sword/shield as
+SVG, so nothing shows as tofu. If a future export adds symbols,
+they will simply start rendering in her handwriting where the
+fallback stack is not applied -- check `.sheet-symbol` then.

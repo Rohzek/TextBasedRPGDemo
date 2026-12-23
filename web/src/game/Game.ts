@@ -24,6 +24,8 @@ import { Town } from "./town/Town.js";
 import { TownDialogue } from "./town/TownDialogue.js";
 import { TownMap } from "./town/TownMap.js";
 import { TownNpc } from "./town/TownNpc.js";
+import { characterSnapshot } from "./CharacterSnapshot.js";
+import type { CharacterSnapshot } from "./CharacterSnapshot.js";
 import { Combat } from "./Combat.js";
 import { Examine } from "./Examine.js";
 import { SettingsMenu } from "./SettingsMenu.js";
@@ -99,18 +101,30 @@ export class Game {
 		this.io.setClickableItems?.(title, items);
 	}
 
+	/**
+	 * Fresh structured snapshot of the player character for the
+	 * front end's sheet/inventory modal (see CharacterSnapshot.ts),
+	 * or null before a character exists (title/creation). Also
+	 * pushed via GameIO.setCharacterSnapshot with the map panel.
+	 */
+	public characterSnapshot(): CharacterSnapshot | null {
+		return this.character == null ? null : characterSnapshot(this.character);
+	}
+
 	/** Town map panel while in town and show_map is on, else null. */
 	private emitTownMap(): void {
 		this.io.setMap?.(Settings.showMap
 			? MapView.town(this.town().name, this.character.visitedTiles,
 				this.character.townTile)
 			: null);
+		this.io.setCharacterSnapshot?.(this.characterSnapshot());
 	}
 
-	/** No map/clickables outside town/dungeon contexts. */
+	/** No map/clickables/sheet outside town/dungeon contexts. */
 	private clearPanels(): void {
 		this.io.setMap?.(null);
 		this.io.setClickableItems?.("", null);
+		this.io.setCharacterSnapshot?.(null);
 	}
 
 	private async readLine(): Promise<string | null> {
@@ -1559,6 +1573,7 @@ export class Game {
 
 			if (choice === "map")
 			{
+				this.io.clearScreen();
 				// Explicit request shows the map even while show_map
 				// is off: emit it once; the next scene re-emits per
 				// the setting.
@@ -1831,10 +1846,12 @@ export class Game {
 			case "inventory":
 			case "inv":
 			case "i":
+				this.io.clearScreen();
 				await Exploration.printInventory(this.character);
 				break;
 			case "character":
 			case "stats":
+				this.io.clearScreen();
 				await Exploration.printCharacter(this.character);
 				break;
 			case "dungeon":
@@ -1864,6 +1881,7 @@ export class Game {
 				await this.pauseAndClear();
 				return;
 			case "help":
+				this.io.clearScreen();
 				await Typewriter.Type("Walk with walk/go/north/south/east/west (or n/s/e/w); "
 						+ "back (or leave) returns the way you came. "
 						+ "Rose southwest, Elior by the gate, Erika northeast, Ali west of "
@@ -3238,6 +3256,7 @@ export class Game {
 		}
 		if (choice === "map")
 		{
+			this.io.clearScreen();
 			this.io.setMap?.(MapView.town(this.town().name,
 				this.character.visitedTiles, this.character.townTile));
 			await Typewriter.TypeInstant(MapView.ascii(MapView.town(
@@ -3270,11 +3289,13 @@ export class Game {
 		}
 		if (choice === "inventory" || choice === "inv" || choice === "i")
 		{
+			this.io.clearScreen();
 			await Exploration.printInventory(this.character);
 			return 0;
 		}
 		if (choice === "character" || choice === "stats" || choice === "sheet")
 		{
+			this.io.clearScreen();
 			await Exploration.printCharacter(this.character);
 			return 0;
 		}
@@ -3360,6 +3381,7 @@ export class Game {
 		}
 		if (choice === "help" || choice === "?")
 		{
+			this.io.clearScreen();
 			await Typewriter.Type("Your room: 'store <item>' / 'retrieve <item>' "
 					+ "move things between pack and chest, 'inventory', "
 					+ "'equip', 'rest' restores slots/pool (not HP), "
@@ -3791,8 +3813,15 @@ export class Game {
 
 	private async equipScreen(): Promise<void> {
 		this.io.clearScreen();
+		// Web: paper cut-out panel replaces the map on this screen
+		// only; snapshot pushes keep its HP/AC/gear current.
+		this.io.setInventoryPanel?.(true);
+		this.io.setCharacterSnapshot?.(this.characterSnapshot());
+		try
+		{
 		while (true)
 		{
+			this.io.setCharacterSnapshot?.(this.characterSnapshot());
 			await Exploration.printInventory(this.character);
 			await Typewriter.Type("[equip <item> / equip <item> off hand / unequip <item> / back]",
 					Style.COMMAND);
@@ -3856,10 +3885,16 @@ export class Game {
 						Style.WARNING);
 			}
 			await this.saveCharacter();
+			this.io.setCharacterSnapshot?.(this.characterSnapshot());
 			if (!await this.pauseAndClear())
 			{
 				return;
 			}
+		}
+		}
+		finally
+		{
+			this.io.setInventoryPanel?.(false);
 		}
 	}
 

@@ -646,10 +646,16 @@ export class Character
 		}
 	}
 
-	private CalculateExperience(): number
+	/** Total XP at which the next level is gained. */
+	public experienceForNextLevel(): number
 	{
 		const scale = 150;
 		return Math.trunc(scale * Math.pow(this.level + 1, 2.0) - scale * (this.level + 1));
+	}
+
+	private CalculateExperience(): number
+	{
+		return this.experienceForNextLevel();
 	}
 
 	/** Async: prints through Typewriter. */
