@@ -227,7 +227,7 @@ test("combat outcomes: fled, input ended, defused, heal without potion keeps tur
 
 	const healed = await runFight(7, ["heal", "run"]);
 	assert.equal(healed.outcome, Combat.Outcome.FLED);
-	assert.match(healed.io.transcript(), /You have no healing potion to drink!/);
+	assert.match(healed.io.transcript(), /You have no healing potion or food to use!/);
 });
 
 test("examine matching: exact, ambiguous, none, normalize", () =>

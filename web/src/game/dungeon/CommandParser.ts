@@ -111,10 +111,30 @@ export class CommandParser {
         );
       case "use":
       case "drink":
+      case "eat":
       case "hit":
       case "strike":
       case "open":
         return CommandParser.parseUse(verb, rest);
+      case "light":
+        // "light torch" / "light lantern" = use the light source.
+        return new CommandParser.Command(
+          CommandParser.Type.USE, rest === "" ? "torch" : rest, null);
+      case "mark":
+        // "mark" / "mark room" = chalk-mark this room.
+        return new CommandParser.Command(
+          CommandParser.Type.USE, "chalk", null);
+      case "rest":
+      case "camp":
+        // Bedroll rest (tent if that's what you carry; the
+        // exploration layer picks the best carried rest gear).
+        return new CommandParser.Command(
+          CommandParser.Type.USE, rest === "" ? "bedroll" : rest, null);
+      case "throw":
+      case "scatter":
+        // "throw acid vial" (at the room's enemy, if any).
+        return new CommandParser.Command(
+          CommandParser.Type.USE, rest, "enemy");
       case "talk":
       case "speak":
       case "chat":

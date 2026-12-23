@@ -984,7 +984,7 @@ export function planActions(input: PlanInput): ActionPlan {
 			const reason = healChoices.find(
 				(c) => c.disabledReason?.startsWith("No potions"))?.disabledReason
 				?? healChoices.find((c) => c.disabledReason)?.disabledReason
-				?? "No potions or healing magic available";
+				?? "No potions, food, or healing magic available";
 			return coreButton("heal", "heal", available, {
 				popup: "heal",
 				title: available ? "choose healing" : reason,

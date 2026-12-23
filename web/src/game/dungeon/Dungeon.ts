@@ -3,6 +3,7 @@ import { Enemy } from "../enemies/Enemy.js";
 import { EnemyFactory } from "../enemies/EnemyFactory.js";
 import { NpcSheet } from "../npc/NpcSheet.js";
 import { JavaRandom } from "../../util/JavaRandom.js";
+import { Descriptions } from "../Descriptions.js";
 import { Direction } from "./Direction.js";
 import { Room } from "./Room.js";
 
@@ -37,6 +38,12 @@ export class Dungeon {
   rooms: Room[] = [];
   startId = 0;
   bossId = 0;
+  /**
+   * Bedroll/tent rest already spent this RUN (not per floor:
+   * descending keeps it spent, leaving/death ends the run and the
+   * next run starts fresh). Persisted in the .run save.
+   */
+  bedrollUsed = false;
 
   /** For save/load reconstruction; generation fills the fields in. */
   constructor() {}
@@ -478,6 +485,13 @@ export class Dungeon {
             room.mimic = true;
             Dungeon.placeEnemy(room, EnemyFactory.mimic(dungeon.floor, random), false);
           }
+          // Locked chests (~35% of non-mimic chests), derived from
+          // seed+room so generation consumes no extra RNG draws.
+          if (room.feature === "chest" && !room.mimic) {
+            const hash = (Math.imul(dungeon.seed | 0, 2654435761)
+              ^ Math.imul(room.id + 1, 40503)) >>> 0;
+            room.featureLocked = hash % 100 < 35;
+          }
           break;
         case Room.Kind.NPC: {
           const npc = Dungeon.NPCS[random.nextInt(Dungeon.NPCS.length)];
@@ -526,6 +540,11 @@ export class Dungeon {
       }
       room.description = Dungeon.describe(room, dungeon.floor, random);
       room.lookDescription = Dungeon.describeLook(room, random);
+      // Dark rooms, seeded by hash only: no generation RNG is
+      // consumed, so contents and seeded parity are unchanged.
+      room.dark = Descriptions.darkForRoom(dungeon.seed, dungeon.floor,
+        room.id, room.kind);
+      room.lit = !room.dark;
     }
   }
 
@@ -601,6 +620,10 @@ export class Dungeon {
           "Leather Gloves",
           "Leather Boots",
           "Leather Helmet",
+          // Adventuring gear (tier 1): food, light, tools.
+          "Rations", "Torch", "Candle", "Chalk", "Crowbar",
+          "Hempen Rope", "Ball Bearings", "Caltrops", "Bedroll",
+          "Cheese Wedge", "Oil Flask", "Club", "Javelin",
         ];
         break;
       case 2:
@@ -613,6 +636,10 @@ export class Dungeon {
           "Leather Buckler",
           "Studded Leather Gloves",
           "Studded Leather Boots",
+          // Tier-2 gear joins the pool.
+          "Healer's Kit", "Thieves' Tools", "Steel Mirror",
+          "Hooded Lantern", "Holy Water", "Acid Vial",
+          "Grappling Hook", "Handaxe", "Rations", "Torch",
         ];
         break;
       default:
@@ -625,6 +652,10 @@ export class Dungeon {
           "Leather Kite Shield",
           "Shortsword+1",
           "Iron Helmet",
+          // Tier-3/4 gear: cures, fire, poison, big weapons.
+          "Antitoxin", "Alchemist's Fire", "Navigator's Tools",
+          "Basic Poison", "Battleaxe", "Rapier", "Greataxe",
+          "Light Crossbow", "Healer's Kit", "Tent",
         ];
         break;
     }

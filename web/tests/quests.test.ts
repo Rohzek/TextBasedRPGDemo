@@ -185,11 +185,11 @@ test("board refresh on boss milestone", () => {
   assert.notDeepEqual(town.questBoard.map((q) => q.id), before);
 });
 
-test("v4 save migrates; v5 roundtrip preserves quest + Skye state", () => {
+test("v4 save migrates; v6 roundtrip preserves quest + Skye state", () => {
   const fresh = new Town();
   fresh.name = "Meadowhelm";
   const v5 = JSON.parse(fresh.toJson()) as Record<string, unknown>;
-  assert.equal(v5["version"], 5);
+  assert.equal(v5["version"], 6);
   const v4: Record<string, unknown> = { ...v5, version: 4 };
   for (const key of ["quest_board", "active_quests", "quest_completions",
     "quest_serial", "small_opinion_seen", "skye_stock", "skye_stock_from",

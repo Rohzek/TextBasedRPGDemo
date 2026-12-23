@@ -144,6 +144,12 @@ export class Load
 				&& asBoolean(json["arcane_recovery_used"]);
 			character.mageArmor = has(json, "mage_armor")
 				&& asBoolean(json["mage_armor"]);
+			character.poisoned = has(json, "poisoned")
+				&& asBoolean(json["poisoned"]);
+			character.poisonGuard = has(json, "poison_guard")
+				&& asBoolean(json["poison_guard"]);
+			character.poisonedWeapon = has(json, "poisoned_weapon")
+				&& asBoolean(json["poisoned_weapon"]);
 			// Class-proficiency migration: gear this class may not use
 			// (equipped before restrictions existed) returns to the
 			// pack with a notice; items are never deleted.
@@ -291,10 +297,31 @@ export class Load
 		const items: Item[] = [];
 		for (const element of asArray(json["items"]))
 		{
-			const item = Items.byName(asString(element));
+			// "Name" (old saves) or {name, charges} for gear.
+			let name: string;
+			let charges: number | undefined = undefined;
+			if (typeof element === "object" && element !== null
+				&& !Array.isArray(element))
+			{
+				const entry = element as JsonObject;
+				name = asString(entry["name"]);
+				if (typeof entry["charges"] === "number")
+				{
+					charges = Math.max(0, Math.trunc(entry["charges"]));
+				}
+			} else
+			{
+				name = asString(element);
+			}
+			const item = Items.byName(name);
 			if (item != null && item !== Items.NOTHING)
 			{
-				items.push(item.copy());
+				const copy = item.copy();
+				if (charges !== undefined && copy.charges != null)
+				{
+					copy.charges = charges;
+				}
+				items.push(copy);
 			}
 		}
 

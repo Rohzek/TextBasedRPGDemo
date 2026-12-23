@@ -1,5 +1,9 @@
 # Web port plan
 
+> **2026-12-23:** `main` is web-only. The Java version is frozen on the
+> `java_version` branch; this document is kept as architecture/save-format
+> history. New features land in the TypeScript web version only.
+
 Goal: the same game, playable in the browser on rohzek.com, **in addition
 to** the downloadable Java app — not instead of it. The Java version is the
 reference implementation; the web version is a TypeScript port of the engine

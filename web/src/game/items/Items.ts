@@ -182,7 +182,59 @@ export class Items
 					new Item("Sealed Scroll", 10.0, 1.0),
 					new Item("Dusty Tome", 15.0, 3.0),
 					new Item("Lute String", 2.0, 0.1),
-					new Item("Torn Ledger Page", 1.0, 0.1)];
+					new Item("Torn Ledger Page", 1.0, 0.1),
+					// Adventuring gear (SRD equipment, economy-scaled
+					// prices; behavior table in items/Gear.ts, notes in
+					// docs/ITEMS.md). Food heals less than potions and
+					// costs far less; every row has a wired use.
+					new Item("Rations", 0.5, 2.0),
+					new Item("Hearty Stew", 0.3, 1.0),
+					new Item("Meat Pie", 0.2, 0.5),
+					new Item("Cheese Wedge", 0.1, 0.5),
+					new Item("Dried Fruit", 0.1, 0.5),
+					new Item("Fresh Fish", 0.2, 1.0),
+					new Item("Tankard of Ale", 0.05, 1.0),
+					new Item("Waterskin", 0.2, 5.0, 3),
+					new Item("Bedroll", 1.0, 7.0),
+					new Item("Tent", 2.0, 20.0),
+					new Item("Torch", 0.05, 1.0),
+					new Item("Candle", 0.02, 0.1),
+					new Item("Hooded Lantern", 5.0, 2.0),
+					new Item("Oil Flask", 0.1, 1.0),
+					new Item("Tinderbox", 0.5, 1.0, 5),
+					new Item("Hempen Rope", 1.0, 10.0),
+					new Item("Grappling Hook", 2.0, 4.0),
+					new Item("Thieves' Tools", 10.0, 1.0),
+					new Item("Crowbar", 2.0, 5.0),
+					new Item("Steel Mirror", 5.0, 0.5),
+					new Item("Chalk", 0.01, 0.1, 10),
+					new Item("Healer's Kit", 5.0, 3.0, 5),
+					new Item("Herbalism Kit", 5.0, 3.0),
+					new Item("Navigator's Tools", 10.0, 2.0),
+					new Item("Fishing Tackle", 1.0, 4.0),
+					new Item("Antitoxin", 15.0, 0.5),
+					new Item("Holy Water", 8.0, 1.0),
+					new Item("Acid Vial", 8.0, 1.0),
+					new Item("Alchemist's Fire", 12.0, 1.0),
+					new Item("Ball Bearings", 1.0, 2.0),
+					new Item("Caltrops", 1.0, 2.0),
+					new Item("Net", 1.0, 3.0),
+					new Item("Hunting Trap", 5.0, 25.0),
+					new Item("Basic Poison", 20.0, 0.5),
+					new Weapon("Club", 0.1, 2.0, "1d4", Weapon.DamageType.BLUDGEONING,
+							Weapon.Enchantment.NONE, 1, false),
+					new Weapon("Javelin", 0.5, 2.0, "1d6", Weapon.DamageType.PIERCING,
+							Weapon.Enchantment.NONE, 1, false),
+					new Weapon("Handaxe", 5.0, 2.0, "1d6", Weapon.DamageType.SLASHING,
+							Weapon.Enchantment.NONE, 1, true),
+					new Weapon("Battleaxe", 10.0, 4.0, "1d8", Weapon.DamageType.SLASHING,
+							Weapon.Enchantment.NONE, 1, false),
+					new Weapon("Rapier", 25.0, 2.0, "1d8", Weapon.DamageType.PIERCING,
+							Weapon.Enchantment.NONE, 1, false),
+					new Weapon("Greataxe", 30.0, 7.0, "1d12", Weapon.DamageType.SLASHING,
+							Weapon.Enchantment.NONE, 2, false),
+					new Weapon("Light Crossbow", 25.0, 5.0, "1d8", Weapon.DamageType.PIERCING,
+							Weapon.Enchantment.NONE, 2, false)];
 
 	private constructor()
 	{
@@ -225,6 +277,9 @@ export class Items
 		["gauntlets", "gloves"], ["gauntlet", "gloves"],
 		["heal", "healing"], ["health", "healing"],
 		["mp", "mana"],
+		["ration", "rations"], ["rope", "hempen"], ["lantern", "hooded"],
+		["oil", "flask"],
+		["bearings", "ball"], ["fire", "alchemist"], ["ale", "tankard"],
 	]);
 
 	/** Normalize a typed or catalog name into comparable tokens. */

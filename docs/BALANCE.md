@@ -124,3 +124,32 @@ dice rather than 4d6-drop-lowest (which would add ~1.7 per score)
 to avoid silent power creep -- switching is Erika's call. Racial
 bonuses now actually apply (they silently never did before), which
 is a small real buff, documented here on purpose.
+
+## Items, food, and restock (web)
+
+Food is the cheap healing floor: 1d2-1d4 for 0.05-0.5 gp against
+the Lesser Potion's 1d4+1 for 3 gp, so potions stay the in-combat
+premium while food tops up between fights (both share the combat
+heal popup; bare `heal` still spends the weakest potion first).
+Herbalism +2 makes a 5 gp kit pay for itself after ~3 meals.
+
+Bedroll (60% max HP) / tent (75%) once per run is the big lever:
+roughly one extra boss attempt per run for 1-2 gp, gated by
+needing a safe room and being spent across floors, so it rewards
+retreating to cleared rooms instead of replacing potions. Veto
+point: if runs feel too forgiving, drop bedroll to 50% before
+touching potion prices.
+
+Light is information, not power: +15% search / +10% mimic-spot
+in lit rooms for a 0.05 gp torch makes searching without light
+the deliberate risk. Thrown vials (2d6 for 8 gp, miss wastes)
+sit below a smite but above a cantrip; hindrances (-3 next
+attack, save negates) are worth ~15% of one enemy swing for
+1 gp. Poison ticks (1d4/combat round, 1d2/room) make antitoxin
+and retreat matter without a death spiral at low HP.
+
+Restock cadence (2 runs or 2 new faces) keeps Rose finite and
+shuffled while guaranteeing the basics (tier healing potion,
+rations, torches) so a bad shuffle never soft-locks healing.
+Clearing sold-to-Rose items is the cost of the turnover and is
+announced in her dialogue; her till never resets.

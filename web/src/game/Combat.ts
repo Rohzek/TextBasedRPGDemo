@@ -1,6 +1,8 @@
 import type { Character } from "./character/Character.js";
 import { characterSnapshot } from "./CharacterSnapshot.js";
 import type { Enemy } from "./enemies/Enemy.js";
+import { Gear } from "./items/Gear.js";
+import type { Item } from "./items/Item.js";
 import { ItemPotion } from "./items/ItemPotion.js";
 import { Items } from "./items/Items.js";
 import type { Weapon } from "./items/Weapon.js";
@@ -63,6 +65,20 @@ export class Combat
 	private wildShape = false;
 	private wildShapeHpBefore = -1;
 	private enemyHeld = false;
+	/** Attack-roll penalty on the enemy's next turn (bearings etc). */
+	private enemyAttackPenalty = 0;
+	/** Alchemist's fire: burning turns remaining (1d4 at turn start). */
+	private enemyBurningTurns = 0;
+	/** Oil-soaked: next alchemist's fire hit deals +1d6. */
+	private enemyOiled = false;
+	/**
+	 * Pre-scattered room hazard ("ball bearings"/"caltrops"/
+	 * "hunting trap"/"oil flask") set by Exploration before the
+	 * fight; applies on the enemy's first turn.
+	 */
+	public roomHazard: string | null = null;
+	/** Item the player declared from exploration ("throw acid vial"). */
+	public queuedThrow: string | null = null;
 	private greaterSmiteDeclared = false;
 	public character: Character;
 	public enemy!: Enemy;
@@ -98,6 +114,9 @@ export class Combat
 		this.wildShape = false;
 		this.wildShapeHpBefore = -1;
 		this.enemyHeld = false;
+		this.enemyAttackPenalty = 0;
+		this.enemyBurningTurns = 0;
+		this.enemyOiled = false;
 		if (!this.combatTestMode)
 		{
 			this.character.recalculateAC();
@@ -222,6 +241,15 @@ export class Combat
 	private async PlayerTurn(): Promise<boolean>
 	{
 		this.UpdateTitleWindow();
+		if (this.queuedThrow !== null)
+		{
+			const queued = this.queuedThrow;
+			this.queuedThrow = null;
+			if (await this.ThrowItem(queued))
+			{
+				return true;
+			}
+		}
 		while (true)
 		{
 			await Typewriter.Type("\nWhat would you like to do?");
@@ -264,6 +292,11 @@ export class Combat
 				options += ", Defuse";
 				actions.push("defuse");
 			}
+			if (this.throwableItems().length > 0)
+			{
+				options += ", Throw <item>";
+				actions.push("throw");
+			}
 			options += ", Run]";
 			actions.push("run");
 			if (printsActionOptions(this.io)) {
@@ -296,14 +329,50 @@ export class Combat
 			}
 			if (playerInput === "heal" || playerInput === "h"
 				|| playerInput.startsWith("heal ")
-				|| playerInput.startsWith("drink "))
+				|| playerInput.startsWith("drink ")
+				|| playerInput.startsWith("eat ")
+				|| playerInput.startsWith("use "))
 			{
-				const named = playerInput.replace(/^(heal|drink)\s+/, "").trim();
+				const named = playerInput
+					.replace(/^(heal|drink|eat|use)\s+/, "").trim();
 				if (await this.Heal(named === "heal" || named === "h" ? "" : named))
 				{
 					return true;
 				}
-				// No potion: don't waste the turn, ask again.
+				// Nothing to use: don't waste the turn, ask again.
+				continue;
+			}
+			if (playerInput === "throw" || playerInput.startsWith("throw ")
+				|| playerInput.startsWith("scatter "))
+			{
+				const named = playerInput.replace(/^(throw|scatter)\s+/, "").trim();
+				if (named === "" || named === "throw")
+				{
+					const options = this.throwableItems()
+						.map(item => item.name.toLowerCase());
+					await Typewriter.Type(options.length === 0
+						? "\nNothing throwable in your pack."
+						: "\nThrow what? (" + options.join(", ") + ")",
+						Style.COMMAND);
+					if (options.length > 0)
+					{
+						this.io.setActions?.([...options.map(
+							name => "throw " + name), "cancel"]);
+						this.io.setClickableItems?.("", null);
+						const pick = await this.io.readLine();
+						if (pick !== null && pick.trim().toLowerCase() !== "cancel"
+							&& await this.ThrowItem(pick.trim().toLowerCase()
+								.replace(/^throw\s+/, "")))
+						{
+							return true;
+						}
+					}
+					continue;
+				}
+				if (await this.ThrowItem(named))
+				{
+					return true;
+				}
 				continue;
 			}
 			if (playerInput === "lay on hands" || playerInput === "lay"
@@ -646,6 +715,14 @@ export class Combat
 				roll += mark;
 				await Typewriter.Type("Your mark bites for +" + mark + " damage.", Style.XP);
 			}
+			if (this.character.poisonedWeapon)
+			{
+				this.character.poisonedWeapon = false;
+				const poison = Rng.roll("2d4");
+				roll += poison;
+				await Typewriter.Type("Basic poison bites for +" + poison
+					+ " damage.", Style.XP);
+			}
 			if (this.enemy.rageActive && roll > 1)
 			{
 				roll = Math.max(1, Math.trunc(roll / 2));
@@ -704,6 +781,49 @@ export class Combat
 					detail: "heals " + potion.level.getValue() + " HP \u00b7 "
 						+ count + " owned" });
 			}
+			// Food and drink heal less than potions but belong in
+			// the same popup -- eating is a heal choice too.
+			const foodBonus = Gear.foodBonus(this.character.inventory.items);
+			const foods = new Map<string, { item: Item; count: number }>();
+			for (const item of this.character.inventory.items)
+			{
+				if (Gear.isFood(item))
+				{
+					const entry = foods.get(item.name) ?? { item, count: 0 };
+					entry.count++;
+					foods.set(item.name, entry);
+				}
+			}
+			for (const { item, count } of foods.values())
+			{
+				const def = Gear.def(item.name) as Gear.Def;
+				choices.push({ kind: "item",
+					label: count > 1 ? item.name + " \u00d7" + count : item.name,
+					command: "heal " + item.name.toLowerCase(),
+					detail: "heals " + def.heal
+						+ (foodBonus > 0 && def.kind === "food"
+							? "+" + foodBonus : "")
+						+ " HP \u00b7 " + count + " owned" });
+			}
+			for (const item of this.character.inventory.items)
+			{
+				if (item.name === "Healer's Kit")
+				{
+					choices.push({ kind: "item",
+						label: Gear.displayName(item),
+						command: "heal healer's kit",
+						detail: "heals 1d4+1 HP \u00b7 " + (item.charges ?? 0)
+							+ " charges" });
+					break;
+				}
+			}
+			if (this.character.poisoned
+				&& Gear.has(this.character.inventory.items, "Antitoxin"))
+			{
+				choices.push({ kind: "item", label: "Antitoxin",
+					command: "heal antitoxin",
+					detail: "cures your poison" });
+			}
 		}
 		if (this.character.isPaladin() && this.character.layOnHandsRemaining() > 0)
 		{
@@ -739,9 +859,9 @@ export class Combat
 		{
 			choices.push({ kind: "item", label: "No healing available",
 				command: "heal",
-				detail: "No potions or healing magic available",
+				detail: "No potions, food, or healing magic available",
 				disabled: true,
-				disabledReason: "No potions or healing magic available" });
+				disabledReason: "No potions, food, or healing magic available" });
 		}
 		this.io.setContextChoices?.(choices);
 	}
@@ -760,13 +880,30 @@ export class Combat
 			await Typewriter.Type("\nYou have " + this.character.health.current + " HP left.");
 			return true;
 		}
+		// Named food / healer's kit / antitoxin (heal popup rows).
+		if (named !== "")
+		{
+			const gear = this.namedGear(named);
+			if (gear !== null)
+			{
+				return this.useGearHeal(gear);
+			}
+		}
 		const potion = named === "" ? this.weakestHealingPotion()
 			: this.namedHealingPotion(named);
 		if (potion === null)
 		{
+			if (named === "")
+			{
+				const food = this.weakestFood();
+				if (food !== null)
+				{
+					return this.useGearHeal(food);
+				}
+			}
 			await Typewriter.Type(named === ""
-				? "\nYou have no healing potion to drink!"
-				: "\nYou have no " + named + " to drink!", Style.WARNING);
+				? "\nYou have no healing potion or food to use!"
+				: "\nYou have no " + named + " to use!", Style.WARNING);
 			return false;
 		}
 		const index = this.character.inventory.items.indexOf(potion);
@@ -780,6 +917,304 @@ export class Combat
 			+ (this.character.health.current - before) + " HP.", Style.HEALING);
 		await Typewriter.Type("You have " + this.character.health.current + " HP left.");
 		return true;
+	}
+
+	/** Food/drink, Healer's Kit, or Antitoxin matching a typed name. */
+	private namedGear(named: string): Item | null
+	{
+		let partial: Item | null = null;
+		for (const item of this.character.inventory.items)
+		{
+			const def = Gear.def(item.name);
+			if (def === null || !(Gear.isFood(item)
+				|| def.kind === "healer" || def.kind === "antitoxin"))
+			{
+				continue;
+			}
+			if (item.name.toLowerCase() === named)
+			{
+				return item;
+			}
+			if (item.name.toLowerCase().includes(named) && partial === null)
+			{
+				partial = item;
+			}
+		}
+		return partial;
+	}
+
+	/** Weakest food/drink owned (by average heal), for bare "heal". */
+	private weakestFood(): Item | null
+	{
+		let weakest: Item | null = null;
+		let weakestAvg = Infinity;
+		for (const item of this.character.inventory.items)
+		{
+			if (!Gear.isFood(item))
+			{
+				continue;
+			}
+			const avg = Combat.diceAverage(
+				(Gear.def(item.name) as Gear.Def).heal as string);
+			if (avg < weakestAvg)
+			{
+				weakestAvg = avg;
+				weakest = item;
+			}
+		}
+		return weakest;
+	}
+
+	private static diceAverage(notation: string): number
+	{
+		const match = /^(\d*)d(\d+)([+-]\d+)?$/.exec(notation);
+		if (match === null)
+		{
+			return 0;
+		}
+		const count = match[1] === "" ? 1 : Number(match[1]);
+		return count * (Number(match[2]) + 1) / 2
+			+ (match[3] === undefined ? 0 : Number(match[3]));
+	}
+
+	/** Eat/drink, spend a healer charge, or take antitoxin. */
+	private async useGearHeal(item: Item): Promise<boolean>
+	{
+		const def = Gear.def(item.name) as Gear.Def;
+		const before = this.character.health.current;
+		if (def.kind === "antitoxin")
+		{
+			this.removeItem(item);
+			if (this.character.poisoned)
+			{
+				this.character.poisoned = false;
+				await Typewriter.Type("\nYou take the antitoxin. The poison "
+					+ "loosens its grip and lets go.", Style.HEALING);
+			} else
+			{
+				this.character.poisonGuard = true;
+				await Typewriter.Type("\nYou take the antitoxin. Whatever "
+					+ "bites you next, its venom will find no purchase.",
+					Style.HEALING);
+			}
+			return true;
+		}
+		if (def.kind === "healer")
+		{
+			if (Gear.spendCharge(item) === "empty")
+			{
+				this.removeItem(item);
+			}
+			this.character.health.Restore(Rng.roll("1d4+1"));
+			await Typewriter.Type("\nYou patch yourself up with the healer's kit "
+				+ "and recover " + (this.character.health.current - before)
+				+ " HP. (" + (item.charges ?? 0) + " charges left)",
+				Style.HEALING);
+			await Typewriter.Type("You have " + this.character.health.current + " HP left.");
+			return true;
+		}
+		// Food or drink.
+		const bonus = def.kind === "food"
+			? Gear.foodBonus(this.character.inventory.items) : 0;
+		this.character.health.Restore(Rng.roll(def.heal as string) + bonus);
+		if (Gear.spendCharge(item) !== "spent")
+		{
+			this.removeItem(item);
+		}
+		await Typewriter.Type("\nYou " + (def.kind === "drink" ? "drink" : "eat")
+			+ " the " + item.name + " and recover "
+			+ (this.character.health.current - before) + " HP.", Style.HEALING);
+		await Typewriter.Type("You have " + this.character.health.current + " HP left.");
+		return true;
+	}
+
+	private removeItem(item: Item): void
+	{
+		const index = this.character.inventory.items.indexOf(item);
+		if (index >= 0)
+		{
+			this.character.inventory.items.splice(index, 1);
+		}
+	}
+
+	/** Throwable/scatterable gear in the pack, distinct by name. */
+	private throwableItems(): Item[]
+	{
+		const seen = new Set<string>();
+		const items: Item[] = [];
+		for (const item of this.character.inventory.items)
+		{
+			if (Gear.isThrowable(item) && !seen.has(item.name))
+			{
+				seen.add(item.name);
+				items.push(item);
+			}
+		}
+		return items;
+	}
+
+	/**
+	 * Throw/scatter a consumable: holy water, acid, alchemist's
+	 * fire, ball bearings, caltrops, net, hunting trap, oil.
+	 * Thrown vials roll d20 + Dex + proficiency vs AC; hindrances
+	 * force a Dex save (d20+2 vs 12) or the enemy attacks at a
+	 * penalty next turn. False = nothing thrown, turn not spent.
+	 */
+	private async ThrowItem(named: string): Promise<boolean>
+	{
+		let item: Item | null = null;
+		for (const candidate of this.character.inventory.items)
+		{
+			if (!Gear.isThrowable(candidate))
+			{
+				continue;
+			}
+			if (candidate.name.toLowerCase() === named)
+			{
+				item = candidate;
+				break;
+			}
+			if (item === null && candidate.name.toLowerCase().includes(named))
+			{
+				item = candidate;
+			}
+		}
+		if (item === null)
+		{
+			await Typewriter.Type("\nYou have no " + named + " to throw.",
+				Style.WARNING);
+			return false;
+		}
+		const def = Gear.def(item.name) as Gear.Def;
+		this.removeItem(item);
+		const foe = this.enemy.name;
+		if (def.kind === "hindrance" || def.kind === "trap"
+			|| def.kind === "net" || def.kind === "oil")
+		{
+			await this.applyHindrance(item.name, true);
+			return true;
+		}
+		// Thrown vial: ranged attack roll.
+		const roll = Rng.roll("d20")
+			+ this.character.stats.core.GetDexterityMod()
+			+ this.character.CalculateProficiency();
+		await Typewriter.Type("\nYou throw the " + item.name + " at " + foe
+			+ ". (attack " + roll + " vs AC " + this.enemy.ac + ")");
+		if (roll < this.enemy.ac)
+		{
+			await Typewriter.Type("It shatters on the stone, wasted.",
+				Style.WARNING);
+			return true;
+		}
+		let damage: number;
+		if (item.name === "Holy Water")
+		{
+			const undead = /ghost|skeleton|zombie|undead|vampire|wight/i
+				.test(foe + " " + this.enemy.baseName);
+			damage = Rng.roll(undead ? "2d6" : "1d4");
+			await Typewriter.Type("Holy water bursts over " + foe + " for "
+				+ damage + (undead ? " radiant" : " splash")
+				+ " damage.", Style.DAMAGE_DEALT);
+		} else if (item.name === "Acid Vial")
+		{
+			damage = Rng.roll("2d6");
+			await Typewriter.Type("Acid eats into " + foe + " for " + damage
+				+ " damage.", Style.DAMAGE_DEALT);
+		} else
+		{
+			// Alchemist's Fire: sticky flame, burning for 2 turns.
+			damage = Rng.roll("1d4") + (this.enemyOiled ? Rng.roll("1d6") : 0);
+			this.enemyOiled = false;
+			this.enemyBurningTurns = 2;
+			await Typewriter.Type("Alchemist's fire clings and burns " + foe
+				+ " for " + damage + " damage -- and keeps burning.",
+				Style.DAMAGE_DEALT);
+		}
+		this.enemy.hp -= damage;
+		this.damageDealt += damage;
+		await this.CheckEnemyHP();
+		return true;
+	}
+
+	/**
+	 * Ball bearings / caltrops / net / trap / oil effect, shared by
+	 * the throw action and a pre-scattered room hazard.
+	 */
+	private async applyHindrance(name: string, announced: boolean): Promise<void>
+	{
+		const foe = this.enemy.name;
+		const save = Rng.roll("d20") + 2;
+		switch (name)
+		{
+		case "Ball Bearings":
+			if (save >= 12)
+			{
+				await Typewriter.Type("\nBall bearings scatter; " + foe
+					+ " keeps its footing. (save " + save + " vs 12)");
+			} else
+			{
+				this.enemyAttackPenalty = Math.max(this.enemyAttackPenalty, 3);
+				await Typewriter.Type("\nBall bearings scatter under " + foe
+					+ "! It windmills for balance. (save " + save
+					+ " vs 12; attacks at -3 next turn)", Style.XP);
+			}
+			break;
+		case "Caltrops":
+			if (save >= 12)
+			{
+				await Typewriter.Type("\nCaltrops scatter; " + foe
+					+ " steps between them. (save " + save + " vs 12)");
+			} else
+			{
+				const damage = Rng.roll("1d4");
+				this.enemyAttackPenalty = Math.max(this.enemyAttackPenalty, 3);
+				this.enemy.hp -= damage;
+				this.damageDealt += damage;
+				await Typewriter.Type("\nCaltrops bite into " + foe + " for "
+					+ damage + " damage; it limps. (save " + save
+					+ " vs 12; attacks at -3 next turn)", Style.DAMAGE_DEALT);
+				await this.CheckEnemyHP();
+			}
+			break;
+		case "Net":
+			if (save >= 12)
+			{
+				await Typewriter.Type("\nThe net sails over " + foe
+					+ " and tangles on the floor. (save " + save + " vs 12)");
+			} else
+			{
+				this.enemyHeld = true;
+				await Typewriter.Type("\nThe net wraps " + foe
+					+ " tight! It loses its next turn struggling. (save "
+					+ save + " vs 12)", Style.XP);
+			}
+			break;
+		case "Hunting Trap":
+		{
+			const damage = Rng.roll("1d6");
+			this.enemyAttackPenalty = Math.max(this.enemyAttackPenalty, 2);
+			this.enemy.hp -= damage;
+			this.damageDealt += damage;
+			await Typewriter.Type("\nThe hunting trap snaps shut on " + foe
+				+ " for " + damage + " damage. (attacks at -2 next turn)",
+				Style.DAMAGE_DEALT);
+			await this.CheckEnemyHP();
+			break;
+		}
+		case "Oil Flask":
+			this.enemyOiled = true;
+			this.enemyAttackPenalty = Math.max(this.enemyAttackPenalty, 2);
+			await Typewriter.Type("\nOil slicks the floor and " + foe
+				+ " -- slippery now, and very flammable. "
+				+ "(attacks at -2 next turn)", Style.XP);
+			break;
+		default:
+			if (announced)
+			{
+				await Typewriter.Type("\nNothing happens.");
+			}
+			break;
+		}
 	}
 
 	/**
@@ -892,12 +1327,55 @@ export class Combat
 	private async EnemyTurn(): Promise<void>
 	{
 		this.UpdateTitleWindow();
+		// Pre-scattered room hazard (ball bearings etc.) springs
+		// on the enemy's first turn in the room.
+		if (this.roomHazard !== null)
+		{
+			const hazard = this.roomHazard;
+			this.roomHazard = null;
+			await Typewriter.Type("\nYour scattered " + hazard.toLowerCase()
+				+ " do their work!", Style.XP);
+			await this.applyHindrance(hazard, false);
+			if (this.enemy.hp < 1)
+			{
+				return;
+			}
+		}
+		// Alchemist's fire keeps burning at the start of its turn.
+		if (this.enemyBurningTurns > 0)
+		{
+			this.enemyBurningTurns--;
+			const burn = Rng.roll("1d4");
+			this.enemy.hp -= burn;
+			this.damageDealt += burn;
+			await Typewriter.Type("\n" + this.enemy.name + " burns for "
+				+ burn + " more damage.", Style.DAMAGE_DEALT);
+			await this.CheckEnemyHP();
+			if (this.enemy.hp < 1)
+			{
+				return;
+			}
+		}
+		// Poison ticks while you fight (antitoxin/rest/Mousey cure).
+		if (this.character.poisoned && this.character.health.current > 0)
+		{
+			const tick = Rng.roll("1d4");
+			this.character.health.Remove(tick);
+			await Typewriter.Type("\nPoison burns through you for " + tick
+				+ " damage.", Style.DAMAGE_TAKEN);
+			await this.CheckPlayerHP();
+			if (this.character.health.current < 1)
+			{
+				return;
+			}
+		}
 		if (this.enemyHeld)
 		{
 			this.enemyHeld = false;
 			await Typewriter.Type("\n" + this.enemy.name + " is held fast and loses its turn.",
 				Style.XP);
 			this.shieldBonus = 0;
+			this.enemyAttackPenalty = 0;
 			return;
 		}
 		// Barbarian rage: once bloodied, for the rest of the fight.
@@ -971,8 +1449,11 @@ export class Combat
 		const act = this.enemy.actions[Rng.nextInt(this.enemy.actions.length)];
 		await Typewriter.Type("\n" + this.enemy.name + " readies to use " + act.name, Style.ENEMY);
 		await Typewriter.Type("\nRolling for attack.");
-		const roll = Rng.roll("d20") + this.enemy.attackBonus;
-		await Typewriter.Type("Got: " + roll);
+		const penalty = this.enemyAttackPenalty;
+		this.enemyAttackPenalty = 0;
+		const roll = Rng.roll("d20") + this.enemy.attackBonus - penalty;
+		await Typewriter.Type("Got: " + roll
+			+ (penalty > 0 ? " (hindered -" + penalty + ")" : ""));
 		if (roll >= this.character.ac + this.shieldBonus)
 		{
 			await Typewriter.Type("\n" + this.enemy.name + " attacks with " + act.name, Style.ENEMY);
@@ -997,6 +1478,26 @@ export class Combat
 			}
 			this.character.health.Remove(damage);
 			await Typewriter.Type("Hits you for " + damage, Style.DAMAGE_TAKEN);
+			// Venomous bites: gnolls and mimics sometimes poison.
+			if (!this.character.poisoned
+				&& /bite/i.test(act.name)
+				&& /gnoll|treasure chest|mimic/i.test(
+					this.enemy.baseName + " " + this.enemy.name)
+				&& Rng.nextInt(100) < 25)
+			{
+				if (this.character.poisonGuard)
+				{
+					this.character.poisonGuard = false;
+					await Typewriter.Type("Venom slicks the wound -- and "
+						+ "slides off. The antitoxin holds.", Style.HEALING);
+				} else
+				{
+					this.character.poisoned = true;
+					await Typewriter.Type("The bite burns wrong. You are "
+						+ "POISONED -- antitoxin, rest, or Mousey can cure it.",
+						Style.WARNING);
+				}
+			}
 			if (this.enemy.canFlurry && !this.enemy.flurryUsed && this.character.health.current > 0)
 			{
 				this.enemy.flurryUsed = true;

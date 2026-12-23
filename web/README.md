@@ -1,5 +1,9 @@
 # TextBasedRPGDemo — web version
 
+> **2026-12-23:** `main` is web-only. The Java version is frozen on the
+> `java_version` branch; this document is kept as architecture/save-format
+> history. New features land in the TypeScript web version only.
+
 The browser port of the text RPG: same engine, same text, same saves
 shapes as the downloadable Java app, rendered as a Night City terminal.
 It runs entirely client-side; there is no server component and no

@@ -348,6 +348,7 @@ test("save/load round trip preserves fields", () =>
 		"visited_tiles", "examined_tiles", "lay_on_hands_pool", "smite_uses",
 		"greater_smite_uses", "known_spells", "spell_slots_remaining",
 		"feature_uses", "arcane_recovery_used", "mage_armor",
+		"poisoned", "poison_guard", "poisoned_weapon",
 	]);
 
 	const loaded = Load.fromJson(json);

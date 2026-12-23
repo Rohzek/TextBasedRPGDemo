@@ -155,6 +155,7 @@ export class RunSave
 			rooms.push(RunSave.roomToJson(room));
 		}
 		return {
+			bedroll_used: dungeon.bedrollUsed,
 			width: dungeon.width,
 			height: dungeon.height,
 			floor: dungeon.floor,
@@ -168,6 +169,8 @@ export class RunSave
 	private static dungeonFromJson(json: JsonObject): Dungeon
 	{
 		const dungeon = new Dungeon();
+		dungeon.bedrollUsed = has(json, "bedroll_used")
+			&& asBoolean(json["bedroll_used"]);
 		dungeon.width = getInt(json, "width");
 		dungeon.height = getInt(json, "height");
 		dungeon.floor = getInt(json, "floor");
@@ -220,6 +223,13 @@ export class RunSave
 			examined: room.examined,
 			descriptions_shown: room.descriptionsShown,
 			searched: room.searched,
+			lit: room.lit,
+			illuminated: room.illuminated,
+			marked: room.marked,
+			feature_locked: room.featureLocked,
+			hazard: room.hazard,
+			foraged: room.foraged,
+			dark: room.dark,
 			feature_resolved: room.featureResolved,
 			npc_talked: room.npcTalked,
 			npc_hp: room.npcHp,
@@ -309,6 +319,17 @@ export class RunSave
 		room.descriptionsShown = has(json, "descriptions_shown")
 			? getInt(json, "descriptions_shown") : (room.visited ? 1 : 0);
 		room.searched = asBoolean(json["searched"]);
+		room.lit = has(json, "lit") && asBoolean(json["lit"]);
+		room.marked = has(json, "marked") && asBoolean(json["marked"]);
+		room.featureLocked = has(json, "feature_locked")
+			&& asBoolean(json["feature_locked"]);
+		room.hazard = getNullableString(json, "hazard");
+		room.foraged = has(json, "foraged") && asBoolean(json["foraged"]);
+		// Dark/lit: old run saves predate dark rooms, so their
+		// rooms are simply lit and detailed as before.
+		room.illuminated = has(json, "illuminated") && asBoolean(json["illuminated"]);
+		room.dark = has(json, "dark") && asBoolean(json["dark"]);
+		room.lit = has(json, "lit") ? asBoolean(json["lit"]) : !room.dark;
 		room.featureResolved = asBoolean(json["feature_resolved"]);
 		room.npcTalked = asBoolean(json["npc_talked"]);
 		room.npcHp = has(json, "npc_hp") ? getInt(json, "npc_hp") : 0;

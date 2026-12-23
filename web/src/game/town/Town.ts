@@ -6,6 +6,7 @@ import { Coins } from "../character/Coins.js";
 import { Money } from "../character/Money.js";
 import { Proficiencies } from "../character/classes/Proficiencies.js";
 import { Item } from "../items/Item.js";
+import { Gear } from "../items/Gear.js";
 import { Items } from "../items/Items.js";
 import { NpcRegistry } from "../npc/NpcRegistry.js";
 import { TownMap } from "./TownMap.js";
@@ -19,11 +20,15 @@ import { Quests } from "../quest/Quests.js";
  * holds everything that outlives a character:
  *
  * - Rose's finite stock and till. Buying depletes, selling adds --
- *   forever, across characters. Better stock arrives as one-time
- *   shipments when the town's best-ever boss count crosses thresholds
- *   (the old per-character merchant tiers, made persistent), then is
- *   finite like everything else. There is exactly one longsword in
- *   her shop unless somebody sells her another.
+ *   across characters. Better stock arrives as one-time shipments
+ *   when the town's best-ever boss count crosses thresholds (the
+ *   old per-character merchant tiers, made persistent). Every 2
+ *   completed runs OR 2 new characters, Rose RESTOCKS: all old
+ *   stock is cleared (including anything sold to her -- she ships
+ *   it out of town) and an all-new finite stock is shuffled in
+ *   from the tier-unlocked pool, misc/consumables included. Her
+ *   till is preserved. Erika's inn food refreshes at the same
+ *   time. See docs/ITEMS.md.
  * - Elior's bank: a one-time 5 gp account (once ever, not per
  *   character), the stored balance as individual coins, and his
  *   conversion reserve. Conversion itself needs no account.
@@ -114,8 +119,13 @@ export class Town {
    * load with a fresh board, Skye alive (absent NPC state defaults
    * alive), and one potion on their blanket; everything else is
    * untouched. See docs/QUESTS.md.
+   *
+   * v6: adventuring gear + Rose restock + inn food. Older towns
+   * load with restock counters at zero and a fresh inn menu;
+   * Rose's existing shelves are untouched until the first
+   * restock trigger (2 runs or 2 new characters from then on).
    */
-  static readonly VERSION = 5;
+  static readonly VERSION = 6;
   static readonly BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp access, per character
   static readonly INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
 
@@ -125,28 +135,39 @@ export class Town {
     [["Lesser Potion of Healing", 10], ["Lesser Potion of Mana", 10],
       ["Bottle of Cheap Wine", 3],
       ["Dagger", 3], ["Shortsword", 2], ["Leather Breastplate", 1],
-      ["Leather Greaves", 1], ["Leather Helmet", 1], ["Wooden Buckler", 2]],
+      ["Leather Greaves", 1], ["Leather Helmet", 1], ["Wooden Buckler", 2],
+      ["Rations", 6], ["Torch", 6], ["Candle", 4], ["Bedroll", 2],
+      ["Hempen Rope", 2], ["Crowbar", 1], ["Chalk", 3],
+      ["Ball Bearings", 2], ["Caltrops", 2], ["Oil Flask", 4],
+      ["Waterskin", 2], ["Cheese Wedge", 4]],
     // Tier 2: after the town's first boss falls.
     [["Small Potion of Healing", 10], ["Lesser Potion of Healing", 10],
       ["Small Potion of Mana", 5], ["Longsword", 1], ["Mace", 1],
       ["Leather Pauldrons", 1], ["Leather Gloves", 1], ["Leather Boots", 1],
-      ["Leather Buckler", 1]],
+      ["Leather Buckler", 1],
+      ["Healer's Kit", 2], ["Thieves' Tools", 1], ["Hooded Lantern", 1],
+      ["Holy Water", 2], ["Acid Vial", 2], ["Grappling Hook", 1],
+      ["Steel Mirror", 1], ["Tent", 1], ["Handaxe", 1]],
     // Tier 3: after the second boss.
     [["Potion of Healing", 5], ["Small Potion of Healing", 5],
       ["Studded Leather Breastplate", 1], ["Studded Leather Greaves", 1],
       ["Studded Leather Helmet", 1], ["Iron Buckler", 1],
-      ["Wooden Kite Shield", 1], ["Light Hammer", 1], ["Quarterstaff", 1]],
+      ["Wooden Kite Shield", 1], ["Light Hammer", 1], ["Quarterstaff", 1],
+      ["Antitoxin", 2], ["Alchemist's Fire", 2], ["Battleaxe", 1],
+      ["Rapier", 1], ["Herbalism Kit", 1], ["Fishing Tackle", 1]],
     // Tier 4: after the third boss. Still not endgame.
     [["Large Potion of Healing", 5], ["Potion of Healing", 5],
       ["Longsword+1", 1], ["Iron Breastplate", 1], ["Iron Greaves", 1],
       ["Iron Helmet", 1], ["Leather Kite Shield", 1],
-      ["Studded Leather Boots", 1]],
+      ["Studded Leather Boots", 1],
+      ["Basic Poison", 1], ["Navigator's Tools", 1], ["Greataxe", 1],
+      ["Light Crossbow", 1], ["Antitoxin", 2]],
   ];
   static readonly MAX_TIER = Town.SHIPMENTS.length;
 
   private static readonly TIER_HINTS: string[] = [
-    "\"That's the lot, {name}. Everything on these shelves is everything there is. "
-    + "Kill a boss down there and I'll order in the good stock.\"",
+    "\"That's the lot, {name}. Shelves turn over every couple of runs "
+    + "-- or a couple of new faces. Kill a boss and I'll order in the good stock.\"",
     "\"Better, eh, {name}? One boss down. Another and I'll show you what I keep in the back.\"",
     "\"One more boss, {name}, and you get the top shelf. Mind you don't die first. "
     + "Again.\"",
@@ -199,9 +220,22 @@ export class Town {
   /** Elior's own coin stock, swapped against for conversions/change. */
   bankReserve: Coins = new Coins(500, 200, 50, 50, 5);
 
+  // Rose restock cadence (v6): completed runs and new characters
+  // since the last restock. Either counter reaching 2 triggers a
+  // full shelf turnover (see restockRose) and resets both.
+  runsSinceRestock = 0;
+  newCharactersSinceRestock = 0;
+  /** Total restocks this town has seen (dialogue/flavor). */
+  restockCount = 0;
+  /** A restock happened that nobody has been told about yet. */
+  pendingRestockNotice = false;
+
   // Erika's inn.
   readonly innStorage: string[] = [];
   innTill: Coins = new Coins(50, 20, 4, 5, 0);
+  /** Finite inn menu stock (food/drink name -> quantity). */
+  readonly innFoodStock: Map<string, number> = new Map();
+  readonly innFoodStockMax: Map<string, number> = new Map();
   /** Ali's finite spell scrolls (spell name -> count) and till. */
   readonly aliStock: Map<string, number> = new Map();
   /** Ali's version of roseStockMax, per spell scroll. */
@@ -280,6 +314,7 @@ export class Town {
     }
     this.deliverShipmentsUpTo(1);
     this.deliverAliShipmentsUpTo(1);
+    this.refreshInnFood();
     Quests.ensureBoard(this);
     this.gravestones.push(...Town.randomGravestones(this.name));
   }
@@ -501,6 +536,216 @@ export class Town {
   tierHint(character: Character): string {
     const tier = Math.max(1, Math.min(Town.MAX_TIER, this.shipmentsDelivered));
     return Town.TIER_HINTS[tier - 1].replaceAll("{name}", character.name);
+  }
+
+  // ------------------------------------------------------------------
+  // Rose restock (v6): every 2 runs OR 2 new characters
+  // ------------------------------------------------------------------
+
+  /** Restock trigger threshold for both counters. */
+  static readonly RESTOCK_EVERY = 2;
+
+  /**
+   * Non-gear restock pool by unlock tier: [name, minQty, maxQty].
+   * Gear (food, light, tools, thrown, new weapons) joins from
+   * Gear.vendorGear(tier) with quantities by kind. Cumulative:
+   * a tier-3 restock can still stock tier-1 basics.
+   */
+  private static readonly RESTOCK_POOL: [string, number, number][][] = [
+    // Tier 1
+    [["Lesser Potion of Healing", 5, 10], ["Lesser Potion of Mana", 3, 8],
+      ["Bottle of Cheap Wine", 1, 3], ["Dagger", 1, 3], ["Shortsword", 1, 2],
+      ["Leather Breastplate", 1, 1], ["Leather Greaves", 1, 1],
+      ["Leather Helmet", 1, 1], ["Leather Gloves", 1, 1],
+      ["Leather Boots", 1, 1], ["Wooden Buckler", 1, 2],
+      ["Quarterstaff", 1, 1], ["Spear", 1, 1]],
+    // Tier 2
+    [["Small Potion of Healing", 5, 10], ["Small Potion of Mana", 3, 5],
+      ["Longsword", 1, 1], ["Mace", 1, 1], ["Leather Pauldrons", 1, 1],
+      ["Leather Buckler", 1, 1], ["Leather Heater Shield", 1, 1],
+      ["Studded Leather Gloves", 1, 1], ["Studded Leather Boots", 1, 1]],
+    // Tier 3
+    [["Potion of Healing", 3, 5], ["Studded Leather Breastplate", 1, 1],
+      ["Studded Leather Greaves", 1, 1], ["Studded Leather Helmet", 1, 1],
+      ["Iron Buckler", 1, 1], ["Wooden Kite Shield", 1, 1],
+      ["Light Hammer", 1, 1], ["Shortsword+1", 1, 1]],
+    // Tier 4
+    [["Large Potion of Healing", 3, 5], ["Greater Potion of Healing", 1, 2],
+      ["Longsword+1", 1, 1], ["Iron Breastplate", 1, 1],
+      ["Iron Greaves", 1, 1], ["Iron Helmet", 1, 1],
+      ["Leather Kite Shield", 1, 1], ["Studded Leather Boots", 1, 1]],
+  ];
+
+  /** Quantity range for a gear listing in a restock, by kind. */
+  private static gearRestockQty(def: Gear.Def): [number, number] {
+    switch (def.kind) {
+      case "food": case "drink": return [3, 8];
+      case "light": case "oil": return [3, 6];
+      case "thrown": case "hindrance": case "net": return [1, 3];
+      case "chalk": return [2, 4];
+      default: return [1, 1]; // tools, rest, weapons, cures
+    }
+  }
+
+  /**
+   * Check the restock counters; on trigger, turn Rose's shelves
+   * over and refresh Erika's inn food. Returns true if a restock
+   * happened. Counters reset either way once the threshold hits,
+   * even if Rose is dead (her shop stays gone; the inn still
+   * refreshes while Erika lives).
+   */
+  maybeRestock(): boolean {
+    if (this.runsSinceRestock < Town.RESTOCK_EVERY
+      && this.newCharactersSinceRestock < Town.RESTOCK_EVERY) {
+      return false;
+    }
+    this.runsSinceRestock = 0;
+    this.newCharactersSinceRestock = 0;
+    this.restockCount++;
+    if (this.alive(TownNpc.ROSE)) {
+      this.restockRose();
+      this.pendingRestockNotice = true;
+    }
+    if (this.alive(TownNpc.ERIKA)) {
+      this.refreshInnFood();
+    }
+    return true;
+  }
+
+  /**
+   * All-new finite stock: EVERY old listing is cleared first --
+   * unsold shipments, leftovers, and anything players sold to
+   * Rose (she ships buy-backs out of town; documented in
+   * docs/ITEMS.md). Her till is untouched. The new shelves are
+   * shuffled from the tier-unlocked pool (shipmentsDelivered):
+   * guaranteed healing potions, rations, and torches, plus a
+   * random spread of gear, consumables, weapons, and armor.
+   */
+  restockRose(): void {
+    const tier = Math.max(1, Math.min(Town.MAX_TIER, this.shipmentsDelivered));
+    this.roseStock.clear();
+    this.roseStockMax.clear();
+
+    const pool: [string, number, number][] = [];
+    for (let t = 0; t < tier; t++) {
+      pool.push(...Town.RESTOCK_POOL[t]);
+    }
+    for (const def of Gear.vendorGear(tier)) {
+      if (def.name === "Fresh Fish" || def.name === "Hearty Stew") {
+        continue; // inn/caught food, not shelf stock
+      }
+      const [min, max] = Town.gearRestockQty(def);
+      pool.push([def.name, min, max]);
+    }
+
+    const stock = (name: string, min: number, max: number): void => {
+      const qty = min + Rng.nextInt(max - min + 1);
+      this.roseStock.set(name, (this.roseStock.get(name) ?? 0) + qty);
+      Town.noteStockPeak(this.roseStock, this.roseStockMax, name);
+    };
+
+    // Guaranteed basics so a restock never strands a delver.
+    const potion = ["Lesser Potion of Healing", "Small Potion of Healing",
+      "Potion of Healing", "Large Potion of Healing"][tier - 1];
+    stock(potion, 5, 10);
+    stock("Rations", 4, 8);
+    stock("Torch", 3, 6);
+
+    // Shuffle the rest of the pool and take a finite spread.
+    const shuffled = pool.filter((entry) => entry[0] !== potion
+      && entry[0] !== "Rations" && entry[0] !== "Torch");
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Rng.nextInt(i + 1);
+      const tmp = shuffled[i];
+      shuffled[i] = shuffled[j];
+      shuffled[j] = tmp;
+    }
+    const listings = Math.min(shuffled.length, 11 + tier * 2);
+    for (let i = 0; i < listings; i++) {
+      stock(shuffled[i][0], shuffled[i][1], shuffled[i][2]);
+    }
+  }
+
+  /** Rose's announcement line for a fresh restock. */
+  restockAnnouncement(characterName: string): string {
+    return "\"New stock, " + characterName + ". Old shelves went out "
+      + "with the caravan -- everything you sold me too, so don't go "
+      + "looking for it. What you see is what's here, and when it's "
+      + "gone it's gone until the next turnover.\"";
+  }
+
+  // ------------------------------------------------------------------
+  // Erika's inn food: finite menu, refreshed with Rose's restock
+  // ------------------------------------------------------------------
+
+  /**
+   * Small refresh: the old menu is cleared and a fresh finite
+   * spread is cooked up. Stew and pie are always on; the rest
+   * of the menu is a coin flip each, 2-5 servings.
+   */
+  refreshInnFood(): void {
+    this.innFoodStock.clear();
+    this.innFoodStockMax.clear();
+    for (const name of Gear.INN_FOOD) {
+      const always = name === "Hearty Stew" || name === "Meat Pie";
+      if (!always && Rng.nextInt(100) >= 65) {
+        continue;
+      }
+      const qty = 2 + Rng.nextInt(4);
+      this.innFoodStock.set(name, qty);
+      Town.noteStockPeak(this.innFoodStock, this.innFoodStockMax, name);
+    }
+  }
+
+  innFoodNames(): string[] {
+    return [...this.innFoodStock.keys()]
+      .filter((name) => (this.innFoodStock.get(name) ?? 0) > 0);
+  }
+
+  innFoodQuantity(itemName: string): number {
+    return this.innFoodStock.get(itemName) ?? 0;
+  }
+
+  innFoodNotation(itemName: string): string {
+    return Town.notation(this.innFoodQuantity(itemName),
+      this.innFoodStockMax.get(itemName) ?? this.innFoodQuantity(itemName));
+  }
+
+  /** Inn menu price: list value scaled by Erika's opinion. */
+  innFoodPriceCopper(item: Item): number {
+    return Math.max(1, Math.ceil(Money.priceCopper(item)
+      * this.priceMultiplier(TownNpc.ERIKA) - 1e-9));
+  }
+
+  /** Buy one serving off Erika's menu into the pack. */
+  buyFromInn(character: Character, stockItem: Item): string {
+    if (!this.alive(TownNpc.ERIKA)) {
+      return "The inn is dark. Erika is gone, and so is the cooking.";
+    }
+    if (this.innFoodQuantity(stockItem.name) < 1) {
+      return "\"All out of " + stockItem.name.toLowerCase() + ", "
+        + character.name + ". The pot only stretches so far.\"";
+    }
+    const price = this.innFoodPriceCopper(stockItem);
+    const purse = character.inventory.coins();
+    if (purse.totalCopper() < price) {
+      return "\"That's " + Money.describeCopper(price) + ", "
+        + character.name + ". Come back when your purse agrees.\"";
+    }
+    const transaction = Coins.pay(purse, this.innTill, price);
+    if (transaction == null) {
+      return "\"I can't make change for that, " + character.name
+        + ". Smaller coins, or see Elior about breaking them.\"";
+    }
+    character.inventory.setCoins(purse);
+    character.inventory.items.push(stockItem.copy());
+    this.innFoodStock.set(stockItem.name,
+      (this.innFoodStock.get(stockItem.name) ?? 0) - 1);
+    return "Erika serves up the " + stockItem.name + " for "
+      + Money.describeCopper(price) + ". "
+      + transaction.describe("You hand over") + " Purse: "
+      + Money.describePurse(character.inventory)
+      + ". ('use " + stockItem.name.toLowerCase() + "' to eat it.)";
   }
 
   // ------------------------------------------------------------------
@@ -936,11 +1181,17 @@ export class Town {
   // History
   // ------------------------------------------------------------------
 
-  /** Record a character arriving in town. True if the town knows this face. */
+  /**
+   * Record a character arriving in town. True if the town knows
+   * this face. A genuinely new character counts toward Rose's
+   * restock cadence (2 new faces turn the shelves over).
+   */
   noteCharacterSeen(name: string): boolean {
     const known = this.charactersSeen.includes(name);
     if (!known) {
       this.charactersSeen.push(name);
+      this.newCharactersSinceRestock++;
+      this.maybeRestock();
     }
     this.lastCharacterName = name;
     return known;
@@ -961,8 +1212,15 @@ export class Town {
     }
   }
 
-  /** A run ended (left the dungeon): NPCs rest and heal. */
-  noteRunEnded(): void {
+  /**
+   * A run ended (left the dungeon, or died in it): NPCs rest and
+   * heal, and the run counts toward Rose's restock cadence
+   * (2 completed runs turn the shelves over). True if the
+   * restock trigger fired on this run.
+   */
+  noteRunEnded(): boolean {
+    this.runsSinceRestock++;
+    const restocked = this.maybeRestock();
     for (const npc of TownNpc.values()) {
       const state = this.state(npc);
       if (state.alive) {
@@ -972,6 +1230,7 @@ export class Town {
         state.greaterSmiteUses = -1;
       }
     }
+    return restocked;
   }
 
   // ------------------------------------------------------------------
@@ -1068,6 +1327,20 @@ export class Town {
     json["bank_reserve"] = Town.coinsJson(this.bankReserve);
     json["inn_storage"] = [...this.innStorage];
     json["inn_till"] = Town.coinsJson(this.innTill);
+    json["runs_since_restock"] = this.runsSinceRestock;
+    json["new_characters_since_restock"] = this.newCharactersSinceRestock;
+    json["restock_count"] = this.restockCount;
+    json["pending_restock_notice"] = this.pendingRestockNotice;
+    const innFood: JsonObject = {};
+    for (const [name, quantity] of this.innFoodStock) {
+      innFood[name] = quantity;
+    }
+    json["inn_food_stock"] = innFood;
+    const innFoodMax: JsonObject = {};
+    for (const [name, quantity] of this.innFoodStockMax) {
+      innFoodMax[name] = quantity;
+    }
+    json["inn_food_stock_max"] = innFoodMax;
     const aliStockJson: JsonObject = {};
     for (const [name, quantity] of this.aliStock) {
       aliStockJson[name] = quantity;
@@ -1195,6 +1468,35 @@ export class Town {
       town.innStorage.push(Town.asString(element, "inn_storage"));
     }
     town.innTill = Town.coinsFromJson(Town.optObject(json, "inn_till"));
+    // v6 restock counters + inn menu; absent in older towns
+    // (counters start at zero, menu is the fresh one from the
+    // constructor, Rose's shelves load exactly as saved).
+    town.runsSinceRestock = "runs_since_restock" in json
+      ? Town.reqInt(json, "runs_since_restock") : 0;
+    town.newCharactersSinceRestock = "new_characters_since_restock" in json
+      ? Town.reqInt(json, "new_characters_since_restock") : 0;
+    town.restockCount = "restock_count" in json
+      ? Town.reqInt(json, "restock_count") : 0;
+    town.pendingRestockNotice = "pending_restock_notice" in json
+      && Town.reqBool(json, "pending_restock_notice");
+    if ("inn_food_stock" in json) {
+      town.innFoodStock.clear();
+      for (const [name, quantity] of Object.entries(
+          Town.reqObject(json, "inn_food_stock"))) {
+        town.innFoodStock.set(name, Town.asInt(quantity, "inn_food_stock." + name));
+      }
+      town.innFoodStockMax.clear();
+      if ("inn_food_stock_max" in json) {
+        for (const [name, quantity] of Object.entries(
+            Town.reqObject(json, "inn_food_stock_max"))) {
+          town.innFoodStockMax.set(name,
+            Town.asInt(quantity, "inn_food_stock_max." + name));
+        }
+      }
+      for (const name of town.innFoodStock.keys()) {
+        Town.noteStockPeak(town.innFoodStock, town.innFoodStockMax, name);
+      }
+    }
     if ("ali_stock" in json) {
       town.aliStock.clear();
       for (const [name, quantity] of Object.entries(Town.reqObject(json, "ali_stock"))) {

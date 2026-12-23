@@ -72,8 +72,14 @@ value.
 
 ## Rose the Merchant (southwest)
 
-Finite stock, forever. Buying depletes quantities; selling adds to
-them — across characters. Opening stock is basics (10 lesser potions of
+Finite stock. Buying depletes quantities; selling adds to
+them — across characters. Every **2 completed runs or 2 new
+characters** (counters in the town save; a death counts as a run)
+Rose turns her shelves over: all old stock is cleared — including
+anything sold to her — and replaced with all-new finite stock
+shuffled from her tier-unlocked pool, gear/food/consumables
+included; her till is preserved and Erika's inn menu refreshes at
+the same moment. See docs/ITEMS.md. Opening stock is basics (10 lesser potions of
 each kind, 3 daggers, 2 shortswords, single leather pieces, 2 wooden
 bucklers). Better stock arrives as **one-time shipments** when the
 town's best-ever boss count crosses thresholds (the old merchant tiers,

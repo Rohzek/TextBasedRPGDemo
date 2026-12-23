@@ -2,6 +2,7 @@ import { Rng } from "../../util/Rng.js";
 import type { Inventory } from "../character/Inventory.js";
 import type { Alignment } from "../character/alignment/Alignment.js";
 import { Core } from "../character/stats/Core.js";
+import { Gear } from "../items/Gear.js";
 import { Items } from "../items/Items.js";
 import type { EAction } from "./actions/EAction.js";
 
@@ -167,6 +168,20 @@ export class Enemy
 		if (Rng.nextInt(100) < 40)
 		{
 			this.inventory.items.push(Items.LESSER_POTION_OF_HEALING.copy());
+		}
+
+		// Adventuring gear drops: what a delver-eater had in its
+		// pockets. Tier 1-2 misc/consumables (food, light, tools,
+		// thrown vials); the deep stuff stays in loot/vendor pools.
+		if (Rng.nextInt(100) < 30)
+		{
+			const pool = Gear.lootGear(2).filter(def => def.kind !== "weapon");
+			const def = pool[Rng.nextInt(pool.length)];
+			const item = Items.byName(def.name);
+			if (item !== null)
+			{
+				this.inventory.items.push(item.copy());
+			}
 		}
 	}
 
