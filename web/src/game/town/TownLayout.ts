@@ -34,6 +34,11 @@
  * in the legacy layout, and synthesized into existing post-0.5.0
  * layouts on load (addForgePosition) so every other position in
  * a v8 town stays exactly where it was.
+ *
+ * Town save v10 adds Wickhin's retraining shop ("retrain-shop")
+ * the same way: fresh layouts include it, existing updated towns
+ * gain only that shop (addRetrainPosition), and legacy towns keep
+ * it parked until "update town features".
  */
 
 export interface TilePos {
@@ -61,6 +66,8 @@ export const FEATURE_TILES = [
   "shop-back-alley", "spell-shop-back-alley",
   // v9: Ben's forge, parked in legacy towns until the update.
   "blacksmith",
+  // v10: Wickhin's retraining shop, same migration as the forge.
+  "retrain-shop",
 ];
 
 /** Every tile id a layout positions (roofs follow buildings). */
@@ -70,7 +77,7 @@ export const LAYOUT_TILE_IDS = [
   "church", "graveyard", "inn-room", "mayor-hall",
   "flower-garden", "woods-edge", "house-plot", "home-garden",
   "home-orchard", "home-interior", "shop-back-alley",
-  "spell-shop-back-alley", "blacksmith",
+  "spell-shop-back-alley", "blacksmith", "retrain-shop",
 ];
 
 /** FNV-1a 32-bit hash of a string key; deterministic everywhere. */
@@ -254,6 +261,11 @@ export const DESCRIPTION_VARIANTS: Record<string, string[]> = {
     "A rack of horseshoes by the door, each one argued into shape.",
     "The quench barrel steams; somewhere inside, a cat supervises.",
   ],
+  "retrain-shop": [
+    "A sign of a coat being re-cut hangs over the door, needle mid-stitch.",
+    "Chalk tallies by the step count lives re-threaded, not lives replaced.",
+    "The window shows twelve class banners, none of them hung higher than the rest.",
+  ],
 };
 
 /** Street/flavor tiles a building may front onto. */
@@ -278,6 +290,17 @@ const NPC_BUILDINGS = ["shop", "bank", "inn", "spell-shop",
  */
 export function addForgePosition(
     positions: Record<string, TilePos>): TilePos {
+  return addBuildingPosition(positions, NPC_BUILDINGS);
+}
+
+/** Wickhin's shop: same placement, also avoiding Ben's forge. */
+export function addRetrainPosition(
+    positions: Record<string, TilePos>): TilePos {
+  return addBuildingPosition(positions, [...NPC_BUILDINGS, "blacksmith"]);
+}
+
+function addBuildingPosition(
+    positions: Record<string, TilePos>, avoidIds: string[]): TilePos {
   const occupied = new Set(Object.values(positions)
     .map((pos) => pos.x + "," + pos.y));
   const free = (pos: TilePos): boolean =>
@@ -321,7 +344,7 @@ export function addForgePosition(
   candidates.sort(byRank);
   const streetFront = candidates.filter(free);
   const noSharedWall = streetFront.filter(
-    (pos) => !adjacentTo(pos, NPC_BUILDINGS));
+    (pos) => !adjacentTo(pos, avoidIds));
   if (noSharedWall.length > 0) return noSharedWall[0];
   if (streetFront.length > 0) return streetFront[0];
   // Hand-edited layout with every street frontage taken: nearest
@@ -396,6 +419,9 @@ export function generateLayout(seed: number, moveCount = 0): TownLayoutData {
   // before back alleys/graveyard/inn room so they route around
   // it; consumes no RNG, so the rest of the deal is unchanged.
   place("blacksmith", addForgePosition(positions));
+  // Wickhin's retraining shop (v10): same deterministic deal,
+  // right after the forge, also consuming no RNG.
+  place("retrain-shop", addRetrainPosition(positions));
 
   // Back alleys behind the two shops, wherever they landed;
   // if the home worldspace took the cell, use another free
@@ -460,6 +486,8 @@ export function legacyLayout(): TownLayoutData {
     "spell-shop-back-alley": { x: -2, y: 1 },
     // v9 forge: parked, unreachable until the feature update.
     "blacksmith": { x: 3, y: -2 },
+    // v10 retraining shop: parked the same way.
+    "retrain-shop": { x: 4, y: -2 },
   };
   return { seed: 0, moveCount: 0, legacy: true, positions, flavor: {} };
 }
@@ -491,6 +519,7 @@ export function sanitizeLayout(raw: unknown): TownLayoutData | null {
   }
   const positions: Record<string, TilePos> = {};
   let forgeMissing = false;
+  let retrainMissing = false;
   for (const id of LAYOUT_TILE_IDS) {
     const entry = (rawPositions as Record<string, unknown>)[id];
     if (entry == null || typeof entry !== "object" || Array.isArray(entry)) {
@@ -501,6 +530,10 @@ export function sanitizeLayout(raw: unknown): TownLayoutData | null {
         forgeMissing = true;
         continue;
       }
+      if (id === "retrain-shop") {
+        retrainMissing = true;
+        continue;
+      }
       return null;
     }
     const pos = entry as Record<string, unknown>;
@@ -509,12 +542,21 @@ export function sanitizeLayout(raw: unknown): TownLayoutData | null {
         forgeMissing = true;
         continue;
       }
+      if (id === "retrain-shop") {
+        retrainMissing = true;
+        continue;
+      }
       return null;
     }
     positions[id] = { x: Math.trunc(pos["x"]), y: Math.trunc(pos["y"]) };
   }
   if (forgeMissing) {
     positions["blacksmith"] = addForgePosition(positions);
+  }
+  if (retrainMissing) {
+    // A v9 (or older) layout predates Wickhin: synthesize only
+    // the retraining shop, every other tile exactly as saved.
+    positions["retrain-shop"] = addRetrainPosition(positions);
   }
   const flavor: Record<string, number> = {};
   const rawFlavor = json["flavor"];

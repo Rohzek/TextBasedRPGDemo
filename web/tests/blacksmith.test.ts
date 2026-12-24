@@ -214,7 +214,7 @@ test("migration: v8 town gains only the forge + pending notice", () => {
   stillPending.pendingForgeNotice = false;
   assert.equal(Town.fromJson(stillPending.toJson()).pendingForgeNotice,
     false);
-  assert.equal(JSON.parse(migrated.toJson())["version"], 9);
+  assert.equal(JSON.parse(migrated.toJson())["version"], 10);
 });
 
 test("migration: pre-0.5 town has no forge until the feature update", () => {

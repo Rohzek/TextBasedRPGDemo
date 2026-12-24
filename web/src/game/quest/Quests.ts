@@ -3,6 +3,7 @@ import { Money } from "../character/Money.js";
 import type { Character } from "../character/Character.js";
 import type { Dungeon } from "../dungeon/Dungeon.js";
 import { Room } from "../dungeon/Room.js";
+import { Gear } from "../items/Gear.js";
 import { Items } from "../items/Items.js";
 import { TownMap } from "../town/TownMap.js";
 import { TownNpc } from "../town/TownNpc.js";
@@ -155,6 +156,14 @@ export namespace Quests {
   // and kobolds discouraged from stealing his tools and coal.
   new Template("civic-ben-ore", TownNpc.BEN, "BRING", "Gleaming Ore", 1, 900, null, 7, "Ore for the Forge", "Bring me a chunk of gleaming ore from below. Good steel starts as good rock, and I pay better than Rose for both."),
   new Template("civic-ben-kobolds", TownNpc.BEN, "SLAY", "Kobold", 3, 700, null, 6, "Kobolds at the Forge", "Kobolds keep slipping up to eye my tools and coal. Thin them out downstairs and the forge stays lit."),
+  // Civic board: Wickhin the Retrainer (0.6.0). Quest-ish
+  // fondness also comes from retraining itself (smallOpinion).
+  new Template("civic-wickhin-tome", TownNpc.WICKHIN, "RETRIEVE", "Dusty Tome", 1, 800, null, 7, "A Tome of Roads", "A dusty tome below catalogs classes the way I hang banners. Bring it up; health untouched, as always."),
+  new Template("civic-wickhin-explore", TownNpc.WICKHIN, "EXPLORE", "", 12, 500, null, 6, "Walk Another Road", "Explore new rooms down there. A person who has seen more roads chooses theirs better."),
+  // Civic board: the market duo (turn in at the stalls on a
+  // market day; Game routes market-tile turn-ins to them).
+  new Template("civic-lawrence-sell", TownNpc.LAWRENCE, "SELL", "", 1000, 500, null, 6, "Road Goods", "Sell Rose 10 gp worth of finds -- or us, on a market day. Trade is trade, and Rose loves hearing about it."),
+  new Template("civic-holo-deposit", TownNpc.HOLO, "DEPOSIT", "", 1500, 500, null, 6, "Counted Coin", "Hold a respectable bank balance. Counted in any currency, it still balances."),
       ];
     }
     return templatesCache;
@@ -490,7 +499,10 @@ export namespace Quests {
       + " Reward: " + reward.describe() + " in exact coins";
     if (quest.rewardItem != null) {
       const item = Items.byName(quest.rewardItem);
-      if (item != null) {
+      if (item != null && Gear.isRevive(item) && character.carriesRevive()) {
+        message += " (the " + quest.rewardItem
+          + " crumbles unclaimed -- one charm to a soul)";
+      } else if (item != null) {
         character.inventory.items.push(item.copy());
         message += ", plus a " + quest.rewardItem;
       }
@@ -559,6 +571,16 @@ export namespace Quests {
         return "\"Done, " + characterName + "? Done. Coin where coin "
           + "is due -- and the forge remembers who delivers. Lugnut "
           + "approves, which is rarer.\"";
+      case "Wickhin":
+        return "\"Done, " + characterName + ". Same person, "
+          + "better road. The ledger notes it -- health exactly "
+          + "as it was, as always.\"";
+      case "Lawrence":
+        return "\"Done, " + characterName + "! Holo, write it "
+          + "down. In Lumione. Tell Rose.\"";
+      case "Holo":
+        return "\"Counted and closed, " + characterName + ". "
+          + "The book thanks you. So does Lawrence, loudly.\"";
       default:
         return "\"Done, " + characterName + ".\"";
     }

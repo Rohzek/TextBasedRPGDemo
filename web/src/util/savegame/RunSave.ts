@@ -2,6 +2,7 @@ import { Character } from "../../game/character/Character.js";
 import { Direction } from "../../game/dungeon/Direction.js";
 import { Dungeon } from "../../game/dungeon/Dungeon.js";
 import { Room } from "../../game/dungeon/Room.js";
+import { DroppedItems } from "../../game/items/DroppedItems.js";
 import { NpcSheet } from "../../game/npc/NpcSheet.js";
 import { JavaRandom } from "../JavaRandom.js";
 import { Load } from "./Load.js";
@@ -170,6 +171,29 @@ export class RunSave
 		}
 		return {
 			bedroll_used: dungeon.bedrollUsed,
+			tent_used: dungeon.tentUsed,
+		// 0.6.0: carried torch/lantern light + wounded-ally.
+		// Absent in older .run saves (defaults null on load).
+		carried_light: dungeon.carriedLight === null ? null : {
+			kind: dungeon.carriedLight.kind,
+			rooms_left: dungeon.carriedLight.roomsLeft,
+		},
+		ally: dungeon.ally === null ? null : {
+			name: dungeon.ally.name,
+			race: dungeon.ally.race,
+			class_name: dungeon.ally.className,
+			level: dungeon.ally.level,
+			hp: dungeon.ally.hp,
+			max_hp: dungeon.ally.maxHp,
+			ac: dungeon.ally.ac,
+			dex_mod: dungeon.ally.dexMod,
+			weapon: dungeon.ally.weapon,
+			weapon_damage: dungeon.ally.weaponDamage,
+			attack_bonus: dungeon.ally.attackBonus,
+			damage_bonus: dungeon.ally.damageBonus,
+			from_room_id: dungeon.ally.fromRoomId,
+			down: dungeon.ally.down,
+		},
 			width: dungeon.width,
 			height: dungeon.height,
 			floor: dungeon.floor,
@@ -185,6 +209,50 @@ export class RunSave
 		const dungeon = new Dungeon();
 		dungeon.bedrollUsed = has(json, "bedroll_used")
 			&& asBoolean(json["bedroll_used"]);
+		// 0.6.0: tent rest is its own once-per-run use; older
+		// saves have no tent_used and default to unused.
+		dungeon.tentUsed = has(json, "tent_used")
+			&& asBoolean(json["tent_used"]);
+		// 0.6.0 carried light / ally (absent in older saves).
+		if (has(json, "carried_light") && json["carried_light"] != null
+			&& typeof json["carried_light"] === "object")
+		{
+			const light = json["carried_light"] as JsonObject;
+			if (light["kind"] === "torch" || light["kind"] === "lantern")
+			{
+				dungeon.carriedLight = {
+					kind: light["kind"],
+					roomsLeft: Math.max(1, has(light, "rooms_left")
+						? getInt(light, "rooms_left") : 1),
+				};
+			}
+		}
+		if (has(json, "ally") && json["ally"] != null
+			&& typeof json["ally"] === "object")
+		{
+			const ally = json["ally"] as JsonObject;
+			if (typeof ally["name"] === "string" && ally["name"] !== "")
+			{
+				const intOr = (key: string, fallback: number): number =>
+					has(ally, key) ? getInt(ally, key) : fallback;
+				dungeon.ally = {
+					name: getNullableString(ally, "name") ?? "",
+					race: getNullableString(ally, "race") ?? "",
+					className: getNullableString(ally, "class_name") ?? "",
+					level: Math.max(1, intOr("level", 1)),
+					hp: intOr("hp", 1),
+					maxHp: Math.max(1, intOr("max_hp", 1)),
+					ac: intOr("ac", 10),
+					dexMod: intOr("dex_mod", 0),
+					weapon: getNullableString(ally, "weapon") ?? "",
+					weaponDamage: getNullableString(ally, "weapon_damage") || "1d6",
+					attackBonus: intOr("attack_bonus", 0),
+					damageBonus: intOr("damage_bonus", 0),
+					fromRoomId: intOr("from_room_id", -1),
+					down: has(ally, "down") && asBoolean(ally["down"]),
+				};
+			}
+		}
 		dungeon.width = getInt(json, "width");
 		dungeon.height = getInt(json, "height");
 		dungeon.floor = getInt(json, "floor");
@@ -239,6 +307,12 @@ export class RunSave
 			searched: room.searched,
 			lit: room.lit,
 			illuminated: room.illuminated,
+			// 0.6.0 room state (absent in older saves).
+			placed_light: room.placedLight,
+			carried_lit: room.carriedLit,
+			fountain_refills: room.fountainRefills,
+			dropped_items: room.droppedItems.map(
+				(d) => DroppedItems.toJson(d)),
 			marked: room.marked,
 			feature_locked: room.featureLocked,
 			hazard: room.hazard,
@@ -263,6 +337,7 @@ export class RunSave
 			npc_armor: stringArray(room.npcArmor),
 			npc_shield: room.npcShield,
 			npc_carried: stringArray(room.npcCarried),
+			npc_stock: stringArray(room.npcStock),
 			npc_coins: TownCoinsJson.of(room.npcCoins),
 			npc_opinion: room.npcOpinion,
 			npc_steal_dc: room.npcStealDc,
@@ -344,6 +419,15 @@ export class RunSave
 		room.illuminated = has(json, "illuminated") && asBoolean(json["illuminated"]);
 		room.dark = has(json, "dark") && asBoolean(json["dark"]);
 		room.lit = has(json, "lit") ? asBoolean(json["lit"]) : !room.dark;
+		// 0.6.0 room state; older saves default to none/0/empty.
+		room.placedLight = has(json, "placed_light")
+			? getNullableString(json, "placed_light") : null;
+		room.carriedLit = has(json, "carried_lit")
+			&& asBoolean(json["carried_lit"]);
+		room.fountainRefills = has(json, "fountain_refills")
+			? Math.max(0, getInt(json, "fountain_refills")) : 0;
+		room.droppedItems = has(json, "dropped_items")
+			? DroppedItems.listFromJson(json["dropped_items"]) : [];
 		room.featureResolved = asBoolean(json["feature_resolved"]);
 		room.npcTalked = asBoolean(json["npc_talked"]);
 		room.npcHp = has(json, "npc_hp") ? getInt(json, "npc_hp") : 0;
@@ -375,6 +459,10 @@ export class RunSave
 		if (has(json, "npc_carried"))
 		{
 			room.npcCarried = stringList(asArray(json["npc_carried"]));
+		}
+		if (has(json, "npc_stock"))
+		{
+			room.npcStock = stringList(asArray(json["npc_stock"]));
 		}
 		room.npcCoins = TownCoinsJson.read(json, "npc_coins", null);
 		room.npcOpinion = has(json, "npc_opinion") ? getInt(json, "npc_opinion") : 0;

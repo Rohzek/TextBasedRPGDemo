@@ -164,7 +164,8 @@ export function printsActionOptions(io: GameIO): boolean {
 export interface ClickableItem { label: string; detail?: string; command: string; disabled?: boolean; disabledReason?: string; }
 
 /** One discovered map cell. exits are direction labels ("north"...). */
-export interface MapCell { x: number; y: number; label?: string; icon?: string; current?: boolean; kind?: string; exits?: string[]; }
+/** enemyState (0.6.0): live enemy = red, dead enemy = blue. */
+export interface MapCell { x: number; y: number; label?: string; icon?: string; current?: boolean; kind?: string; exits?: string[]; enemyState?: 'live'|'dead'; }
 
 /** Discovered-only map for the town or the current dungeon floor. */
 export interface MapState { kind: 'town'|'dungeon'|'woods'; title: string; cells: MapCell[]; }

@@ -97,29 +97,35 @@ test("every gear def is in the catalog with a use; food is cheap and weak", () =
   assert.ok(!Gear.lootGear(1).some((d) => d.name === "Antitoxin"));
 });
 
-test("Rose restocks after 2 runs: clears sold-to-her stock, keeps till", () => {
+test("Rose restocks by in-game days (2-4), not runs: clears sold stock, keeps till", () => {
   Rng.seed(7);
   const town = new Town();
   const testa = character("Testa");
   testa.inventory.setCoins(new Coins(0, 0, 0, 50, 0));
-  // Sell Rose something distinctive; it must vanish on turnover.
   const sold = give(testa, "Greataxe");
   town.sellToRose(testa, sold);
   assert.ok(town.stockQuantity("Greataxe") >= 1);
   const till = town.roseTill.totalCopper();
-
-  assert.equal(town.noteRunEnded(), false, "first run: no turnover yet");
+  // Scheduled 2-4 days out from founding.
+  assert.ok(town.nextRestockTick >= 2 * 36 && town.nextRestockTick <= 4 * 36,
+    "first restock in 2-4 days: tick " + town.nextRestockTick);
+  // Runs alone never turn the shelves over before the day comes.
+  assert.equal(town.noteRunEnded(), false, "run: no turnover");
+  assert.equal(town.noteRunEnded(), false, "second run: still no turnover");
+  assert.equal(town.restockCount, 0);
   assert.ok(town.stockQuantity("Greataxe") >= 1, "stock untouched");
-  assert.equal(town.noteRunEnded(), true, "second run: turnover");
-
-  assert.equal(town.runsSinceRestock, 0);
-  assert.equal(town.newCharactersSinceRestock, 0);
+  // Time reaching the scheduled tick restocks.
+  town.advanceTime(town.nextRestockTick - town.clock.ticks);
   assert.equal(town.restockCount, 1);
   assert.equal(town.pendingRestockNotice, true);
   assert.equal(town.stockQuantity("Greataxe"), 0,
     "sold-to-Rose items are cleared too");
-  assert.equal(town.roseTill.totalCopper(), till, "till preserved");
-  // Guaranteed basics + finite shuffled listings.
+  // Till preserved, plus the Greataxe's listed price if it rotated
+  // out to an unseen customer during the days that passed.
+  const tillGain = town.roseTill.totalCopper() - till;
+  assert.ok(tillGain === 0
+    || tillGain === town.buyPriceCopper(Items.byName("Greataxe")!),
+    "till gain is rotation sale only: " + tillGain);
   assert.ok(town.stockQuantity("Rations") >= 4);
   assert.ok(town.stockQuantity("Torch") >= 3);
   assert.ok(town.stockNames().some((n) => n.includes("Potion of Healing")));
@@ -128,19 +134,27 @@ test("Rose restocks after 2 runs: clears sold-to-her stock, keeps till", () => {
     assert.ok(town.stockQuantity(name) > 0, name + " finite positive");
   }
   assert.match(town.restockAnnouncement("Testa"), /caravan|turned|shelves/i);
+  // Next turnover is again 2-4 days out.
+  const gap = town.nextRestockTick - town.clock.ticks;
+  assert.ok(gap >= 2 * 36 && gap <= 4 * 36, "next gap 2-4 days: " + gap);
 });
 
-test("Rose restocks after 2 new characters; known faces don't count", () => {
+test("new characters do not restock Rose; sleeping to dawn advances the clock", () => {
   Rng.seed(8);
   const town = new Town();
   assert.equal(town.noteCharacterSeen("Alpha"), false);
-  assert.equal(town.restockCount, 0, "first new face: no turnover");
-  assert.equal(town.noteCharacterSeen("Alpha"), true, "known face");
-  assert.equal(town.restockCount, 0);
   assert.equal(town.noteCharacterSeen("Beta"), false);
-  assert.equal(town.restockCount, 1, "second new face: turnover");
-  assert.equal(town.newCharactersSinceRestock, 0);
-  assert.equal(town.runsSinceRestock, 0);
+  assert.equal(town.noteCharacterSeen("Gamma"), false);
+  assert.equal(town.restockCount, 0, "new faces never turn shelves over");
+  // Sleeping passes time and fires the restock when due.
+  const before = town.clock.ticks;
+  town.sleepToDawn();
+  assert.ok(town.clock.ticks > before, "sleep advances clock");
+  assert.equal(town.clock.phase(), "dawn");
+  for (let i = 0; i < 5 && town.restockCount === 0; i++) {
+    town.sleepToDawn();
+  }
+  assert.equal(town.restockCount, 1, "restock fires after enough nights");
 });
 
 test("inn menu: finite, buyable, refreshes on restock", () => {
@@ -161,9 +175,8 @@ test("inn menu: finite, buyable, refreshes on restock", () => {
   town.innFoodStock.set("Hearty Stew", 0);
   assert.match(town.buyFromInn(testa, Items.byName("Hearty Stew")!),
     /all out|sold out|none|gone/i);
-  // Restock refreshes the menu.
-  town.noteRunEnded();
-  town.noteRunEnded();
+  // Restock (by days) refreshes the menu.
+  town.advanceTime(town.nextRestockTick - town.clock.ticks);
   assert.ok(town.innFoodQuantity("Hearty Stew") >= 2, "menu refreshed");
 });
 

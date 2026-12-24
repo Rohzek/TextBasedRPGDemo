@@ -71,10 +71,16 @@ export class Proficiencies
 	{
 	}
 
-	/** Base weapon name without the +N suffix, lower-case. */
+	/**
+	 * Base weapon name without the +N suffix or an elemental
+	 * enchant prefix (Flaming/Frost/Storm/Acid, 0.6.0), lower-case:
+	 * an enchanted weapon keeps its underlying category.
+	 */
 	static baseWeaponName(name: string): string
 	{
-		return name.toLowerCase().replace(/\+\d+$/, "").trim();
+		return name.toLowerCase()
+			.replace(/^(flaming|frost|storm|acid)\s+/, "")
+			.replace(/\+\d+$/, "").trim();
 	}
 
 	/** Category of a weapon, or null for non-weapons/unknown names. */
@@ -125,7 +131,7 @@ export class Proficiencies
 		case "ranger":
 			return true;
 		default:
-			return false;
+			return false; // Merchant (NPC-only) included: no shield.
 		}
 	}
 
@@ -145,6 +151,7 @@ export class Proficiencies
 		case "bard":
 		case "rogue":
 		case "warlock":
+		case "merchant": // NPC-only class: light traveling clothes.
 			return category === ArmorCategory.LIGHT;
 		default:
 			return false; // Monk, Sorcerer, Wizard: no armor.
@@ -176,6 +183,8 @@ export class Proficiencies
 				.has(base);
 		case "wizard":
 			return new Set(["dagger", "quarterstaff", "sling"]).has(base);
+		case "merchant": // NPC-only: simple weapons + shortsword.
+			return category === WeaponCategory.SIMPLE || base === "shortsword";
 		default:
 			return category === WeaponCategory.SIMPLE;
 		}
@@ -261,6 +270,7 @@ export class Proficiencies
 		case "bard":
 		case "rogue":
 		case "warlock":
+		case "merchant":
 			return "light";
 		case "monk":
 		case "sorcerer":
@@ -276,6 +286,7 @@ export class Proficiencies
 		switch (Proficiencies.normalize(className))
 		{
 		case "monk":
+		case "merchant":
 			return "simple weapons and shortswords";
 		case "rogue":
 		case "bard":
@@ -307,6 +318,9 @@ export class Proficiencies
 				+ "simple weapons + shortsword.";
 		case "paladin":
 			return "Proficiencies: all armor, shields, simple + martial weapons.";
+		case "merchant":
+			return "Proficiencies: light armor, simple weapons + shortsword. "
+				+ "(Merchant is an NPC-only class; players cannot take it.)";
 		case "rogue":
 			return "Proficiencies: light armor, simple weapons + "
 				+ "longsword/shortsword.";

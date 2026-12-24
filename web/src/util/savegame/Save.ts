@@ -47,6 +47,7 @@ export class Save
 			inventory: Save.inventory(character),
 			battles: character.battles,
 			deepest_floor: character.deepestFloor,
+			deepest_cleared_floor: character.deepestClearedFloor,
 			bosses_beaten: character.bossesBeaten,
 			inn_room_access: character.innRoomAccess,
 			bank_access: character.bankAccess,
@@ -66,6 +67,7 @@ export class Save
 			poisoned: character.poisoned,
 			poison_guard: character.poisonGuard,
 			poisoned_weapon: character.poisonedWeapon,
+			mousey_charm_claimed: character.mouseyCharmClaimed,
 			known_recipes: [...character.knownRecipes],
 			dish_buff: character.dishBuff == null ? null : { ...character.dishBuff },
 		};

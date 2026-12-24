@@ -39,11 +39,31 @@ export class Dungeon {
   startId = 0;
   bossId = 0;
   /**
-   * Bedroll/tent rest already spent this RUN (not per floor:
+   * Bedroll rest already spent this RUN (not per floor:
    * descending keeps it spent, leaving/death ends the run and the
    * next run starts fresh). Persisted in the .run save.
+   * The tent has its OWN once-per-run use (0.6.0): carrying
+   * both means two dungeon rests, neither item consumed.
    */
   bedrollUsed = false;
+  /** Tent rest already spent this run (separate from bedroll). */
+  tentUsed = false;
+  /**
+   * Carried light (0.6.0): a lit torch (1-2 room-cycles) or
+   * hooded lantern on one oil flask (3-5 cycles). `roomsLeft`
+   * counts the room the player is standing in; entering another
+   * room spends a cycle. Null = no carried light. Candles are
+   * NOT carried light -- they stay placed in their room forever
+   * (Room.placedLight). Persisted in the .run save.
+   */
+  carriedLight: Dungeon.CarriedLight | null = null;
+  /**
+   * The wounded adventurer, fully healed, who now follows as an
+   * ally until they meet this run's boss (0.6.0). Null = none.
+   * Persisted in the .run save; survives descending, retreat,
+   * and the player's revive, with HP intact.
+   */
+  ally: Dungeon.Ally | null = null;
 
   /** For save/load reconstruction; generation fills the fields in. */
   constructor() {}
@@ -420,6 +440,7 @@ export class Dungeon {
     ["a rival adventurer, resting", "rival"],
     ["a wounded adventurer", "wounded"],
     ["a wounded adventurer", "wounded"],
+    ["a dungeon merchant, pack open", "merchant"],
   ];
 
   private static readonly WOUNDED_NAMES = [
@@ -500,9 +521,22 @@ export class Dungeon {
           // from the five, level scaled to floor, class-legal
           // gear, one weapon (NpcSheet). Registry adoption at
           // run start may swap in a returning NPC instead.
-          const sheet = NpcSheet.generate(dungeon.floor, random);
+          const sheet = room.npcKind === "merchant"
+            ? NpcSheet.generate(dungeon.floor, random, "Merchant")
+            : NpcSheet.generate(dungeon.floor, random);
           room.applyNpcSheet(sheet);
           room.npcCoins = Dungeon.rollCurrency(dungeon.floor, random);
+          if (room.npcKind === "merchant") {
+            // Finite trade stock + a real till to buy pack goods.
+            room.npcStock = [
+              "Lesser Potion of Healing", "Lesser Potion of Healing",
+              "Rations", "Torch",
+              Dungeon.rollLootItem(dungeon.floor, random, false),
+              Dungeon.rollLootItem(dungeon.floor, random, true),
+              Dungeon.rollLootItem(dungeon.floor, random, false),
+            ];
+            room.npcCoins.addAll(Coins.canonical(2000 + dungeon.floor * 500));
+          }
           room.npcHp = room.npcMaxHp;
           let descriptor: string;
           switch (room.npcKind) {
@@ -520,6 +554,9 @@ export class Dungeon {
               break;
             case "rival":
               descriptor = "a rival adventurer";
+              break;
+            case "merchant":
+              descriptor = "a dungeon merchant";
               break;
             default:
               descriptor = "an adventurer";
@@ -856,4 +893,39 @@ export class Dungeon {
         return "It rewards a closer look.";
     }
   }
+}
+export namespace Dungeon
+{
+	/** Carried torch/lantern light; see Dungeon.carriedLight. */
+	export interface CarriedLight
+	{
+		kind: "torch" | "lantern";
+		/** Room-cycles remaining, including the current room. */
+		roomsLeft: number;
+	}
+
+	/**
+	 * A fully-healed wounded adventurer following the player to
+	 * the boss. Snapshot of their NPC sheet at heal time; HP is
+	 * live (boss aggro can wound/kill them). `down` = dead or
+	 * fled; they never rejoin this run.
+	 */
+	export interface Ally
+	{
+		name: string;
+		race: string;
+		className: string;
+		level: number;
+		hp: number;
+		maxHp: number;
+		ac: number;
+		dexMod: number;
+		weapon: string;
+		weaponDamage: string;
+		attackBonus: number;
+		damageBonus: number;
+		/** Room the ally was healed in (flavor/provenance). */
+		fromRoomId: number;
+		down: boolean;
+	}
 }

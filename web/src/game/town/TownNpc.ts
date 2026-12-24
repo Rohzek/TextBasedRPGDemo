@@ -125,10 +125,44 @@ export class TownNpc {
     + "+3 for those who can pay. His cat Lugnut supervises every "
     + "repair from the warmest spot in the shop.");
 
+  // Wickhin (0.6.0, town save v10): they/them, always. Keeps the
+  // retraining shop: class changes and ability shuffles for a
+  // couple of gold, keeping level/XP/items/money/health exactly
+  // as they were (see Town.retrainClass). Migrated like Ben.
+  static readonly WICKHIN = new TownNpc(9, "Wickhin", "the Retrainer", "they", "them", "their", "themselves", "Tiefling", "Wizard", 6, 34, 350, "Quarterstaff+1",
+    [], null, ["Spellbook", "Potion of Healing"],
+    [8, 13, 12, 17, 16, 15], 14,
+    "Wickhin re-threads lives the way tailors re-cut coats: a new "
+    + "class, a shuffled set of gifts, same person underneath. "
+    + "They are very clear that your health is yours and stays "
+    + "exactly as it is -- they change the shape of the road, "
+    + "never the miles already walked.");
+  // Lawrence and Holo (0.6.0): the market duo, Merchants both
+  // (NPC-only class), in town every couple of days with cheap
+  // goods -- including stock above Rose's current tier -- and
+  // foreign coin in their talk: Lumione, Limar, Trenni, Trie.
+  // Lawrence he/him, Holo she/her, always. Rose and Ben complain.
+  static readonly LAWRENCE = new TownNpc(10, "Lawrence", "the Market Trader", "he", "him", "his", "himself", "Human", "Merchant", 5, 36, 300, "Shortsword+1",
+    ["Studded Leather Breastplate", "Studded Leather Boots"],
+    null, ["Small Potion of Healing"],
+    [11, 14, 13, 15, 12, 17], 14,
+    "Lawrence arrives with the market stalls and prices like the "
+    + "road owes him money. He quotes in Lumione and Limar and "
+    + "accepts local coin at his own cheerful exchange rate.");
+  static readonly HOLO = new TownNpc(11, "Holo", "the Market Trader", "she", "her", "her", "herself", "Half-Elf", "Merchant", 5, 34, 300, "Dagger+1",
+    ["Studded Leather Breastplate", "Studded Leather Greaves",
+      "Studded Leather Boots"],
+    null, ["Small Potion of Healing"],
+    [10, 16, 12, 16, 14, 18], 15,
+    "Holo keeps the duo's books, the good stock, and the last "
+    + "word on every price. She counts in Trenni and Trie and "
+    + "smiles when Rose's shutters rattle.");
+
   private static readonly VALUES: TownNpc[] = [
     TownNpc.ROSE, TownNpc.ELIOR, TownNpc.ERIKA,
     TownNpc.ALI, TownNpc.MOUSEY, TownNpc.LAMP, TownNpc.SKYE,
     TownNpc.LIEFLING, TownNpc.BEN,
+    TownNpc.WICKHIN, TownNpc.LAWRENCE, TownNpc.HOLO,
   ];
 
   static values(): TownNpc[] {
@@ -139,7 +173,7 @@ export class TownNpc {
   readonly ordinalValue: number;
   readonly name: string;
   readonly title: string;
-  /** Canonical pronouns: Rose/Ali/Erika/Mousey she/her, Elior/Lamp/Liefling/Ben he/him, Skye they/them. */
+  /** Canonical pronouns: Rose/Ali/Erika/Mousey/Holo she/her, Elior/Lamp/Liefling/Ben/Lawrence he/him, Skye/Wickhin they/them. */
   readonly subjectPronoun: string;
   readonly objectPronoun: string;
   readonly possessivePronoun: string;
@@ -238,6 +272,9 @@ export class TownNpc {
       case TownNpc.SKYE: return "True Neutral";
       case TownNpc.LIEFLING: return this.mayorAlignment;
       case TownNpc.BEN: return "Neutral Good";
+      case TownNpc.WICKHIN: return "Neutral Good";
+      case TownNpc.LAWRENCE: return "Chaotic Neutral";
+      case TownNpc.HOLO: return "Chaotic Good";
       default: return "True Neutral";
     }
   }
@@ -395,7 +432,10 @@ export class TownNpc {
       if (npc.name.toLowerCase() === wanted
         || npc.title.replaceAll("the ", "").toLowerCase() === wanted
         || (npc === TownNpc.LIEFLING && wanted === "mayor liefling")
-        || (npc === TownNpc.BEN && wanted === "ben the blacksmith")) {
+        || (npc === TownNpc.BEN && wanted === "ben the blacksmith")
+        || (npc === TownNpc.WICKHIN && wanted === "wickhin the retrainer")
+        || (npc === TownNpc.LAWRENCE && wanted === "lawrence the market trader")
+        || (npc === TownNpc.HOLO && wanted === "holo the market trader")) {
         return npc;
       }
     }

@@ -1858,6 +1858,11 @@ export function describeMapCell(cell: MapCell): string {
 	parts.push(
 		cell.label?.trim() ? cell.label.trim() : cell.kind?.trim() ? cell.kind.trim() : "Discovered area",
 	);
+	if (cell.enemyState === "live") {
+		parts.push("live enemy");
+	} else if (cell.enemyState === "dead") {
+		parts.push("dead enemy");
+	}
 	const exits = (cell.exits ?? [])
 		.map(normalizeExit)
 		.filter((exit): exit is NonNullable<typeof exit> => exit !== null);
@@ -2024,6 +2029,9 @@ function buildMapCell(
 	}
 	if (cell.current === true) {
 		element.classList.add("map-cell-current");
+	}
+	if (cell.enemyState === "live" || cell.enemyState === "dead") {
+		element.classList.add(`map-enemy-${cell.enemyState}`);
 	}
 	element.title = describeMapCell(cell);
 	element.setAttribute("aria-label", describeMapCell(cell));

@@ -233,6 +233,7 @@ export class Descriptions {
 		"prisoner": ["The shackles are old iron, newer than the wall ring they hang from.", "They watch your hands first, then your face, the way the chained learn to."],
 		"pilgrim": ["The pilgrim's pack is mostly shrine offerings and very little food, which explains a lot.", "Prayer beads move through their fingers without their eyes ever leaving you."],
 		"ghost": ["The ghost's outline thins where your light is strongest, like breath on cold glass.", "Cold gathers around the ghost in a shape the room's air cannot explain."],
+		"merchant": ["The merchant's pack is open in careful rows, priced in a hand like a fence. Everything is finite, including patience.", "Coins move through their fingers while they watch you decide. The ledger is already open."],
 		"rival": ["The rival's gear is laid out in the order of someone who expects to leave quickly.", "The rival sizes up your pack the way Rose sizes up a purse, professionally."]
 	};
 	private static readonly DARK_TOUCH: string[] = [

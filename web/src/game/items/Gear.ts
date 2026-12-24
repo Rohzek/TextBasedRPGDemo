@@ -42,7 +42,7 @@ export class Gear {
     { name: "Bottle of Cheap Wine", kind: "drink", tier: 1, heal: "1d3",
       detail: "drink: heals 1d3 HP (Lamp's favorite)" },
     { name: "Waterskin", kind: "drink", tier: 1, heal: "1d2", charges: 3,
-      detail: "drink: heals 1d2 HP, 3 drinks; refill at a fountain" },
+      detail: "drink: heals 1d2 HP, 3 drinks (0/3 empty stays in your pack); refill at a fountain" },
 
     // --- Rest and light.
     { name: "Bedroll", kind: "bedroll", tier: 1,
@@ -50,11 +50,11 @@ export class Gear {
     { name: "Tent", kind: "tent", tier: 2,
       detail: "rest in a safe room: heal 75% max HP, once per run" },
     { name: "Torch", kind: "light", tier: 1,
-      detail: "light this room: detailed look, +15 search (consumed)" },
+      detail: "carried light for 1-2 rooms: detailed look, +15 search (consumed)" },
     { name: "Candle", kind: "light", tier: 1,
       detail: "light this room: detailed look, +15 search (consumed)" },
     { name: "Hooded Lantern", kind: "lantern", tier: 2,
-      detail: "burns an Oil Flask to light this room (+15 search)" },
+      detail: "burns an Oil Flask for carried light, 3-5 rooms (+15 search)" },
     { name: "Oil Flask", kind: "oil", tier: 1,
       detail: "lantern fuel; or slick a floor / burn a feature" },
     { name: "Tinderbox", kind: "tinderbox", tier: 1, charges: 5,
@@ -106,6 +106,15 @@ export class Gear {
       detail: "throw/set: 1d6 damage, enemy attacks at -2 for a turn" },
     { name: "Basic Poison", kind: "poison", tier: 4,
       detail: "apply to your weapon: next landed hit +2d4 poison" },
+    // Revive (0.6.0): carry ONE. At 0 HP the charm breaks on its
+    // own and you come back in place at a quarter of max HP
+    // instead of dying; without one, 0 HP ends the character.
+    // Sources are only Mousey (100 gp donation, once per
+    // character) and Skye's expensive restock -- never Rose,
+    // never random loot (vendorGear/lootGear exclude "revive");
+    // every acquisition path refuses a second.
+    { name: "Second-Chance Charm", kind: "revive", tier: 3,
+      detail: "carry one: at 0 HP it breaks and revives you in place at 25% HP" },
 
     // --- SRD weapons (behavior is the weapon system itself).
     { name: "Club", kind: "weapon", tier: 1, detail: "simple weapon, 1d4" },
@@ -263,6 +272,16 @@ export class Gear {
     return Gear.def(item.name)?.kind === "dish";
   }
 
+  /** The revive item (Second-Chance Charm): carry-one, auto-consumed at 0 HP. */
+  static isRevive(item: Item): boolean {
+    return Gear.def(item.name)?.kind === "revive";
+  }
+
+  /** True when the pack already holds a revive item. */
+  static carriesRevive(items: Item[]): boolean {
+    return items.some((item) => Gear.isRevive(item));
+  }
+
   /** Items with a combat "throw/scatter" action. */
   static isThrowable(item: Item): boolean {
     const def = Gear.def(item.name);
@@ -291,7 +310,10 @@ export class Gear {
     return Gear.DEFS.filter((def) => def.tier <= tier
       && def.name !== "Improvised Fishing Rod"
       && def.kind !== "meat" && def.kind !== "pelt"
-      && def.kind !== "dish");
+      && def.kind !== "dish"
+      // The revive charm is never shelf stock (0.6.0): Mousey's
+      // blessing and Skye's blanket are the only sources.
+      && def.kind !== "revive");
   }
 
   /** Gear names that can drop as loot on a floor tier (1..3+). */
@@ -308,7 +330,10 @@ export class Gear {
       && def.name !== "Honeycomb"
       && def.kind !== "ingredient" && def.kind !== "meat"
       && def.kind !== "pelt" && def.kind !== "dish"
-      && def.kind !== "spice" && def.kind !== "recipe");
+      && def.kind !== "spice" && def.kind !== "recipe"
+      // Revive items never drop randomly (0.6.0): Mousey, Skye,
+      // and deliberate discards are the sources.
+      && def.kind !== "revive");
   }
 
   static has(items: Item[], name: string): boolean {
@@ -343,22 +368,42 @@ export class Gear {
   }
 
   /**
-   * Spend one charge. Returns "spent" (charges remain), "empty"
-   * (that was the last one; caller removes the item), or "none"
-   * (item has no charges; caller consumes it whole).
+   * Spend one charge. Returns "spent" (charges remain, or the
+   * item is kept empty), "empty" (that was the last one; caller
+   * removes the item), or "none" (item has no charges; caller
+   * consumes it whole). The waterskin is the kept-empty case:
+   * at 0/3 it stays in the pack so a fountain can refill it.
+   * Spending from an already-empty item is "empty" and changes
+   * nothing -- charges never go negative.
    */
   static spendCharge(item: Item): "spent" | "empty" | "none" {
     if (item.charges == null) {
       return "none";
     }
+    if (item.charges <= 0) {
+      item.charges = 0;
+      return "empty";
+    }
     item.charges--;
-    return item.charges > 0 ? "spent" : "empty";
+    if (item.charges > 0 || item.name === "Waterskin") {
+      return "spent";
+    }
+    return "empty";
+  }
+
+  /** True for charge gear that stays in the pack at 0 charges. */
+  static keepsWhenEmpty(item: Item): boolean {
+    return item.name === "Waterskin";
   }
 
   /** Display name with charges, e.g. "Healer's Kit (4 charges)". */
   static displayName(item: Item): string {
     if (item.charges == null) {
       return item.name;
+    }
+    if (item.name === "Waterskin") {
+      return item.name + " (" + item.charges + "/"
+        + (Gear.fullCharges("Waterskin") ?? 3) + ")";
     }
     return item.name + " (" + item.charges
       + (item.charges === 1 ? " charge" : " charges") + ")";
@@ -372,7 +417,8 @@ export namespace Gear {
     | "crowbar" | "mirror" | "chalk" | "healer" | "herbalism"
     | "navigator" | "fishing" | "antitoxin" | "thrown"
     | "hindrance" | "net" | "trap" | "poison" | "weapon"
-    | "ingredient" | "meat" | "pelt" | "dish" | "spice" | "recipe";
+    | "ingredient" | "meat" | "pelt" | "dish" | "spice" | "recipe"
+    | "revive";
 
   export interface Def {
     name: string;

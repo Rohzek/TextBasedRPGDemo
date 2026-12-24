@@ -7,6 +7,8 @@ import { Money } from "../character/Money.js";
 import { Proficiencies } from "../character/classes/Proficiencies.js";
 import { Armor } from "../items/Armor.js";
 import { Item } from "../items/Item.js";
+import { DroppedItems } from "../items/DroppedItems.js";
+import type { DroppedItem } from "../items/DroppedItems.js";
 import { Gear } from "../items/Gear.js";
 import { Items } from "../items/Items.js";
 import { NpcRegistry } from "../npc/NpcRegistry.js";
@@ -32,7 +34,12 @@ import {
 } from "./TownLayout.js";
 import type { TownLayoutData } from "./TownLayout.js";
 import { Blacksmith } from "./Blacksmith.js";
-import { TownClock } from "./TownTime.js";
+import { MarketPricing } from "./MarketPricing.js";
+import { Classes } from "../character/classes/Classes.js";
+import { Enchantments } from "../items/Enchantments.js";
+import { Spells } from "../magic/Spells.js";
+import { Weapon } from "../items/Weapon.js";
+import { TICKS_PER_DAY, TownClock } from "./TownTime.js";
 import type { TownPhase } from "./TownTime.js";
 
 /**
@@ -43,13 +50,15 @@ import type { TownPhase } from "./TownTime.js";
  * - Rose's finite stock and till. Buying depletes, selling adds --
  *   across characters. Better stock arrives as one-time shipments
  *   when the town's best-ever boss count crosses thresholds (the
- *   old per-character merchant tiers, made persistent). Every 2
- *   completed runs OR 2 new characters, Rose RESTOCKS: all old
- *   stock is cleared (including anything sold to her -- she ships
- *   it out of town) and an all-new finite stock is shuffled in
- *   from the tier-unlocked pool, misc/consumables included. Her
- *   till is preserved. Erika's inn food refreshes at the same
- *   time. See docs/ITEMS.md.
+ *   old per-character merchant tiers, made persistent). Every
+ *   2-4 in-game DAYS (0.6.0; not runs, not new faces) Rose
+ *   RESTOCKS: all old stock is cleared and an all-new finite
+ *   stock is shuffled in from the tier-unlocked pool (tier still
+ *   tied to dungeon/boss wins), misc/consumables included. Her
+ *   till is preserved. Between restocks, items players sold her
+ *   sell on to unseen customers over time steps; her till gains
+ *   the listed price when one rotates out. Erika's inn food
+ *   refreshes at the same time. See docs/ITEMS.md.
  * - Elior's bank: a one-time 5 gp account (once ever, not per
  *   character), the stored balance as individual coins, and his
  *   conversion reserve. Conversion itself needs no account.
@@ -165,6 +174,16 @@ export class Town {
    * stock/bank/storage/graveyard/home are preserved. Fresh
    * towns are born updated and never see the option.
    *
+   * v10 (0.6.0 subset B): Wickhin the Retrainer and their shop,
+   * migrated exactly like Ben (existing updated towns gain only
+   * the retrain-shop; legacy towns via updateTownFeatures; fresh
+   * towns born with it), Lawrence + Holo's market duo every
+   * couple of days, restock by in-game days, Rose's player-sold
+   * rotation, Skye's market-aware pricing, and Skye's expensive
+   * Second-Chance Charm restock. All v10 fields are optional on
+   * load: absent = fresh defaults scheduled from the loaded
+   * clock, so a v9 town's shelves/stock/tills load untouched.
+   *
    * v9: Ben the Blacksmith and his forge. A post-0.5.0 (v8)
    * town loads with ONLY the forge added -- sanitizeLayout
    * synthesizes its position, every other layout position is
@@ -177,7 +196,7 @@ export class Town {
    * in stock (Blacksmith.STOCK, no counts); ben_till and
    * pending_forge_notice persist, absent in older saves.
    */
-  static readonly VERSION = 9;
+  static readonly VERSION = 10;
   static readonly BANK_ACCOUNT_FEE_COPPER = 500; // 5 gp access, per character
   static readonly INN_ROOM_FEE_COPPER = 200; // 2 gp, per character
 
@@ -218,8 +237,8 @@ export class Town {
   static readonly MAX_TIER = Town.SHIPMENTS.length;
 
   private static readonly TIER_HINTS: string[] = [
-    "\"That's the lot, {name}. Shelves turn over every couple of runs "
-    + "-- or a couple of new faces. Kill a boss and I'll order in the good stock.\"",
+    "\"That's the lot, {name}. Shelves turn over every few days "
+    + "when the caravan comes. Kill a boss and I'll order in the good stock.\"",
     "\"Better, eh, {name}? One boss down. Another and I'll show you what I keep in the back.\"",
     "\"One more boss, {name}, and you get the top shelf. Mind you don't die first. "
     + "Again.\"",
@@ -272,11 +291,22 @@ export class Town {
   /** Elior's own coin stock, swapped against for conversions/change. */
   bankReserve: Coins = new Coins(500, 200, 50, 50, 5);
 
-  // Rose restock cadence (v6): completed runs and new characters
-  // since the last restock. Either counter reaching 2 triggers a
-  // full shelf turnover (see restockRose) and resets both.
+  // Rose restock cadence. v6-v9 counted runs/new characters;
+  // 0.6.0 restocks by in-game time instead (nextRestockTick).
+  // The old counters persist for save compatibility but no
+  // longer trigger anything.
   runsSinceRestock = 0;
   newCharactersSinceRestock = 0;
+  /** Clock tick at which Rose next restocks (2-4 days out). */
+  nextRestockTick = 0;
+  /**
+   * Player-sold units sitting on Rose's shelves, by item name.
+   * Over time steps each may sell on to an unseen customer:
+   * stock decrements and her till gains the listed price.
+   * Buying the item back removes one marker. Absent in old
+   * saves = none tracked (existing stock is just stock).
+   */
+  readonly rosePlayerSold: string[] = [];
   /** Total restocks this town has seen (dialogue/flavor). */
   restockCount = 0;
   /** A restock happened that nobody has been told about yet. */
@@ -341,7 +371,7 @@ export class Town {
   /**
    * Rooftop search (v7): roof tile id -> restockCount cycle in
    * which it was last searched. A roof yields one finite find
-   * per cycle; Rose's restock (2 runs / 2 new characters)
+   * per cycle; Rose's restock (every 2-4 in-game days)
    * refreshes every roof. See searchRooftop.
    */
   readonly rooftopSearchedCycle: Map<string, number> = new Map();
@@ -361,6 +391,85 @@ export class Town {
       this.lootPools.set(tileId, pool);
     }
     return pool;
+  }
+
+  /**
+   * Discarded items on town tiles (0.6.0): tile id -> floor
+   * items with charges intact. They persist at least one full
+   * day cycle (36 clock ticks, DroppedItems), then quietly
+   * vanish (swept up / weather). Additive optional save field;
+   * older towns load empty. Town VERSION stays 9.
+   */
+  readonly droppedByTile: Map<string, DroppedItem[]> = new Map();
+  /**
+   * Discarded items in the woods (0.6.0). The woods regenerate
+   * every visit, so exact tiles cannot persist; each discard
+   * remembers the kind of tile it was left on and re-seeds onto
+   * a matching tile (or the entry) next visit, until its full
+   * day cycle runs out. Same expiry rule as town drops.
+   */
+  readonly woodsDropped: { dropped: DroppedItem; tileKind: string }[] = [];
+
+  /** Floor items on a town tile, expired ones pruned. */
+  townDrops(tileId: string): DroppedItem[] {
+    let list = this.droppedByTile.get(tileId);
+    if (list === undefined) {
+      list = [];
+      this.droppedByTile.set(tileId, list);
+    }
+    DroppedItems.prune(list, this.clock.ticks);
+    return list;
+  }
+
+  /** Leave an item on a town tile floor for a full day cycle. */
+  dropInTown(tileId: string, item: Item, source: string): DroppedItem {
+    const dropped = DroppedItems.of(item, this.clock.ticks, source);
+    this.townDrops(tileId).push(dropped);
+    return dropped;
+  }
+
+  /** Woods discards still within their day cycle (pruned). */
+  liveWoodsDropped(): { dropped: DroppedItem; tileKind: string }[] {
+    for (let i = this.woodsDropped.length - 1; i >= 0; i--) {
+      if (DroppedItems.expired(this.woodsDropped[i].dropped, this.clock.ticks)) {
+        this.woodsDropped.splice(i, 1);
+      }
+    }
+    return this.woodsDropped;
+  }
+
+  /** Leave an item in the woods for a full day cycle. */
+  dropInWoods(item: Item, tileKind: string, source: string): DroppedItem {
+    const dropped = DroppedItems.of(item, this.clock.ticks, source);
+    this.liveWoodsDropped().push({ dropped, tileKind });
+    return dropped;
+  }
+
+  /**
+   * Skye gathers dungeon discards (0.6.0 hook): everything of
+   * value left on dungeon floors lands on the blanket with
+   * provenance; worthless discards (the improvised rod and kin)
+   * and quest items are left where they fell. Called when a run
+   * ends, descends, or the player dies -- Game/Exploration hand
+   * over the floor lists and clear them. Returns items gathered.
+   * Blanket stock is name-only, so charges do not survive Skye
+   * (a gathered waterskin sells full) -- documented default.
+   */
+  gatherDungeonDiscards(drops: DroppedItem[], source: string): number {
+    if (!this.alive(TownNpc.SKYE)) {
+      return 0;
+    }
+    let gathered = 0;
+    for (const dropped of drops) {
+      if (DroppedItems.isWorthless(dropped.name)
+        || Quests.isQuestItem(dropped.name)) {
+        continue;
+      }
+      this.skyeStock.push(dropped.name);
+      this.skyeStockSources.push(dropped.source || source);
+      gathered++;
+    }
+    return gathered;
   }
 
   // NPC state, keyed by TownNpc name.
@@ -421,6 +530,23 @@ export class Town {
    */
   pendingForgeNotice = false;
 
+  // ---- v10: Wickhin, market duo, Skye charm --------------------
+  /** Wickhin's till: retraining fees land here. */
+  wickhinTill: Coins = new Coins(100, 50, 10, 20, 0);
+  /** The retrain shop was newly added to an existing town. */
+  pendingRetrainNotice = false;
+  /** Lawrence's and Holo's shared market till. */
+  marketTill: Coins = new Coins(100, 50, 10, 30, 0);
+  /** Duo stock: item name -> quantity, finite per visit. */
+  readonly marketStock: Map<string, number> = new Map();
+  readonly marketStockMax: Map<string, number> = new Map();
+  /** Day number the current duo stock was dealt for (-1 = none). */
+  marketStockDay = -1;
+  /** A market day began that nobody has been told about yet. */
+  pendingMarketNotice = false;
+  /** Clock tick when Skye may restock a Second-Chance Charm. */
+  nextSkyeCharmTick = 0;
+
   constructor() {
     for (const npc of TownNpc.values()) {
       this.npcs.set(npc.name, new NpcState(npc.maxHp));
@@ -432,6 +558,11 @@ export class Town {
     this.ensureAnimals();
     this.gravestones.push(...Town.randomGravestones(this.name));
     this.applyLayoutAndMayor();
+    // v10 schedules, from founding (tick 0): first restock and
+    // first Skye charm a few days out; duo stock dealt lazily
+    // on their first market day (see ensureMarketStock).
+    this.nextRestockTick = Town.restockIntervalTicks();
+    this.nextSkyeCharmTick = 3 * TICKS_PER_DAY;
   }
 
   /** Push this town's layout + mayor deal onto the static map/NPC. */
@@ -665,11 +796,25 @@ export class Town {
   }
 
   // ------------------------------------------------------------------
-  // Rose restock (v6): every 2 runs OR 2 new characters
+  // Rose restock (0.6.0): every 2-4 in-game days, by the clock
   // ------------------------------------------------------------------
 
-  /** Restock trigger threshold for both counters. */
+  /**
+   * Legacy v6-v9 threshold, kept for save compatibility only:
+   * runs and new characters no longer trigger a restock.
+   */
   static readonly RESTOCK_EVERY = 2;
+
+  /** A fresh restock interval: 2, 3, or 4 in-game days, in ticks. */
+  static restockIntervalTicks(): number {
+    return (2 + Rng.nextInt(3)) * TICKS_PER_DAY;
+  }
+
+  /** Days until Rose's next restock (0 = due now), for dialogue. */
+  daysUntilRestock(): number {
+    return Math.max(0,
+      Math.ceil((this.nextRestockTick - this.clock.ticks) / TICKS_PER_DAY));
+  }
 
   /**
    * Non-gear restock pool by unlock tier: [name, minQty, maxQty].
@@ -714,20 +859,22 @@ export class Town {
   }
 
   /**
-   * Check the restock counters; on trigger, turn Rose's shelves
-   * over and refresh Erika's inn food. Returns true if a restock
-   * happened. Counters reset either way once the threshold hits,
-   * even if Rose is dead (her shop stays gone; the inn still
-   * refreshes while Erika lives).
+   * Time-based restock check (0.6.0): when the clock reaches
+   * nextRestockTick, turn Rose's shelves over and refresh
+   * Erika's inn food, then schedule the next turnover 2-4 days
+   * out. Runs and new characters never trigger this. Returns
+   * true if a restock happened. Fires even if Rose is dead
+   * (her shop stays gone; the inn still refreshes while Erika
+   * lives, and the schedule keeps its cadence).
    */
   maybeRestock(): boolean {
-    if (this.runsSinceRestock < Town.RESTOCK_EVERY
-      && this.newCharactersSinceRestock < Town.RESTOCK_EVERY) {
+    if (this.clock.ticks < this.nextRestockTick) {
       return false;
     }
     this.runsSinceRestock = 0;
     this.newCharactersSinceRestock = 0;
     this.restockCount++;
+    this.nextRestockTick = this.clock.ticks + Town.restockIntervalTicks();
     if (this.alive(TownNpc.ROSE)) {
       this.restockRose();
       this.pendingRestockNotice = true;
@@ -736,6 +883,82 @@ export class Town {
       this.refreshInnFood();
     }
     return true;
+  }
+
+  /**
+   * Central time-step hook (0.6.0): every clock advance in Town
+   * funnels through here so day-based systems fire reliably --
+   * Rose's restock, player-sold rotation, the market duo's
+   * arrival notice, Skye's charm restock, and town/woods
+   * discard expiry. Garden crops come ready by tick comparison
+   * on the same clock. `fromTick` is the
+   * clock before the advance; steps are processed in phase
+   * chunks (6 ticks) so a long jump (a run, a death, a night's
+   * rest) still gives player-sold items their random chances
+   * per time step instead of one roll for the whole jump.
+   */
+  onTimeAdvanced(fromTick: number): void {
+    const steps = Math.max(0, this.clock.ticks - fromTick);
+    if (steps === 0) {
+      return;
+    }
+    const phases = Math.max(1, Math.ceil(steps / 6));
+    for (let i = 0; i < phases; i++) {
+      this.rotateRosePlayerSold();
+    }
+    this.maybeRestock();
+    this.maybeRestockSkyeCharm();
+    // Discard expiry (0.6.0 subset A, hooked into the funnel):
+    // town/woods floor items vanish once their guaranteed day
+    // cycle is past, however the time passed -- walking, inn or
+    // home sleep, a dungeon rest, a run ending. Dungeon-room
+    // discards persist for the whole run instead (Skye gathers
+    // them when it ends), so they are not pruned here.
+    for (const list of this.droppedByTile.values()) {
+      DroppedItems.prune(list, this.clock.ticks);
+    }
+    this.liveWoodsDropped();
+    if (this.marketDuoPresent()
+      && this.marketStockDay !== this.clock.day()) {
+      this.ensureMarketStock();
+      if (this.alive(TownNpc.LAWRENCE) || this.alive(TownNpc.HOLO)) {
+        this.pendingMarketNotice = true;
+      }
+    }
+  }
+
+  /**
+   * Player-sold items sell on (0.6.0): each unit a player sold
+   * Rose has a 1-in-8 chance per phase-step to be bought by an
+   * unseen customer. When one rotates out, her stock drops by
+   * one and her till gains the listed price (buyPriceCopper,
+   * opinion included) as canonical coins. Returns how many
+   * sold on this step. Markers whose stock already hit zero
+   * (bought back, restocked away) are dropped silently.
+   */
+  rotateRosePlayerSold(): number {
+    if (!this.alive(TownNpc.ROSE) || this.rosePlayerSold.length === 0) {
+      return 0;
+    }
+    let sold = 0;
+    for (let i = this.rosePlayerSold.length - 1; i >= 0; i--) {
+      const name = this.rosePlayerSold[i];
+      if ((this.roseStock.get(name) ?? 0) <= 0) {
+        this.rosePlayerSold.splice(i, 1);
+        continue;
+      }
+      if (Rng.nextInt(8) !== 0) {
+        continue;
+      }
+      const item = Items.byName(name);
+      this.rosePlayerSold.splice(i, 1);
+      this.roseStock.set(name, (this.roseStock.get(name) ?? 0) - 1);
+      if (item != null) {
+        this.roseTill.addAll(Coins.canonical(this.buyPriceCopper(item)));
+      }
+      sold++;
+    }
+    return sold;
   }
 
   /**
@@ -751,6 +974,9 @@ export class Town {
     const tier = Math.max(1, Math.min(Town.MAX_TIER, this.shipmentsDelivered));
     this.roseStock.clear();
     this.roseStockMax.clear();
+    // Unsold player-sold units ship out with the old shelves;
+    // no till credit -- only rotation sales pay (see above).
+    this.rosePlayerSold.length = 0;
 
     const pool: [string, number, number][] = [];
     for (let t = 0; t < tier; t++) {
@@ -794,10 +1020,11 @@ export class Town {
 
   /** Rose's announcement line for a fresh restock. */
   restockAnnouncement(characterName: string): string {
-    return "\"New stock, " + characterName + ". Old shelves went out "
-      + "with the caravan -- everything you sold me too, so don't go "
-      + "looking for it. What you see is what's here, and when it's "
-      + "gone it's gone until the next turnover.\"";
+    return "\"New stock, " + characterName + ". The caravan came "
+      + "through -- old shelves went out with it, everything you "
+      + "sold me too, so don't go looking for it. What you see is "
+      + "what's here, and when it's gone it's gone until the next "
+      + "caravan, a few days from now.\"";
   }
 
   // ------------------------------------------------------------------
@@ -845,6 +1072,10 @@ export class Town {
 
   /** Buy one serving off Erika's menu into the pack. */
   buyFromInn(character: Character, stockItem: Item): string {
+    if (Gear.isRevive(stockItem) && character.carriesRevive()) {
+      return "\"One charm to a soul, " + character.name
+        + ". The one you carry is the one that breaks for you.\"";
+    }
     if (!this.alive(TownNpc.ERIKA)) {
       return "The inn is dark. Erika is gone, and so is the cooking.";
     }
@@ -1000,7 +1231,8 @@ export class Town {
             && ["flower-garden", "woods-edge", "mayor-hall",
               "house-plot", "shop-back-alley",
               "spell-shop-back-alley", "blacksmith",
-              "blacksmith-roof"].includes(guest.tileId)) {
+              "blacksmith-roof", "retrain-shop",
+              "retrain-shop-roof"].includes(guest.tileId)) {
         guest.tileId = this.guestHomeTile(def);
       }
     }
@@ -1026,7 +1258,8 @@ export class Town {
             || !["flower-garden", "woods-edge", "mayor-hall",
               "house-plot", "shop-back-alley",
               "spell-shop-back-alley", "blacksmith",
-              "blacksmith-roof"].includes(tileId))) {
+              "blacksmith-roof", "retrain-shop",
+              "retrain-shop-roof"].includes(tileId))) {
         return tileId;
       }
     }
@@ -1250,7 +1483,8 @@ export class Town {
             || !["flower-garden", "woods-edge", "mayor-hall",
               "house-plot", "shop-back-alley",
               "spell-shop-back-alley", "blacksmith",
-              "blacksmith-roof"].includes(tileId)));
+              "blacksmith-roof", "retrain-shop",
+              "retrain-shop-roof"].includes(tileId)));
         if (spots.length > 0) {
           active.tileId = spots[this.seededPick(
             this.name + "|spot|" + def.id + "|" + this.animalSerial
@@ -1267,7 +1501,9 @@ export class Town {
    * without new wiring; coordinator may also call advanceTime.
    */
   tickAnimals(): void {
+    const fromTick = this.clock.ticks;
     this.clock.advance(1);
+    this.onTimeAdvanced(fromTick);
     this.animalSteps++;
     this.wanderAnimals();
     if (this.animalSteps >= 18) {
@@ -1323,7 +1559,7 @@ export class Town {
         && this.rooftopSearchedCycle.has(roofTileId)) {
       return "You search the gutters and shingles again: pigeon feathers, "
         + "a bottle cap, nothing the birds or kids have dropped since. "
-        + "(Rooftops refill when Rose restocks -- every couple of runs.)";
+        + "(Rooftops refill when Rose restocks -- every few days.)";
     }
     this.rooftopSearchedCycle.set(roofTileId, cycle);
     const key = this.name + "|roof|" + roofTileId + "|" + cycle;
@@ -1414,6 +1650,11 @@ export class Town {
     if (!this.alive(TownNpc.ROSE)) {
       return "The shop is empty. Rose is gone.";
     }
+    if (Gear.isRevive(stockItem) && character.carriesRevive()) {
+      return "Rose shakes her head. \"One charm to a soul, "
+        + character.name + ". The one you're carrying is the one "
+        + "that breaks for you.\"";
+    }
     if (this.stockQuantity(stockItem.name) < 1) {
       return "\"Sold out, " + character.name + ". That was the last one there is.\"";
     }
@@ -1431,6 +1672,11 @@ export class Town {
     character.inventory.setCoins(purse);
     character.inventory.items.push(stockItem.copy());
     this.roseStock.set(stockItem.name, (this.roseStock.get(stockItem.name) ?? 0) - 1);
+    // Bought back before it sold on: one player-sold marker goes.
+    const marker = this.rosePlayerSold.indexOf(stockItem.name);
+    if (marker >= 0) {
+      this.rosePlayerSold.splice(marker, 1);
+    }
     let message = "You buy the " + stockItem.name + " for " + Money.describeCopper(price)
       + ". " + transaction.describe("You hand over") + " Purse: "
       + Money.describePurse(character.inventory) + ".";
@@ -1458,6 +1704,13 @@ export class Town {
       return "\"That's board work, " + character.name
         + ", not merchandise. Turn it in to whoever posted it.\"";
     }
+    if (Gear.isRevive(item)) {
+      // Rose never stocks or sells the charm (0.6.0): Mousey's
+      // blessing and Skye's blanket are the only sources.
+      return "Rose pushes it back across the counter. \"Mousey's "
+        + "blessing isn't shelf stock, " + character.name
+        + ". Keep it, or see Skye.\"";
+    }
     const price = this.sellPriceCopper(item);
     const purse = character.inventory.coins();
     const transaction = Coins.payout(this.roseTill, purse, price);
@@ -1469,6 +1722,9 @@ export class Town {
     character.inventory.items.splice(character.inventory.items.indexOf(item), 1);
     this.roseStock.set(item.name, (this.roseStock.get(item.name) ?? 0) + 1);
     Town.noteStockPeak(this.roseStock, this.roseStockMax, item.name);
+    // Tracked for rotation: over the next days Rose may sell it
+    // on to someone unseen, till += listed price (0.6.0).
+    this.rosePlayerSold.push(item.name);
     // Small opinion: a rare find (10+ gp) impresses Rose, capped.
     if (Money.priceCopper(item) >= 1000) {
       Quests.smallOpinion(this, TownNpc.ROSE, character.name, "sell-rare", 3);
@@ -1540,6 +1796,10 @@ export class Town {
     }
     const name = typeof itemName === "string" ? itemName : itemName.name;
     const stockItem = Items.byName(name);
+    if (stockItem != null && Gear.isRevive(stockItem)
+      && character.carriesRevive()) {
+      return "\"One charm to a soul, " + character.name + ".\"";
+    }
     if (stockItem == null || !Blacksmith.isStocked(name)) {
       return "\"Not on my rack, " + character.name + ". Iron weapons, "
         + "iron armor, iron shields -- that is the whole shop. "
@@ -1704,12 +1964,640 @@ export class Town {
   }
 
   // ------------------------------------------------------------------
+  // Wickhin the Retrainer (v10): class change + ability shuffle
+  // ------------------------------------------------------------------
+
+  /** A couple of gold, before Wickhin's opinion of you. */
+  static readonly RETRAIN_FEE_COPPER = 200;
+
+  wickhinHere(tileId: string): boolean {
+    return this.featuresUpdated && this.alive(TownNpc.WICKHIN)
+      && tileId === "retrain-shop";
+  }
+
+  wickhinServicesAvailable(): boolean {
+    return this.featuresUpdated && this.alive(TownNpc.WICKHIN);
+  }
+
+  private wickhinRefusal(): string {
+    if (!this.featuresUpdated) {
+      return "There is no retraining shop in town yet. (Main menu: "
+        + "\"update town features\" adds it, gently -- Wickhin and all.)";
+    }
+    return "The banners hang still. Wickhin is gone, and nobody "
+      + "left in town re-threads lives.";
+  }
+
+  retrainFeeCopper(): number {
+    return this.feeCopper(TownNpc.WICKHIN, Town.RETRAIN_FEE_COPPER);
+  }
+
+  /** The twelve player classes Wickhin can retrain you into. */
+  static retrainableClasses(): string[] {
+    return Classes.CLASSES.map((cls) => cls.getName());
+  }
+
+  private payWickhin(character: Character): boolean {
+    const price = this.retrainFeeCopper();
+    const purse = character.inventory.coins();
+    if (purse.totalCopper() < price) {
+      return false;
+    }
+    const transaction = Coins.pay(purse, this.wickhinTill, price);
+    if (transaction == null) {
+      return false;
+    }
+    character.inventory.setCoins(purse);
+    return true;
+  }
+
+  /**
+   * Change class for a couple of gold. Level, XP, items, and
+   * money (beyond the fee) are untouched, and HEALTH IS KEPT
+   * EXACTLY -- current and maximum, never healed, harmed, or
+   * recalculated from the new class. That is Wickhin's whole
+   * intention, stated in their dialogue: they re-cut the coat,
+   * they do not touch the miles. Alignment and god carry over.
+   * If the new class casts and mana is low, mana is rerolled:
+   * the maximum rises to at least the new class's base MP +
+   * Intelligence modifier and current mana refills. Known
+   * spells are kept, and a caster gains their starting spells
+   * if they do not know them yet. Gear the new class cannot
+   * use returns to the pack with notices. Merchant is
+   * NPC-only and refused.
+   */
+  retrainClass(character: Character, className: string): string {
+    if (!this.wickhinServicesAvailable()) {
+      return this.wickhinRefusal();
+    }
+    const wanted = className.trim().toLowerCase();
+    const target = Classes.CLASSES.find(
+      (cls) => cls.getName().toLowerCase() === wanted);
+    if (target === undefined) {
+      return "\"" + className + " is not a road I can re-thread, "
+        + character.name + ". The twelve: "
+        + Town.retrainableClasses().join(", ")
+        + ". (Merchant is a life, not a class -- ask Lawrence.)\"";
+    }
+    const oldClass = character.className();
+    if (oldClass.toLowerCase() === wanted) {
+      return "\"You are already a " + oldClass + ", " + character.name
+        + ". I will not take coin for standing still.\"";
+    }
+    const price = this.retrainFeeCopper();
+    if (!this.payWickhin(character)) {
+      return "\"A couple of gold, " + character.name + " -- "
+        + Money.describeCopper(price) + " exactly. Come back "
+        + "when your purse agrees.\"";
+    }
+    const healthBefore = character.health.current;
+    const healthMaxBefore = character.health.max;
+    const alignment = character.character_class?.getAlignment() ?? null;
+    const god = character.character_class?.getGod() ?? null;
+    const copied = target.copy();
+    copied.setAlignment(alignment);
+    copied.setGod(god);
+    character.character_class = copied;
+    // Health intention: exactly as it was. Asserted in tests.
+    character.health.current = healthBefore;
+    character.health.max = healthMaxBefore;
+    // Class resources reset to the new class's full table.
+    character.layOnHandsPool = -1;
+    character.smiteUses = -1;
+    character.greaterSmiteUses = -1;
+    character.spellSlotsRemaining = [-1, -1, -1];
+    character.featureUses = -1;
+    character.arcaneRecoveryUsed = false;
+    let manaNote = "";
+    if (Spells.isCaster(character.className())) {
+      const floor = Math.max(1, copied.getBaseMP()
+        + character.stats.core.GetIntelligenceMod());
+      const lowMax = character.mana.max < floor;
+      const lowCurrent = character.mana.current
+        < Math.ceil(character.mana.max / 2);
+      if (lowMax || lowCurrent) {
+        character.mana.max = Math.max(character.mana.max, floor);
+        character.mana.current = character.mana.max;
+        manaNote = " Your mana rerolls with the new road: "
+          + character.mana.current + "/" + character.mana.max + ".";
+      }
+      const starting = Spells.startingKnown(character.className())
+        .filter((spell) => !character.knownSpells.includes(spell));
+      if (starting.length > 0) {
+        character.knownSpells.push(...starting);
+        manaNote += " New words settle: " + starting.join(", ") + ".";
+      }
+    }
+    const notices = character.unequipIllegalGear();
+    character.recalculateAC();
+    Quests.smallOpinion(this, TownNpc.WICKHIN, character.name,
+      "retrain", 3);
+    return "Wickhin re-threads the coat. You are a "
+      + character.className() + " now, " + character.name
+      + " -- level " + character.level + ", same XP, same gear, "
+      + "same purse but for " + Money.describeCopper(price)
+      + ", and your health exactly as it was: "
+      + character.health.current + "/" + character.health.max
+      + " HP. \"I change the shape of the road,\" Wickhin says. "
+      + "\"Never the miles.\"" + manaNote
+      + (notices.length === 0 ? "" : " " + notices.join(" "));
+  }
+
+  /**
+   * Shuffle the six ability scores for a couple of gold: the
+   * same six numbers, dealt to different abilities. Nothing is
+   * rerolled from nothing and nothing is lost; health, level,
+   * XP, items, and money (beyond the fee) are untouched.
+   */
+  shuffleAbilities(character: Character): string {
+    if (!this.wickhinServicesAvailable()) {
+      return this.wickhinRefusal();
+    }
+    const price = this.retrainFeeCopper();
+    if (!this.payWickhin(character)) {
+      return "\"A couple of gold, " + character.name + " -- "
+        + Money.describeCopper(price) + " exactly. Fate is "
+        + "cheap here, but it is not free.\"";
+    }
+    const core = character.stats.core;
+    const before = [core.strength, core.dexterity, core.constitution,
+      core.intelligence, core.wisdom, core.charisma];
+    let after = [...before];
+    for (let attempt = 0; attempt < 12; attempt++) {
+      after = [...before];
+      for (let i = after.length - 1; i > 0; i--) {
+        const j = Rng.nextInt(i + 1);
+        const tmp = after[i];
+        after[i] = after[j];
+        after[j] = tmp;
+      }
+      if (after.some((value, i) => value !== before[i])) {
+        break;
+      }
+    }
+    if (after.every((value, i) => value === before[i])
+      && before.some((value) => value !== before[0])) {
+      after = [...before.slice(1), before[0]];
+    }
+    core.strength = after[0];
+    core.dexterity = after[1];
+    core.constitution = after[2];
+    core.intelligence = after[3];
+    core.wisdom = after[4];
+    core.charisma = after[5];
+    character.recalculateAC();
+    Quests.smallOpinion(this, TownNpc.WICKHIN, character.name,
+      "shuffle", 3);
+    const labels = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
+    return "Wickhin shuffles your gifts like a deck and deals "
+      + "them back: " + labels.map((label, i) => label + " " + after[i])
+      .join(", ") + " -- the same six numbers, new homes, for "
+      + Money.describeCopper(price) + ". Your health is exactly "
+      + "as it was: " + character.health.current + "/"
+      + character.health.max + " HP. \"No refunds on fate,\" "
+      + "they add, cheerfully.";
+  }
+
+  // ------------------------------------------------------------------
+  // Ali's elemental enchants (0.6.0)
+  // ------------------------------------------------------------------
+
+  /** Ali's enchant price, Ben-like (see Enchantments.costCopper). */
+  aliEnchantPriceCopper(item: Item): number | null {
+    return Enchantments.costCopper(item);
+  }
+
+  /**
+   * Enchant a weapon with an element (fire/frost/storm/acid),
+   * regardless of its +N tier; re-enchanting replaces the
+   * element. The weapon keeps its exact place -- pack slot or
+   * hand. Combat adds 1d6 of the element on a landed hit.
+   */
+  enchantWithAli(character: Character, item: Item,
+    elementText: string): string {
+    if (!this.alive(TownNpc.ALI)) {
+      return "The spell shop is dark. Ali is gone, and her "
+        + "enchanting with her.";
+    }
+    const element = Enchantments.elementFor(elementText);
+    if (element === null) {
+      return "\"Elements, " + character.name + ": fire, frost, "
+        + "storm, or acid. Pick the weather your enemies die in.\"";
+    }
+    if (!(item instanceof Weapon) || item.damage === "") {
+      return "\"That is not a weapon, " + character.name
+        + ". I enchant blades, not luggage.\"";
+    }
+    const inventory = character.inventory;
+    const packIndex = inventory.items.indexOf(item);
+    const inMainHand = inventory.main_hand === item;
+    const inOffHand = inventory.off_hand === item;
+    if (packIndex < 0 && !inMainHand && !inOffHand) {
+      return "\"You aren't carrying that, " + character.name
+        + ". Bring me the weapon itself.\"";
+    }
+    if (Quests.isQuestItem(item.name)) {
+      return "\"Board work, " + character.name
+        + ". I don't set other people's errands on fire.\"";
+    }
+    const enchanted = Enchantments.enchanted(item, element);
+    const cost = Enchantments.costCopper(item);
+    if (enchanted === null || cost === null) {
+      return "\"That make will not hold an element, "
+        + character.name + ".\"";
+    }
+    if (Enchantments.of(item)?.word === element.word) {
+      return "\"It already bites with " + element.noun + ", "
+        + character.name + ". I will not charge you for the "
+        + "same weather twice.\"";
+    }
+    const purse = inventory.coins();
+    if (purse.totalCopper() < cost) {
+      return "\"" + element.word + " work on a " + item.name
+        + " is " + Money.describeCopper(cost) + ", "
+        + character.name + ". Ben-like prices for Ben-like "
+        + "masterwork. Come back richer.\"";
+    }
+    const transaction = Coins.pay(purse, this.aliTill, cost);
+    if (transaction == null) {
+      return "\"I can't make change for that, " + character.name
+        + ". Smaller coins, or see Elior about breaking them.\"";
+    }
+    inventory.setCoins(purse);
+    const replacement = enchanted.copy();
+    if (packIndex >= 0) {
+      inventory.items[packIndex] = replacement;
+    } else if (inMainHand) {
+      inventory.main_hand = replacement;
+    } else {
+      inventory.off_hand = replacement;
+    }
+    Quests.smallOpinion(this, TownNpc.ALI, character.name,
+      "enchant", 3);
+    return "Ali speaks the " + item.name + " into new weather: "
+      + "it is a " + replacement.name + " now, for "
+      + Money.describeCopper(cost) + ". "
+      + transaction.describe("You hand over")
+      + " Landed hits bite for +1d6 " + element.damageType
+      + " damage. Purse: " + Money.describePurse(inventory) + ".";
+  }
+
+  // ------------------------------------------------------------------
+  // Mousey's Second-Chance Charm (0.6.0)
+  // ------------------------------------------------------------------
+
+  static readonly CHARM_NAME = "Second-Chance Charm";
+  static readonly CHARM_DONATION_COPPER = 10000; // 100 gp
+
+  /**
+   * Mousey's offer: donate 100 gp, receive a Second-Chance
+   * Charm, once per character ever (flag on the .char). The
+   * charm is consumed instead of permadeath. Already carrying
+   * one refuses without spending the once-ever claim.
+   */
+  donateForCharm(character: Character): string {
+    if (!this.alive(TownNpc.MOUSEY)) {
+      return "The church is quiet. Mousey is gone, and so is "
+        + "her blessing.";
+    }
+    if (character.mouseyCharmClaimed) {
+      return "\"Once, " + character.name + ",\" Mousey says "
+        + "gently. \"The blessing was given. What you did with "
+        + "it is your story now -- Skye sometimes has one, "
+        + "for a price.\"";
+    }
+    const carries = character.carriesRevive();
+    if (carries) {
+      return "\"You already carry a Second-Chance Charm, "
+        + character.name + ". Save your donation until you "
+        + "need the blessing again -- it keeps.\"";
+    }
+    const purse = character.inventory.coins();
+    if (purse.totalCopper() < Town.CHARM_DONATION_COPPER) {
+      return "\"A hundred gold, " + character.name
+        + ",\" Mousey says. \"Not for the charm -- for the "
+        + "church roof, the poor box, and the principle. "
+        + "The charm is what the principle gives back.\"";
+    }
+    const transaction = Coins.pay(purse, this.churchTill,
+      Town.CHARM_DONATION_COPPER);
+    if (transaction == null) {
+      return "\"I can't make change for that, " + character.name
+        + ". Smaller coins, or see Elior about breaking them.\"";
+    }
+    character.inventory.setCoins(purse);
+    character.mouseyCharmClaimed = true;
+    const charm = Items.byName(Town.CHARM_NAME);
+    if (charm != null) {
+      character.inventory.items.push(charm.copy());
+    }
+    Quests.smallOpinion(this, TownNpc.MOUSEY, character.name,
+      "charm-donation", 1);
+    return "Mousey takes the donation with both hands and "
+      + "presses a small warm charm into yours. \"A "
+      + "Second-Chance Charm, " + character.name + ". If death "
+      + "comes for you, this breaks instead -- once. Carry it "
+      + "and come home.\" " + transaction.describe("You donate")
+      + " Purse: " + Money.describePurse(character.inventory) + ".";
+  }
+
+  // ------------------------------------------------------------------
+  // Lawrence + Holo, the market duo (0.6.0)
+  // ------------------------------------------------------------------
+
+  /** Foreign coin flavor: name -> copper value of one coin. */
+  static readonly FOREIGN_CURRENCIES: [string, number][] = [
+    ["Lumione", 1000], ["Limar", 250], ["Trenni", 50], ["Trie", 10],
+  ];
+
+  /** The duo is in town every other day (even-numbered days). */
+  marketDuoPresent(): boolean {
+    return this.clock.day() % 2 === 0
+      && (this.alive(TownNpc.LAWRENCE) || this.alive(TownNpc.HOLO));
+  }
+
+  marketDuoHere(tileId: string): boolean {
+    return tileId === "market" && this.marketDuoPresent();
+  }
+
+  /** Days until the duo next opens the stalls (0 = today). */
+  daysUntilMarket(): number {
+    return this.marketDuoPresent() ? 0 : 1;
+  }
+
+  /**
+   * Deal today's duo stock, once per market day: cheap goods
+   * including a tier above Rose's current shelves (the road
+   * provides). Finite; unsold stock leaves with them.
+   */
+  ensureMarketStock(): void {
+    if (!this.marketDuoPresent()
+      || this.marketStockDay === this.clock.day()) {
+      return;
+    }
+    this.marketStockDay = this.clock.day();
+    this.marketStock.clear();
+    this.marketStockMax.clear();
+    const tier = Math.min(Town.MAX_TIER, this.shipmentsDelivered + 1);
+    const pool: [string, number, number][] = [];
+    for (let t = 0; t < tier; t++) {
+      pool.push(...Town.RESTOCK_POOL[t]);
+    }
+    // Higher-tier showpieces Rose cannot match yet.
+    pool.push(["Longsword+1", 1, 1], ["Shortsword+2", 1, 1],
+      ["Iron Breastplate", 1, 1], ["Greater Potion of Healing", 1, 2],
+      ["Studded Leather Breastplate", 1, 1], ["Rapier", 1, 1]);
+    const shuffled = [...pool];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Rng.nextInt(i + 1);
+      const tmp = shuffled[i];
+      shuffled[i] = shuffled[j];
+      shuffled[j] = tmp;
+    }
+    const seen = new Set<string>();
+    let listings = 0;
+    for (const [name, min, max] of shuffled) {
+      if (listings >= 10) {
+        break;
+      }
+      if (seen.has(name)) {
+        continue;
+      }
+      seen.add(name);
+      const qty = min + Rng.nextInt(max - min + 1);
+      this.marketStock.set(name, qty);
+      Town.noteStockPeak(this.marketStock, this.marketStockMax, name);
+      listings++;
+    }
+    // Guaranteed cheap basics on every market day.
+    for (const [name, qty] of [["Rations", 4], ["Torch", 4],
+      ["Lesser Potion of Healing", 3]] as [string, number][]) {
+      this.marketStock.set(name,
+        (this.marketStock.get(name) ?? 0) + qty);
+      Town.noteStockPeak(this.marketStock, this.marketStockMax, name);
+    }
+  }
+
+  marketStockNames(): string[] {
+    this.ensureMarketStock();
+    return [...this.marketStock.keys()]
+      .filter((name) => (this.marketStock.get(name) ?? 0) > 0);
+  }
+
+  marketStockQuantity(itemName: string): number {
+    return this.marketStock.get(itemName) ?? 0;
+  }
+
+  marketStockNotation(itemName: string): string {
+    return Town.notation(this.marketStockQuantity(itemName),
+      this.marketStockMax.get(itemName)
+        ?? this.marketStockQuantity(itemName));
+  }
+
+  /** Duo price: 70% of catalog, opinion (Holo keeps the books). */
+  marketPriceCopper(item: Item): number {
+    const keeper = this.alive(TownNpc.HOLO) ? TownNpc.HOLO
+      : TownNpc.LAWRENCE;
+    return Math.max(1, Math.ceil(Money.priceCopper(item) * 0.7
+      * this.priceMultiplier(keeper) - 1e-9));
+  }
+
+  /** What the duo pays for pack goods: standard sell fraction. */
+  marketBuyPriceCopper(item: Item): number {
+    const keeper = this.alive(TownNpc.HOLO) ? TownNpc.HOLO
+      : TownNpc.LAWRENCE;
+    return Math.max(1, Math.floor(Money.priceCopper(item)
+      * this.sellFraction(keeper) + 1e-9));
+  }
+
+  /**
+   * Foreign-coin flavor for a price: the duo quotes in Lumione,
+   * Limar, Trenni, and Trie, then accepts local coin at the
+   * listed price. Deterministic per item so rows are stable.
+   */
+  foreignPriceFlavor(item: Item): string {
+    const price = this.marketPriceCopper(item);
+    let hash = 0;
+    for (const ch of item.name) {
+      hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    }
+    const [currency, rate] = Town.FOREIGN_CURRENCIES[
+      hash % Town.FOREIGN_CURRENCIES.length];
+    const amount = price / rate;
+    const shown = amount >= 10 ? String(Math.round(amount))
+      : (Math.round(amount * 10) / 10).toString();
+    return "about " + shown + " " + currency;
+  }
+
+  buyFromMarket(character: Character, stockItem: Item): string {
+    if (Gear.isRevive(stockItem) && character.carriesRevive()) {
+      return "\"One charm to a soul, " + character.name
+        + ",\" Lawrence says. \"Even the road respects that one.\"";
+    }
+    if (!this.marketDuoPresent()) {
+      return "The stalls are shuttered. Lawrence and Holo "
+        + "come every couple of days -- try tomorrow.";
+    }
+    this.ensureMarketStock();
+    if (this.marketStockQuantity(stockItem.name) < 1) {
+      return "\"Gone, " + character.name + ",\" Lawrence says. "
+        + "\"The road giveth, the road selleth out.\"";
+    }
+    const price = this.marketPriceCopper(stockItem);
+    const purse = character.inventory.coins();
+    if (purse.totalCopper() < price) {
+      return "\"" + Money.describeCopper(price) + ", "
+        + character.name + " -- " + this.foreignPriceFlavor(stockItem)
+        + ", if you count like we do. Your purse disagrees.\"";
+    }
+    const transaction = Coins.pay(purse, this.marketTill, price);
+    if (transaction == null) {
+      return "\"Change,\" Holo says, \"is a local custom we "
+        + "have not adopted. Smaller coins, " + character.name + ".\"";
+    }
+    character.inventory.setCoins(purse);
+    character.inventory.items.push(stockItem.copy());
+    this.marketStock.set(stockItem.name,
+      (this.marketStock.get(stockItem.name) ?? 0) - 1);
+    Quests.smallOpinion(this, TownNpc.LAWRENCE, character.name,
+      "market-trade", 3);
+    let message = "You buy the " + stockItem.name + " from the "
+      + "duo for " + Money.describeCopper(price) + " ("
+      + this.foreignPriceFlavor(stockItem) + ", counted their way). "
+      + transaction.describe("You hand over") + " Purse: "
+      + Money.describePurse(character.inventory) + ".";
+    if (!Proficiencies.canEquip(character.className(), stockItem)) {
+      message += " Holo tilts her head. \"A " + character.className()
+        + " cannot use that, " + character.name
+        + ". But it is a very fine paperweight.\"";
+    }
+    return message;
+  }
+
+  sellToMarket(character: Character, item: Item): string {
+    if (!this.marketDuoPresent()) {
+      return "The stalls are shuttered. Lawrence and Holo "
+        + "come every couple of days -- try tomorrow.";
+    }
+    if (!character.inventory.items.includes(item)) {
+      return "\"Unequip it first, " + character.name
+        + ",\" Holo says. \"We buy goods, not silhouettes.\"";
+    }
+    if (Quests.isQuestItem(item.name)) {
+      return "\"Board work,\" Lawrence says, hands up. \"We "
+        + "do not touch board work. It has paperwork.\"";
+    }
+    const price = this.marketBuyPriceCopper(item);
+    const purse = character.inventory.coins();
+    const transaction = Coins.payout(this.marketTill, purse, price);
+    if (transaction == null) {
+      return "\"Our till is all foreign coin today, "
+        + character.name + ",\" Holo says. \"Buy something, "
+        + "or try Rose. She hates that sentence.\"";
+    }
+    character.inventory.setCoins(purse);
+    character.inventory.items.splice(
+      character.inventory.items.indexOf(item), 1);
+    this.ensureMarketStock();
+    this.marketStock.set(item.name,
+      (this.marketStock.get(item.name) ?? 0) + 1);
+    Town.noteStockPeak(this.marketStock, this.marketStockMax, item.name);
+    Quests.smallOpinion(this, TownNpc.HOLO, character.name,
+      "market-trade", 3);
+    return "You sell the " + item.name + " to the duo for "
+      + Money.describeCopper(price) + ". "
+      + transaction.describe("Holo pays") + " Purse: "
+      + Money.describePurse(character.inventory) + ".";
+  }
+
+  // ------------------------------------------------------------------
+  // Market-aware pricing (0.6.0): every shop's current quotes
+  // ------------------------------------------------------------------
+
+  /**
+   * Current buy quotes from every town shop, for MarketPricing.
+   * Future shops register here and Skye (and any later
+   * second-hand seller) prices against them automatically.
+   * Prices are pre-opinion shop prices; quantities are live
+   * stock (Infinity for Ben's always-in-stock rack). Ali's
+   * scrolls are spells, not items, and do not quote. The
+   * dungeon merchant trades underground and does not quote
+   * in town; MarketPricing itself is location-agnostic.
+   */
+  marketQuotes(): InstanceType<typeof MarketPricing.Quote>[] {
+    const quotes: InstanceType<typeof MarketPricing.Quote>[] = [];
+    const quote = (shop: string, name: string, price: number,
+      quantity: number): void => {
+      quotes.push(new MarketPricing.Quote(shop, name, price, quantity));
+    };
+    if (this.alive(TownNpc.ROSE)) {
+      for (const [name, qty] of this.roseStock) {
+        const item = Items.byName(name);
+        if (item != null && qty > 0) {
+          quote("rose", name, Money.priceCopper(item), qty);
+        }
+      }
+    }
+    if (this.benServicesAvailable()) {
+      for (const item of Blacksmith.stockItems()) {
+        quote("ben", item.name, Blacksmith.sellPrice(item, 1),
+          Number.POSITIVE_INFINITY);
+      }
+    }
+    if (this.alive(TownNpc.ERIKA)) {
+      for (const [name, qty] of this.innFoodStock) {
+        const item = Items.byName(name);
+        if (item != null && qty > 0) {
+          quote("inn", name, Money.priceCopper(item), qty);
+        }
+      }
+    }
+    if (this.marketDuoPresent()) {
+      this.ensureMarketStock();
+      for (const [name, qty] of this.marketStock) {
+        const item = Items.byName(name);
+        if (item != null && qty > 0) {
+          quote("market-duo", name,
+            Math.max(1, Math.round(Money.priceCopper(item) * 0.7)), qty);
+        }
+      }
+    }
+    return quotes;
+  }
+
+  /**
+   * Skye restocks one Second-Chance Charm (0.6.0): expensive
+   * (market-aware rare pricing), a single one on the blanket,
+   * on a four-day timer after the last was bought or stocked.
+   */
+  maybeRestockSkyeCharm(): boolean {
+    if (!this.alive(TownNpc.SKYE)
+      || this.skyeStock.includes(Town.CHARM_NAME)
+      || this.clock.ticks < this.nextSkyeCharmTick) {
+      return false;
+    }
+    this.skyeStock.push(Town.CHARM_NAME);
+    this.skyeStockSources.push("");
+    this.nextSkyeCharmTick = this.clock.ticks + 4 * TICKS_PER_DAY;
+    return true;
+  }
+
+  // ------------------------------------------------------------------
   // Skye the Recovery Broker: buyback of the fallen
   // ------------------------------------------------------------------
 
-  /** 150% of catalog value, opinion tiers on top. */
+  /**
+   * Market-aware price (0.6.0, MarketPricing): cheaper than
+   * buying new when the item is in stock elsewhere in town,
+   * gouging when it is rare/quest/unavailable, capped at 3x
+   * replacement cost. Skye's opinion tiers apply on top.
+   * The Second-Chance Charm prices as the rare good it is:
+   * about 250 gp at neutral opinion when nowhere else has one.
+   */
   skyePriceCopper(item: Item): number {
-    return Math.max(1, Math.ceil(Money.priceCopper(item) * 1.5
+    const base = MarketPricing.secondHandPriceCopper(item, "skye",
+      this.marketQuotes(), Quests.isQuestItem(item.name));
+    return Math.max(1, Math.ceil(base
       * this.priceMultiplier(TownNpc.SKYE) - 1e-9));
   }
 
@@ -1856,6 +2744,10 @@ export class Town {
     if (!this.alive(TownNpc.SKYE)) {
       return "The blanket is gone. Skye is gone. Nobody recovers the fallen anymore.";
     }
+    if (Gear.isRevive(stockItem) && character.carriesRevive()) {
+      return "Skye holds the charm back. \"One to a soul, "
+        + character.name + ". Yours is already spoken for.\"";
+    }
     let index = this.skyeStock.indexOf(stockItem.name);
     for (const freeIndex of this.skyeFreeIndexes()) {
       if (this.skyeStock[freeIndex] === stockItem.name) {
@@ -1881,6 +2773,10 @@ export class Town {
     character.inventory.setCoins(purse);
     character.inventory.items.push(stockItem.copy());
     this.skyeStock.splice(index, 1);
+    if (stockItem.name === Town.CHARM_NAME) {
+      // One at a time, and the next is days away (0.6.0).
+      this.nextSkyeCharmTick = this.clock.ticks + 4 * TICKS_PER_DAY;
+    }
     if (index < this.skyeStockSources.length) {
       this.skyeStockSources.splice(index, 1);
     }
@@ -1947,7 +2843,28 @@ export class Town {
 
   /** Advance soft time n ticks; returns phase + transition flavor. */
   advanceTime(n = 1): { phase: TownPhase; changed: boolean; flavor: string } {
-    return this.clock.advance(n);
+    const fromTick = this.clock.ticks;
+    const result = this.clock.advance(n);
+    this.onTimeAdvanced(fromTick);
+    return result;
+  }
+
+  /**
+   * Sleep/rest until next dawn (inn room, home bed): the clock
+   * advances to dawn and every time-based system fires through
+   * onTimeAdvanced -- Rose's 2-4 day restock, player-sold
+   * rotation, Lawrence/Holo market days, Skye's charm restock,
+   * and (by tick comparison) garden crops coming ready.
+   * Subset-A systems (light burn, discard expiry) hook the same
+   * onTimeAdvanced funnel. Returns ticks passed (always >= 1:
+   * resting at dawn sleeps the full day).
+   */
+  sleepToDawn(): number {
+    const fromTick = this.clock.ticks;
+    const steps = this.clock.advanceToDawn();
+    this.onTimeAdvanced(fromTick);
+    this.rotateAnimals();
+    return steps;
   }
 
   /** "dusk, day 3" for headers/menus. */
@@ -1964,8 +2881,11 @@ export class Town {
     "Update town features? This one-time update regenerates the "
     + "town layout and descriptions and adds the new places: the "
     + "mayor's hall, flower garden, woods edge, house plot, back "
-    + "alleys, and Ben's forge -- Ben the Blacksmith sells iron "
-    + "gear, buys metal back, and refines weapons and armor. "
+    + "alleys, Ben's forge -- Ben the Blacksmith sells iron "
+    + "gear, buys metal back, and refines weapons and armor -- "
+    + "and Wickhin's retraining shop, where Wickhin (they/them) "
+    + "changes your class or shuffles your abilities for a "
+    + "couple of gold, keeping your health exactly as it is. "
     + "It does NOT touch NPC memory or opinion, "
     + "shop stock, the bank, any storage, the graveyard, or your "
     + "home. The town keeps its name. You can ignore this and "
@@ -1996,10 +2916,14 @@ export class Town {
     this.ensureAnimals();
     return "The town has been gently rearranged: new streets, a "
       + "mayor's hall, a flower garden, a woods edge, a house plot "
-      + "for sale, back alleys behind the shops, and Ben's forge -- "
+      + "for sale, back alleys behind the shops, Ben's forge -- "
       + "Ben the Blacksmith (he/him) sells iron gear, buys metal "
       + "back for fair coin, and refines weapons and armor up to "
-      + "+3. His cat Lugnut supervises. Mayor "
+      + "+3, his cat Lugnut supervising -- and Wickhin's "
+      + "retraining shop: Wickhin (they/them) changes your class "
+      + "or shuffles your abilities for a couple of gold, keeping "
+      + "your level, gear, purse, and health exactly as they are. "
+      + "Mayor "
       + "Liefling -- a " + this.mayorProfile.race + " "
       + this.mayorProfile.characterClass + ", he/him -- keeps "
       + "office at the hall. Everything else is exactly as you "
@@ -2199,7 +3123,7 @@ export class Town {
     }
     if (["mayor-hall", "flower-garden", "woods-edge", "house-plot",
         "shop-back-alley", "spell-shop-back-alley",
-        "blacksmith"].includes(tileId)) {
+        "blacksmith", "retrain-shop"].includes(tileId)) {
       return this.featuresUpdated;
     }
     return true;
@@ -2258,8 +3182,12 @@ export class Town {
     if (index < 0) {
       return "Your home chest holds no " + itemName + ".";
     }
-    const [name] = this.home.storage.splice(index, 1);
+    const name = this.home.storage[index];
     const item = Items.byName(name);
+    if (item != null && Gear.isRevive(item) && character.carriesRevive()) {
+      return "One charm to a soul -- the stored one stays in the chest.";
+    }
+    this.home.storage.splice(index, 1);
     if (item != null) {
       character.inventory.items.push(item.copy());
     }
@@ -2289,7 +3217,7 @@ export class Town {
     if (spellRefresh) {
       character.longRest();
     }
-    this.clock.advanceToDawn();
+    this.sleepToDawn();
     const where = bed >= 2 ? "your feather bed"
       : bed >= 1 ? "your sturdy bed" : "the floorboards (a bed would help)";
     return {
@@ -2396,15 +3324,14 @@ export class Town {
 
   /**
    * Record a character arriving in town. True if the town knows
-   * this face. A genuinely new character counts toward Rose's
-   * restock cadence (2 new faces turn the shelves over).
+   * this face. (0.6.0: new faces no longer restock Rose --
+   * the caravan comes by the calendar, every 2-4 days.)
    */
   noteCharacterSeen(name: string): boolean {
     const known = this.charactersSeen.includes(name);
     if (!known) {
       this.charactersSeen.push(name);
       this.newCharactersSinceRestock++;
-      this.maybeRestock();
       // A new face in town: somebody's pet gets reclaimed, or
       // another one slips its lead (see rotateAnimals).
       this.rotateAnimals();
@@ -2415,7 +3342,9 @@ export class Town {
 
   noteDeath(name: string): void {
     this.deaths++;
+    const fromTick = this.clock.ticks;
     this.clock.advance(6); // a phase passes while the next face is rolled
+    this.onTimeAdvanced(fromTick);
     this.lastDeathName = name;
     // Time passes while the next character is rolled up: wounds close.
     for (const npc of TownNpc.values()) {
@@ -2431,16 +3360,19 @@ export class Town {
 
   /**
    * A run ended (left the dungeon, or died in it): NPCs rest and
-   * heal, and the run counts toward Rose's restock cadence
-   * (2 completed runs turn the shelves over). True if the
-   * restock trigger fired on this run.
+   * heal, and half a day of town time passes (0.6.0: runs no
+   * longer restock Rose directly -- the clock does, every 2-4
+   * days). True if a restock fired during that half day.
    */
   noteRunEnded(): boolean {
     this.runsSinceRestock++;
+    const restocksBefore = this.restockCount;
+    const fromTick = this.clock.ticks;
     this.clock.advance(12); // half a day below: crops grow, phases turn
+    this.onTimeAdvanced(fromTick);
     // Time passed below: the town's animals rotate too.
     this.rotateAnimals();
-    const restocked = this.maybeRestock();
+    const restocked = this.restockCount > restocksBefore;
     for (const npc of TownNpc.values()) {
       const state = this.state(npc);
       if (state.alive) {
@@ -2507,6 +3439,9 @@ export class Town {
         case TownNpc.SKYE: record.coins = this.skyeTill.copy(); break;
         case TownNpc.LIEFLING: record.coins = this.mayorTill.copy(); break;
         case TownNpc.BEN: record.coins = this.benTill.copy(); break;
+        case TownNpc.WICKHIN: record.coins = this.wickhinTill.copy(); break;
+        case TownNpc.LAWRENCE: record.coins = this.marketTill.copy(); break;
+        case TownNpc.HOLO: record.coins = this.marketTill.copy(); break;
       }
       const existing = NpcRegistry.byId(record.id);
       if (existing != null) {
@@ -2702,6 +3637,40 @@ export class Town {
     // v9: Ben's till + forge-arrival notice.
     json["ben_till"] = Town.coinsJson(this.benTill);
     json["pending_forge_notice"] = this.pendingForgeNotice;
+    // 0.6.0 floor persistence (additive; absent in older towns).
+    const droppedJson: JsonObject = {};
+    for (const [tileId, list] of this.droppedByTile) {
+      const live = list.filter(
+        (d) => !DroppedItems.expired(d, this.clock.ticks));
+      if (live.length > 0) {
+        droppedJson[tileId] = live.map((d) => DroppedItems.toJson(d));
+      }
+    }
+    json["dropped_by_tile"] = droppedJson;
+    json["woods_dropped"] = this.liveWoodsDropped().map((entry) => ({
+      dropped: DroppedItems.toJson(entry.dropped),
+      tile_kind: entry.tileKind,
+    }));
+    // v10: Wickhin, market duo, day-based restock, Rose
+    // rotation, Skye charm timer. All optional on load.
+    json["wickhin_till"] = Town.coinsJson(this.wickhinTill);
+    json["pending_retrain_notice"] = this.pendingRetrainNotice;
+    json["market_till"] = Town.coinsJson(this.marketTill);
+    const marketStockJson: JsonObject = {};
+    for (const [name, quantity] of this.marketStock) {
+      marketStockJson[name] = quantity;
+    }
+    json["market_stock"] = marketStockJson;
+    const marketStockMaxJson: JsonObject = {};
+    for (const [name, quantity] of this.marketStockMax) {
+      marketStockMaxJson[name] = quantity;
+    }
+    json["market_stock_max"] = marketStockMaxJson;
+    json["market_stock_day"] = this.marketStockDay;
+    json["pending_market_notice"] = this.pendingMarketNotice;
+    json["next_restock_tick"] = this.nextRestockTick;
+    json["rose_player_sold"] = [...this.rosePlayerSold];
+    json["next_skye_charm_tick"] = this.nextSkyeCharmTick;
     return JSON.stringify(json, null, 2);
   }
 
@@ -2941,6 +3910,36 @@ export class Town {
         town.lootPools.set(tileId, pool);
       }
     }
+    // 0.6.0 floor persistence; absent in older towns -> empty.
+    town.droppedByTile.clear();
+    const droppedRaw = json["dropped_by_tile"];
+    if (droppedRaw != null && typeof droppedRaw === "object"
+      && !Array.isArray(droppedRaw)) {
+      for (const [tileId, value] of Object.entries(droppedRaw as JsonObject)) {
+        const list = DroppedItems.listFromJson(value);
+        if (list.length > 0) {
+          town.droppedByTile.set(tileId, list);
+        }
+      }
+    }
+    town.woodsDropped.length = 0;
+    if (Array.isArray(json["woods_dropped"])) {
+      for (const element of json["woods_dropped"] as unknown[]) {
+        if (element == null || typeof element !== "object"
+          || Array.isArray(element)) {
+          continue;
+        }
+        const entry = element as JsonObject;
+        const dropped = DroppedItems.fromJson(entry["dropped"]);
+        if (dropped !== null) {
+          town.woodsDropped.push({
+            dropped,
+            tileKind: typeof entry["tile_kind"] === "string"
+              ? entry["tile_kind"] : "",
+          });
+        }
+      }
+    }
     town.charactersSeen.length = 0;
     for (const element of Town.reqArray(json, "characters_seen")) {
       town.charactersSeen.push(Town.asString(element, "characters_seen"));
@@ -3036,6 +4035,42 @@ export class Town {
       town.benTill = Town.coinsFromJson(Town.optObject(json, "ben_till"));
     }
     town.pendingForgeNotice = json["pending_forge_notice"] === true;
+    // v10 fields; absent in older towns (defaults stand, and
+    // schedules are set from the loaded clock below).
+    if ("wickhin_till" in json) {
+      town.wickhinTill = Town.coinsFromJson(
+        Town.optObject(json, "wickhin_till"));
+    }
+    town.pendingRetrainNotice = json["pending_retrain_notice"] === true;
+    if ("market_till" in json) {
+      town.marketTill = Town.coinsFromJson(
+        Town.optObject(json, "market_till"));
+    }
+    if ("market_stock" in json) {
+      town.marketStock.clear();
+      for (const [name, quantity] of Object.entries(
+          Town.reqObject(json, "market_stock"))) {
+        town.marketStock.set(name,
+          Town.asInt(quantity, "market_stock." + name));
+      }
+    }
+    if ("market_stock_max" in json) {
+      town.marketStockMax.clear();
+      for (const [name, quantity] of Object.entries(
+          Town.reqObject(json, "market_stock_max"))) {
+        town.marketStockMax.set(name,
+          Town.asInt(quantity, "market_stock_max." + name));
+      }
+    }
+    town.marketStockDay = "market_stock_day" in json
+      ? Town.reqInt(json, "market_stock_day") : -1;
+    town.pendingMarketNotice = json["pending_market_notice"] === true;
+    if (Array.isArray(json["rose_player_sold"])) {
+      town.rosePlayerSold.length = 0;
+      for (const element of json["rose_player_sold"] as unknown[]) {
+        town.rosePlayerSold.push(Town.asString(element, "rose_player_sold"));
+      }
+    }
     const rawLayout = json["layout"];
     const rawPositions = rawLayout != null
         && typeof rawLayout === "object" && !Array.isArray(rawLayout)
@@ -3044,6 +4079,10 @@ export class Town {
       && typeof rawPositions === "object"
       && !Array.isArray(rawPositions)
       && "blacksmith" in (rawPositions as JsonObject);
+    const layoutHadRetrain = rawPositions != null
+      && typeof rawPositions === "object"
+      && !Array.isArray(rawPositions)
+      && "retrain-shop" in (rawPositions as JsonObject);
     town.featuresUpdated = json["features_updated"] === true;
     const savedLayout = sanitizeLayout(json["layout"]);
     if (town.featuresUpdated) {
@@ -3053,9 +4092,16 @@ export class Town {
       if (savedVersion < 9 || !layoutHadForge) {
         town.pendingForgeNotice = true;
       }
+      // v10, like Ben: an existing updated town gains only
+      // Wickhin's shop (sanitizeLayout synthesized it, every
+      // other position byte-identical) plus a one-time notice.
+      if (savedVersion < 10 || !layoutHadRetrain) {
+        town.pendingRetrainNotice = true;
+      }
     } else {
       town.layout = legacyLayout();
       town.pendingForgeNotice = false;
+      town.pendingRetrainNotice = false;
     }
     const mayorJson = Town.optObject(json, "mayor");
     town.mayorProfile = mayorFromJson(mayorJson)
@@ -3069,6 +4115,15 @@ export class Town {
     town.clock = new TownClock(
       timeJson != null && typeof timeJson["ticks"] === "number"
         ? timeJson["ticks"] : 0);
+    // v10 schedules: absent = first restock/charm a few days
+    // from the loaded clock, never immediately -- migration
+    // must not clear a v9 town's shelves on first load.
+    town.nextRestockTick = "next_restock_tick" in json
+      ? Town.reqInt(json, "next_restock_tick")
+      : town.clock.ticks + Town.restockIntervalTicks();
+    town.nextSkyeCharmTick = "next_skye_charm_tick" in json
+      ? Town.reqInt(json, "next_skye_charm_tick")
+      : town.clock.ticks + 3 * TICKS_PER_DAY;
     town.applyLayoutAndMayor();
     town.ensureAnimals();
     return town;

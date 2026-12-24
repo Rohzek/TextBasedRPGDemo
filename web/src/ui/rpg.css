@@ -1039,6 +1039,26 @@ body.keyboard-open {
 .map-kind-stairs-down .map-cell-icon { color: #ff7bff; }
 .map-kind-npc .map-cell-icon { color: #ff5fd2; }
 
+/* Dungeon enemy state (0.6.0): live enemy red, dead enemy blue.
+   Border + tint carry the state even on the current room, where
+   the icon is @; the icon color wins over kind colors. */
+.map-enemy-live {
+	border-color: var(--red);
+	background: rgba(255, 56, 96, 0.14);
+}
+.map-enemy-live .map-cell-icon { color: var(--red); }
+.map-enemy-dead {
+	border-color: #4da3ff;
+	background: rgba(77, 163, 255, 0.12);
+}
+.map-enemy-dead .map-cell-icon { color: #4da3ff; }
+.map-cell-current.map-enemy-live {
+	box-shadow: 0 0 14px rgba(255, 56, 96, 0.65);
+}
+.map-cell-current.map-enemy-dead {
+	box-shadow: 0 0 14px rgba(77, 163, 255, 0.65);
+}
+
 .map-here {
 	margin-top: 0.55rem;
 	color: #ffb3dd;

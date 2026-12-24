@@ -59,8 +59,16 @@ export class NpcSheet
 	 */
 	public baseLevel = 0;
 
+	/** The twelve player classes; dungeon NPCs draw from these. */
 	public static readonly CLASSES: string[] = ["Barbarian", "Bard", "Cleric", "Druid", "Fighter",
 		"Monk", "Paladin", "Ranger", "Rogue", "Sorcerer", "Warlock", "Wizard"];
+	/**
+	 * NPC-only classes (0.6.0): Merchant is for Lawrence, Holo, and
+	 * dungeon merchants. Never added to player Classes.CLASSES, so
+	 * character creation, load, and Wickhin retraining cannot pick
+	 * it; sheets/opinions/combat treat it as a real class.
+	 */
+	public static readonly NPC_ONLY_CLASSES: string[] = ["Merchant"];
 	private static readonly RACES: string[] =
 		["Human", "Half-Elf", "Dwarf", "Elf", "Halfling", "Half-Orc", "Gnome", "Tiefling"];
 	private static readonly ALIGNMENTS: string[] =
@@ -71,12 +79,14 @@ export class NpcSheet
 			"Rurik", "Tamsin", "Hollis", "Petra", "Silas", "Wren"];
 
 	/** Seeded dungeon NPC: class uniform over the five, level scales with floor. */
-	public static generate(floor: number, random: JavaRandom): NpcSheet
+	public static generate(floor: number, random: JavaRandom,
+		forcedClass: string | null = null): NpcSheet
 	{
 		const sheet = new NpcSheet();
 		sheet.name = NpcSheet.NAMES[random.nextInt(NpcSheet.NAMES.length)];
 		sheet.race = NpcSheet.RACES[random.nextInt(NpcSheet.RACES.length)];
-		sheet.className = NpcSheet.CLASSES[random.nextInt(NpcSheet.CLASSES.length)];
+		sheet.className = forcedClass
+			?? NpcSheet.CLASSES[random.nextInt(NpcSheet.CLASSES.length)];
 		sheet.level = Math.min(8, Math.max(1, floor + random.nextInt(3)));
 		sheet.alignment = NpcSheet.ALIGNMENTS[random.nextInt(NpcSheet.ALIGNMENTS.length)];
 		// Standard array, primary/secondary by class, rest shuffled.
@@ -87,7 +97,8 @@ export class NpcSheet
 		case "Rogue": case "Monk": case "Ranger": primary = 1; break;
 		case "Wizard": primary = 3; break;
 		case "Cleric": case "Druid": primary = 4; break;
-		case "Bard": case "Sorcerer": case "Warlock": primary = 5; break;
+		case "Bard": case "Sorcerer": case "Warlock": case "Merchant":
+			primary = 5; break; // Merchant: Charisma is the trade.
 		default: primary = 0; break;
 		}
 		let secondary: number;
@@ -96,6 +107,7 @@ export class NpcSheet
 		case "Monk": case "Ranger": secondary = 4; break;
 		case "Paladin": secondary = 5; break;
 		case "Wizard": case "Sorcerer": case "Warlock": case "Bard": secondary = 1; break;
+		case "Merchant": secondary = 3; break; // Merchant: ledgers, margins.
 		default: secondary = 2; break;
 		}
 		const rest = [0, 1, 2, 3, 4, 5];
@@ -128,6 +140,7 @@ export class NpcSheet
 		case "Barbarian": return 12;
 		case "Fighter": case "Paladin": case "Ranger": return 10;
 		case "Sorcerer": case "Wizard": return 6;
+		case "Merchant": return 8;
 		default: return 8;
 		}
 	}
@@ -372,7 +385,7 @@ export class NpcSheet
 		case "Rogue": case "Monk": case "Ranger": return 1;
 		case "Wizard": return 3;
 		case "Cleric": case "Druid": return 4;
-		case "Bard": case "Sorcerer": case "Warlock": return 5;
+		case "Bard": case "Sorcerer": case "Warlock": case "Merchant": return 5;
 		default: return 0;
 		}
 	}
@@ -447,6 +460,13 @@ export class NpcSheet
 			sheet.weaponName = "Dagger";
 			sheet.armorNames = ["Leather Breastplate"];
 			sheet.carriedNames.push("Arcane Focus");
+			break;
+		case "Merchant":
+			sheet.weaponName = deep ? "Shortsword+1" : "Shortsword";
+			sheet.armorNames = [
+				mid ? "Studded Leather Breastplate" : "Leather Breastplate",
+				"Leather Boots"];
+			// No shield: both hands stay free for coin and goods.
 			break;
 		default: // Rogue: light armor, never a shield.
 			sheet.weaponName = deep ? "Shortsword+1" : "Shortsword";
@@ -531,7 +551,8 @@ export class NpcSheet
 	{
 		switch (this.className)
 		{
-		case "Rogue": case "Monk": case "Ranger": case "Bard": return NpcSheet.mod(this.stats[1]);
+		case "Rogue": case "Monk": case "Ranger": case "Bard":
+		case "Merchant": return NpcSheet.mod(this.stats[1]);
 		case "Wizard": return NpcSheet.mod(this.stats[3]);
 		case "Cleric": case "Druid": return NpcSheet.mod(this.stats[4]);
 		case "Sorcerer": case "Warlock": return NpcSheet.mod(this.stats[5]);
@@ -616,6 +637,10 @@ export class NpcSheet
 			return "Pact magic (Cha); Eldritch Blast, Hex.";
 		case "Wizard":
 			return "Spellcasting (Int); Fire Bolt, Magic Missile, spellbook.";
+		case "Merchant":
+			return "Merchant (NPC-only): appraises at a glance, haggles by "
+				+ "instinct, and fights only to keep the stock. No spells, "
+				+ "no smites -- just a shortsword and strong opinions on price.";
 		default:
 			return "Sneak attack: first landed hit each fight deals +" + this.sneakDice() + ".";
 		}
@@ -764,6 +789,8 @@ export class NpcSheet
 			}
 			break;
 		}
+		case "Merchant":
+			break; // No class combat trick; the stock is the point.
 		default:
 			break;
 		}

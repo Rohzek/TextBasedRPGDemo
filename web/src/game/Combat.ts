@@ -1,11 +1,13 @@
 import type { Character } from "./character/Character.js";
 import { characterSnapshot } from "./CharacterSnapshot.js";
+import type { Dungeon } from "./dungeon/Dungeon.js";
 import type { Enemy } from "./enemies/Enemy.js";
 import { Gear } from "./items/Gear.js";
 import { Cooking } from "./cooking/Cooking.js";
 import type { Item } from "./items/Item.js";
 import { ItemPotion } from "./items/ItemPotion.js";
 import { Items } from "./items/Items.js";
+import { Enchantments } from "./items/Enchantments.js";
 import { groupItems } from "./items/ItemGroups.js";
 import type { Weapon } from "./items/Weapon.js";
 import { Spells } from "./magic/Spells.js";
@@ -79,11 +81,29 @@ export class Combat
 	 * fight; applies on the enemy's first turn.
 	 */
 	public roomHazard: string | null = null;
-	/** Item the player declared from exploration ("throw acid vial"). */
+	/**
+	 * Item the player declared from exploration before combat
+	 * ("throw acid vial" with a live enemy in the room): ONE
+	 * free throwable use that resolves before initiative --
+	 * the player's initiative advantage, like the surprise blow
+	 * on a mimic chest. It does not spend the first turn;
+	 * initiative is rolled normally afterwards. Only ever set
+	 * pre-combat with an enemy present (Exploration.useGear);
+	 * throwing during combat still costs the turn.
+	 */
 	public queuedThrow: string | null = null;
 	private greaterSmiteDeclared = false;
 	public character: Character;
 	public enemy!: Enemy;
+	/**
+	 * Wounded-ally (0.6.0): the fully-healed adventurer who meets
+	 * the player at the boss. Set by Exploration for boss fights
+	 * only; rolls initiative, takes their own turns, and can draw
+	 * the boss's aggro. HP/down mutate in place so the run save
+	 * and retreats keep their state.
+	 */
+	public ally: Dungeon.Ally | null = null;
+	private allyInitiative = 0;
 	private fled = false;
 	/** HP the enemy started this fight with (lay on hands triggers at half). */
 	private enemyStartHp = 0;
@@ -93,6 +113,12 @@ export class Combat
 		this.io = io;
 		this.character = character;
 		this.combatTestMode = combatTestMode;
+	}
+
+	/** Boss-fight ally (see ally field). Null clears. */
+	public setAlly(ally: Dungeon.Ally | null): void
+	{
+		this.ally = ally !== null && !ally.down && ally.hp > 0 ? ally : null;
 	}
 
 	/** Town NPC combat: adds the Defuse option to the player's turn. */
@@ -123,14 +149,39 @@ export class Combat
 		{
 			this.character.recalculateAC();
 		}
+		// Free pre-combat throw (0.6.0): resolves before
+		// initiative, spends no turn. A kill here ends the
+		// encounter before it starts (XP/loot via CheckEnemyHP).
+		if (this.queuedThrow !== null)
+		{
+			const queued = this.queuedThrow;
+			this.queuedThrow = null;
+			await Typewriter.Type("\nBefore it can react -- your "
+				+ "free throw:");
+			await this.ThrowItem(queued);
+			if (enemy.hp < 1)
+			{
+				return Combat.Outcome.VICTORY;
+			}
+		}
 		if (!await this.InitiativePhase())
 		{
 			return Combat.Outcome.INPUT_ENDED;
 		}
-		const outcome = this.character.stats.core.initiative > enemy.stats.initiative
-			? await this.PlayerStart()
-			: await this.EnemyStart();
+		const outcome = this.ally !== null
+			? await this.AllyStart()
+			: this.character.stats.core.initiative > enemy.stats.initiative
+				? await this.PlayerStart()
+				: await this.EnemyStart();
 		await this.endWildShape();
+		// Death bug fix: any path that left the player at 0 HP
+		// gets the revive check before defeat is declared.
+		if (this.character.health.current < 1 && this.character.tryRevive())
+		{
+			await Typewriter.Type("\nThe Second-Chance Charm breaks instead of you -- "
+				+ "and you gasp back to life with " + this.character.health.current
+				+ " HP!", Style.HEALING);
+		}
 		if (outcome !== null)
 		{
 			return outcome;
@@ -189,6 +240,14 @@ export class Combat
 		await Typewriter.Type("Rolling for " + this.enemy.name + "'s initiative.");
 		this.enemy.stats.initiative = this.enemy.stats.GetInitiative();
 		await Typewriter.Type("Got: " + this.enemy.stats.initiative + "\n");
+		if (this.ally !== null)
+		{
+			await Typewriter.Type(this.ally.name + " steps up beside you. "
+				+ "\"You pulled me out of that room. I owe you this one.\"");
+			await Typewriter.Type("Rolling for " + this.ally.name + "'s initiative.");
+			this.allyInitiative = Rng.roll("d20") + this.ally.dexMod;
+			await Typewriter.Type("Got: " + this.allyInitiative + "\n");
+		}
 		return this.pauseAndClear("\n\nPress Enter to start...");
 	}
 
@@ -239,19 +298,87 @@ export class Combat
 		return null;
 	}
 
+	/**
+	 * Boss fight with the wounded ally: one initiative order for
+	 * player, ally, and boss, each taking their own turn per
+	 * round. Ties keep the old feel (enemy before player).
+	 */
+	private async AllyStart(): Promise<Combat.Outcome | null>
+	{
+		this.UpdateTitleWindow();
+		const order: { who: "player" | "ally" | "enemy"; init: number }[] = [
+			{ who: "enemy", init: this.enemy.stats.initiative },
+			{ who: "ally", init: this.allyInitiative },
+			{ who: "player", init: this.character.stats.core.initiative },
+		];
+		order.sort((a, b) => b.init - a.init);
+		while (this.character.health.current > 0 && this.enemy.hp > 0
+			&& !this.fled && !this.defused)
+		{
+			for (const actor of order)
+			{
+				if (this.character.health.current < 1 || this.enemy.hp < 1
+					|| this.fled || this.defused)
+				{
+					break;
+				}
+				if (actor.who === "player")
+				{
+					if (!await this.PlayerTurn())
+					{
+						return Combat.Outcome.INPUT_ENDED;
+					}
+				} else if (actor.who === "ally")
+				{
+					await this.AllyTurn();
+				} else
+				{
+					await this.EnemyTurn();
+					if (this.character.health.current > 0 && this.enemy.hp > 0
+						&& !this.fled && !this.defused
+						&& !await this.pauseAndClear("\n\nPress Enter to continue..."))
+					{
+						return Combat.Outcome.INPUT_ENDED;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	/** The ally's own turn: one weapon attack on the boss. */
+	private async AllyTurn(): Promise<void>
+	{
+		const ally = this.ally;
+		if (ally === null || ally.down || ally.hp < 1 || this.enemy.hp < 1)
+		{
+			return;
+		}
+		const roll = Rng.roll("d20") + ally.attackBonus;
+		if (roll < this.enemy.ac)
+		{
+			await Typewriter.Type("\n" + ally.name + " swings their "
+				+ ally.weapon.toLowerCase() + " at " + this.enemy.name
+				+ " and misses.", Style.WARNING);
+			return;
+		}
+		let damage = Math.max(1, Rng.roll(ally.weaponDamage) + ally.damageBonus);
+		if (this.enemy.rageActive && damage > 1)
+		{
+			damage = Math.max(1, Math.trunc(damage / 2));
+		}
+		this.enemy.hp -= damage;
+		this.damageDealt += damage;
+		await Typewriter.Type("\n" + ally.name + " hits " + this.enemy.name
+			+ " with their " + ally.weapon.toLowerCase() + " for " + damage
+			+ " damage!", Style.DAMAGE_DEALT);
+		await this.CheckEnemyHP();
+	}
+
 	/** Returns false only when input ended. */
 	private async PlayerTurn(): Promise<boolean>
 	{
 		this.UpdateTitleWindow();
-		if (this.queuedThrow !== null)
-		{
-			const queued = this.queuedThrow;
-			this.queuedThrow = null;
-			if (await this.ThrowItem(queued))
-			{
-				return true;
-			}
-		}
 		while (true)
 		{
 			await Typewriter.Type("\nWhat would you like to do?");
@@ -282,6 +409,12 @@ export class Combat
 			{
 				options += ", Cast <spell>";
 				actions.push("cast");
+			}
+			if ((this.character.mana?.current ?? 0) > 0
+				&& this.character.rechargeOptions().length > 0)
+			{
+				options += ", Recharge (MP)";
+				actions.push("recharge");
 			}
 			const feature = this.featureOption();
 			if (feature !== null)
@@ -424,6 +557,12 @@ export class Combat
 				}
 				continue;
 			}
+			if (playerInput === "recharge" || playerInput.startsWith("recharge "))
+			{
+				// Instant MP recharge: free, does not spend the turn.
+				await this.Recharge(playerInput.substring(8).trim());
+				continue;
+			}
 			if (playerInput === "inspire" || playerInput === "channel"
 				|| playerInput === "turn" || playerInput === "wild shape"
 				|| playerInput === "shape")
@@ -530,9 +669,89 @@ export class Combat
 		this.wildShape = false;
 	}
 
+	/**
+	 * Instant class-feature recharge with MP (0.6.0): Lay on
+	 * Hands pool 1 MP/5, smite 3 MP, greater smite 5 MP, feature
+	 * use 3 MP. Bare "recharge" prompts with buttons; typed
+	 * "recharge lay on hands" etc. works directly. Free action.
+	 */
+	private async Recharge(argument: string): Promise<void>
+	{
+		const kindOf = (text: string): string | null =>
+		{
+			const t = text.trim().toLowerCase();
+			if (t === "lay" || t === "lay on hands" || t === "hands"
+				|| t === "pool") return "lay";
+			if (t === "smite" || t === "divine smite") return "smite";
+			if (t === "greater" || t === "greater smite") return "greater";
+			if (t === "feature" || t === "inspiration"
+				|| t === "bardic inspiration" || t === "channel"
+				|| t === "channel divinity" || t === "wild shape"
+				|| t === "sorcery" || t === "sorcery point") return "feature";
+			return null;
+		};
+		let kind = kindOf(argument);
+		if (kind === null)
+		{
+			const options = this.character.rechargeOptions();
+			if (options.length === 0)
+			{
+				await Typewriter.Type("\nNothing to recharge: your class "
+					+ "features are full (or you have none).", Style.WARNING);
+				return;
+			}
+			await Typewriter.Type("\nRecharge what with MP? (you have "
+				+ this.character.mana.current + " MP) "
+				+ options.map((o) => o.label + " -- " + o.cost + " MP")
+					.join("; "), Style.COMMAND);
+			this.io.setActions?.([...options.map((o) =>
+				"recharge " + (o.kind === "lay" ? "lay on hands"
+					: o.kind === "greater" ? "greater smite" : o.kind)),
+				"cancel"]);
+			this.io.setContextChoices?.(options.map((o) => ({
+				kind: "recharge",
+				label: o.label,
+				command: "recharge " + (o.kind === "lay" ? "lay on hands"
+					: o.kind === "greater" ? "greater smite" : o.kind),
+				detail: o.cost + " MP, instant, no turn spent",
+				disabled: this.character.mana.current < o.cost
+					&& o.kind !== "lay",
+				disabledReason: "needs " + o.cost + " MP",
+			})));
+			const input = await this.io.readLine();
+			if (input === null || input.trim() === ""
+				|| input.trim().toLowerCase() === "cancel")
+			{
+				return;
+			}
+			kind = kindOf(input.trim().toLowerCase().replace(/^recharge\s+/, ""));
+			if (kind === null)
+			{
+				await Typewriter.Type("\nRecharge what? (recharge lay on hands / "
+					+ "smite / greater smite / feature)", Style.WARNING);
+				return;
+			}
+		}
+		const result = this.character.rechargeWithMana(kind);
+		await Typewriter.Type("\n" + result.message,
+			result.ok ? Style.XP : Style.WARNING);
+	}
+
 	/** Cast a known spell. False = no turn spent (unknown/no slot). */
 	private async Cast(argument: string): Promise<boolean>
 	{
+		// Optional MP spend (0.6.0): "cast fire bolt +3",
+		// "cast cure wounds mp 2", "cast fire bolt with 3 mp" --
+		// +1 damage (or +1 healing) per MP. Null = not specified,
+		// so damage/healing spells prompt; explicit +0 skips it.
+		let mpSpend: number | null = null;
+		const mpMatch = argument.match(
+			/\s+(?:\+\s*(\d+)|mp\s*(\d+)|with\s+(\d+)\s*mp)\s*$/i);
+		if (mpMatch !== null)
+		{
+			mpSpend = Math.trunc(Number(mpMatch[1] ?? mpMatch[2] ?? mpMatch[3]));
+			argument = argument.substring(0, mpMatch.index).trim();
+		}
 		const empowered = argument.startsWith("empowered ");
 		if (empowered)
 		{
@@ -550,7 +769,15 @@ export class Combat
 			{
 				return false;
 			}
-			argument = input.trim().toLowerCase();
+			argument = input.trim().toLowerCase()
+				.replace(/^cast\s+/, "");
+			const picked = argument.match(
+				/\s+(?:\+\s*(\d+)|mp\s*(\d+)|with\s+(\d+)\s*mp)\s*$/i);
+			if (picked !== null)
+			{
+				mpSpend = Math.trunc(Number(picked[1] ?? picked[2] ?? picked[3]));
+				argument = argument.substring(0, picked.index).trim();
+			}
 		}
 		let spell: Spells.Spell | null = null;
 		for (const known of this.character.knownSpells)
@@ -587,13 +814,66 @@ export class Combat
 			await Typewriter.Type("\nNo sorcery points left.", Style.WARNING);
 			return false;
 		}
+		// MP prompt for damaging/healing spells when the amount
+		// was not typed. No cap beyond MP held; spent when the
+		// spell is cast (a miss still burns it). Cancel = no
+		// slot, no turn.
+		const mpApplies = spellKind === Spells.Kind.DAMAGE
+			|| spellKind === Spells.Kind.HEAL;
+		if (mpApplies && mpSpend === null && (this.character.mana?.current ?? 0) > 0)
+		{
+			const effect = spellKind === Spells.Kind.HEAL ? "healing" : "damage";
+			await Typewriter.Type("\nPour MP into " + spellName + "? +1 "
+				+ effect + " per MP (you have " + this.character.mana.current
+				+ " MP). Type a number, or 0 for none.", Style.COMMAND);
+			const amounts = [0, 1, 2, 3, 5]
+				.filter((n) => n <= this.character.mana.current);
+			if (!amounts.includes(this.character.mana.current))
+			{
+				amounts.push(this.character.mana.current);
+			}
+			this.io.setActions?.([...amounts.map((n) =>
+				"cast " + spellName.toLowerCase() + " +" + n), "cancel"]);
+			this.io.setContextChoices?.(amounts.map((n) => ({
+				kind: "mp",
+				label: n === 0 ? "No MP" : "+" + n + " MP",
+				command: "cast " + spellName.toLowerCase() + " +" + n,
+				detail: n === 0 ? "cast as-is"
+					: "+" + n + " " + effect + " for " + n + " MP",
+			})));
+			const input = await this.io.readLine();
+			if (input === null)
+			{
+				return false;
+			}
+			const answer = input.trim().toLowerCase();
+			if (answer === "cancel")
+			{
+				return false;
+			}
+			const answerMatch = answer.match(
+				/(?:\+\s*(\d+)|mp\s*(\d+)|^(\d+)$)/);
+			mpSpend = answer === "" ? 0
+				: answerMatch !== null
+					? Math.trunc(Number(answerMatch[1] ?? answerMatch[2]
+						?? answerMatch[3]))
+					: 0;
+		}
+		const mpBonus = mpApplies && mpSpend !== null && mpSpend > 0
+			? this.character.spendManaForDamage(mpSpend) : 0;
+		if (mpBonus > 0)
+		{
+			await Typewriter.Type("You pour " + mpBonus + " MP into the spell (+"
+				+ mpBonus + " " + (spellKind === Spells.Kind.HEAL
+					? "healing" : "damage") + ").", Style.XP);
+		}
 		this.character.spendSlot(spellLevel);
 		const mod = this.character.castingMod();
 		switch (spellKind)
 		{
 		case Spells.Kind.HEAL:
 		{
-			const heal = Math.max(1, Rng.roll(spellDice) + mod
+			const heal = Math.max(1, Rng.roll(spellDice) + mod + mpBonus
 				+ (spellName === "Mass Healing Word" ? this.character.level : 0));
 			this.character.health.Restore(heal);
 			await Typewriter.Type("\nYou cast " + spellName + " and recover " + heal + " HP.",
@@ -647,7 +927,7 @@ export class Combat
 			{
 				dice = "2d10";
 			}
-			let damage = Math.max(1, Rng.roll(dice)
+			let damage = Math.max(1, Rng.roll(dice) + mpBonus
 				+ (spellLevel === 0 ? mod : 0) + (empowered ? Math.max(1, mod) : 0));
 			if (saveForHalf)
 			{
@@ -728,6 +1008,19 @@ export class Combat
 				await Typewriter.Type("Basic poison bites for +" + poison
 					+ " damage.", Style.XP);
 			}
+			// Ali's elemental enchant (0.6.0): +1d6 of the element
+			// on a landed hit, added before rage halving like smite,
+			// mark, and poison. Wild Shape claws carry no enchant.
+			const element = this.wildShape || weapon === null
+				? null : Enchantments.of(weapon);
+			if (element !== null)
+			{
+				const elemental = Rng.roll(Enchantments.DAMAGE_DICE);
+				roll += elemental;
+				await Typewriter.Type("The " + weaponName + " bites with "
+					+ element.noun + ". +" + elemental + " "
+					+ element.damageType + " damage.", Style.XP);
+			}
 			if (this.enemy.rageActive && roll > 1)
 			{
 				roll = Math.max(1, Math.trunc(roll / 2));
@@ -793,7 +1086,7 @@ export class Combat
 			{
 				const item = group.item;
 				const count = group.count;
-				if (!Gear.isFood(item))
+				if (!Gear.isFood(item) || (item.charges ?? 1) <= 0)
 				{
 					continue;
 				}
@@ -953,7 +1246,7 @@ export class Combat
 		let weakestAvg = Infinity;
 		for (const item of this.character.inventory.items)
 		{
-			if (!Gear.isFood(item))
+			if (!Gear.isFood(item) || (item.charges ?? 1) <= 0)
 			{
 				continue;
 			}
@@ -1017,6 +1310,13 @@ export class Combat
 			return true;
 		}
 		// Food or drink.
+		if ((item.charges ?? 1) <= 0)
+		{
+			await Typewriter.Type("\nThe " + item.name.toLowerCase()
+				+ " is empty (0/" + (Gear.fullCharges(item.name) ?? 0)
+				+ "). Refill it at a fountain.", Style.WARNING);
+			return false;
+		}
 		const bonus = def.kind === "food"
 			? Gear.foodBonus(this.character.inventory.items) : 0;
 		this.character.health.Restore(Rng.roll(def.heal as string) + bonus);
@@ -1025,7 +1325,11 @@ export class Combat
 			this.removeItem(item);
 		}
 		await Typewriter.Type("\nYou " + (def.kind === "drink" ? "drink" : "eat")
-			+ " the " + item.name + " and recover "
+			+ " the " + item.name
+			+ (Gear.keepsWhenEmpty(item)
+				? " (" + (item.charges ?? 0) + "/"
+					+ (Gear.fullCharges(item.name) ?? 0) + " left)" : "")
+			+ " and recover "
 			+ (this.character.health.current - before) + " HP.", Style.HEALING);
 		await Typewriter.Type("You have " + this.character.health.current + " HP left.");
 		return true;
@@ -1444,6 +1748,42 @@ export class Combat
 			this.shieldBonus = 0;
 			return;
 		}
+		// Ally aggro (0.6.0): the boss sometimes turns on the ally
+		// instead -- a plain weapon attack against their AC. Their
+		// HP/down state persists for retreats and the run save.
+		if (this.ally !== null && !this.ally.down && this.ally.hp > 0
+			&& Rng.nextInt(100) < 40)
+		{
+			const ally = this.ally;
+			const act = this.enemy.actions[Rng.nextInt(this.enemy.actions.length)];
+			await Typewriter.Type("\n" + this.enemy.name + " turns on " + ally.name
+				+ " with " + act.name + "!", Style.ENEMY);
+			const roll = Rng.roll("d20") + this.enemy.attackBonus
+				- this.enemyAttackPenalty;
+			this.enemyAttackPenalty = 0;
+			if (roll >= ally.ac)
+			{
+				const damage = Math.max(1,
+					Rng.roll(act.hit) + this.enemy.damageBonus);
+				ally.hp -= damage;
+				await Typewriter.Type("It hits " + ally.name + " for " + damage
+					+ ". (" + Math.max(0, ally.hp) + "/" + ally.maxHp + " HP)",
+					Style.DAMAGE_TAKEN);
+				if (ally.hp < 1)
+				{
+					ally.hp = 0;
+					ally.down = true;
+					await Typewriter.Type(ally.name + " goes down! They crawl "
+						+ "clear of the fight, alive but out of it.", Style.WARNING);
+				}
+			} else
+			{
+				await Typewriter.Type(ally.name + " dodges aside -- it misses!",
+					Style.XP);
+			}
+			this.shieldBonus = 0;
+			return;
+		}
 		if (this.enemy.cantripDice !== null && Rng.nextInt(100) < 45)
 		{
 			await Typewriter.Type("\n" + this.enemy.name + " casts " + this.enemy.cantripName + ".",
@@ -1541,7 +1881,14 @@ export class Combat
 
 	private async CheckPlayerHP(): Promise<void>
 	{
-		if (this.character.health.current < 1)
+		if (this.character.health.current < 1 && this.character.tryRevive())
+		{
+			// Revive item consumed: the fight goes on, boss damage
+			// already dealt stays dealt.
+			await Typewriter.Type("\nThe Second-Chance Charm breaks instead of you -- "
+				+ "and you gasp back to life with " + this.character.health.current
+				+ " HP!", Style.HEALING);
+		} else if (this.character.health.current < 1)
 		{
 			await Typewriter.Type("\nYou have died.", Style.ENEMY);
 		} else
@@ -1581,6 +1928,13 @@ export class Combat
 		}
 		for (const item of this.enemy.inventory.items)
 		{
+			if (Gear.isRevive(item) && this.character.carriesRevive())
+			{
+				await Typewriter.Type("Found " + item.name
+					+ " -- but one charm to a soul; it crumbles unclaimed.",
+					Style.WARNING);
+				continue;
+			}
 			this.character.inventory.items.push(item.copy());
 			await Typewriter.Type("Found " + item.name, Style.ITEM);
 		}

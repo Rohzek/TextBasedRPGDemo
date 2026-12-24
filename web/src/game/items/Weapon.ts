@@ -35,12 +35,20 @@ export namespace Weapon
 		BLUDGEONING: "BLUDGEONING",
 		PIERCING: "PIERCING",
 		POISON: "POISON",
+		FIRE: "FIRE",
+		COLD: "COLD",
+		LIGHTNING: "LIGHTNING",
+		ACID: "ACID",
 		SLASHING: "SLASHING",
 	} as const;
 	export type DamageType = (typeof DamageType)[keyof typeof DamageType];
 
 	export const Enchantment = {
 		NONE: "NONE",
+		FLAMING: "FLAMING",
+		FROST: "FROST",
+		STORM: "STORM",
+		ACID: "ACID",
 	} as const;
 	export type Enchantment = (typeof Enchantment)[keyof typeof Enchantment];
 }

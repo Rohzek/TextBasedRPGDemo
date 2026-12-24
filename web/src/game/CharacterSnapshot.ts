@@ -156,7 +156,8 @@ export interface ItemSnapshot
 	weightPounds: number;
 	/**
 	 * Human detail line: weapon "1d8 slashing, two-handed",
-	 * armor "AC 5 (iron, chest)", shield "AC 2 (wooden)",
+	 * armor "AC 5 (iron, chest)", shield "+2 AC (leather shield)"
+	 * (the effective bonus it actually gives, 0.6.0 tiers),
 	 * potion "lesser health potion (1d4+1)", plain item "".
 	 */
 	detail: string;
@@ -168,7 +169,7 @@ export interface ItemSnapshot
 	handedness: number | null;
 	/** True if the weapon may go in the off hand; null for non-weapons. */
 	offhand: boolean | null;
-	/** Armor/shield armor class; null otherwise. */
+	/** Armor armor class / shield EFFECTIVE AC bonus; null otherwise. */
 	armorClass: number | null;
 	/** Armor material ("LEATHER"/"LEATHER_STUDDED"/"IRON") or shield
 	 * material ("WOODEN"/"LEATHER"/"IRON"); null otherwise. */
@@ -351,10 +352,10 @@ function itemSnapshot(item: Item, count = 1, label?: string): ItemSnapshot
 	} else if (item instanceof Shield)
 	{
 		snapshot.kind = "shield";
-		snapshot.armorClass = item.armorClass;
+		snapshot.armorClass = item.effectiveAc();
 		snapshot.material = item.type;
-		snapshot.detail = "AC " + item.armorClass + " ("
-			+ item.type.toLowerCase() + ")";
+		snapshot.detail = "+" + item.effectiveAc() + " AC ("
+			+ item.type.toLowerCase() + " shield)";
 	} else if (item instanceof ItemPotion)
 	{
 		snapshot.kind = "potion";

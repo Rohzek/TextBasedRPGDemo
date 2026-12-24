@@ -241,7 +241,10 @@ test("Rose/Ali/Mousey clickable lists with disabled states", async () =>
 	const rose = io.clickablesSeen.find(c => c.title.includes("Rose's shop"))!;
 	assert.ok(rose.items!.some(i => i.command.startsWith("buy ")));
 	const ali = io.clickablesSeen.find(c => c.title.includes("Ali's scrolls"))!;
-	assert.ok(ali.items!.every(i => i.command.startsWith("learn ")));
+	assert.ok(ali.items!.every(i => i.command.startsWith("learn ")
+		|| i.command.startsWith("enchant ")), "learn + enchant rows");
+	assert.ok(ali.items!.some(i => i.command.startsWith("enchant ")),
+		"Ali offers elemental enchants");
 	assert.ok(ali.items!.some(i => i.disabled && i.disabledReason),
 		"some spell disabled with reason (known/class/level/price)");
 });

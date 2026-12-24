@@ -109,10 +109,13 @@ export class Inventory
 	 * (eight leather pieces + a kite shield was +21, which nothing
 	 * could ever hit). The chest piece gives its full armor class
 	 * (leather 2, studded 3, iron 5 -- stronger materials and magic
-	 * later slot in here), every other piece adds +1 up to +3 total,
-	 * and a shield adds half its armor class, rounded up (wooden
-	 * buckler +1 ... iron greatshield +4). A full current-best set
-	 * is about +12 over unarmored, leaving real headroom above it.
+	 * later slot in here), every other piece adds +1 up to +3 total
+	 * (plus refinement, capped), and a shield adds its effective
+	 * AC in full (0.6.0 tiers: wooden buckler +1, leather +2,
+	 * iron +3; heater 2/3/4, kite 3/4/5, greatshield 4/5/6 --
+	 * material and size always matter, greatshield bulk is
+	 * compressed in the catalog). A full current-best plain set
+	 * is about +14 over unarmored before refinement.
 	 */
 	public armorClassBonus(): number
 	{
@@ -137,8 +140,9 @@ export class Inventory
 		bonus += Math.min(3, otherPieces) + Math.min(3, otherRefinement);
 		if (this.off_hand instanceof Shield)
 		{
-			const tier = Inventory.refinementTier(this.off_hand.name);
-			bonus += Math.trunc((this.off_hand.armorClass - tier + 1) / 2) + tier;
+			// Effective AC in full; +N refinement is already in
+			// the catalog armorClass (Shield.effectiveAc).
+			bonus += this.off_hand.effectiveAc();
 		}
 		return bonus;
 	}
