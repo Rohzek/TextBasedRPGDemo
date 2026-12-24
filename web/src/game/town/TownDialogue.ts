@@ -209,7 +209,8 @@ export class TownDialogue {
   /** Pick a line for the situation, addressed to the character by name. */
   static line(npc: TownNpc, situation: Situation, town: Town, characterName: string): string {
     if (npc.ordinal() >= TownDialogue.LINES.length) {
-      // Ali, Mousey, Lamp, Skye, Liefling, Ben: fourth-wall aware, by name.
+      // Ali, Mousey, Lamp, Skye, Liefling, Ben, Wickhin, Lawrence,
+      // Holo: fourth-wall aware, by name.
       let text: string;
       switch (npc) {
         case TownNpc.ALI:
@@ -377,6 +378,114 @@ export class TownDialogue {
               text = "\"{name}. Ben. Iron gear always in stock, metal "
                 + "bought back fair, refining up to +3 if your purse "
                 + "can stand it. Mind the cat; he supervises.\"";
+              break;
+          }
+          break;
+        case TownNpc.WICKHIN:
+          switch (situation) {
+            case Situation.CAUGHT_STEALING:
+              text = "\"Hands off the banners, {name}. I re-thread "
+                + "lives; I can also re-thread yours into a cautionary tale.\"";
+              break;
+            case Situation.DEFUSED:
+              text = "\"...Very well, {name}. The needle stays down. "
+                + "My fee, however, has opinions now.\"";
+              break;
+            case Situation.DEAD_PLACE:
+              text = "The banners hang still. Wickhin is gone, and "
+                + "nobody re-threads lives anymore.";
+              break;
+            case Situation.LOW_OPINION:
+              text = "\"{name}. Retraining costs a little more for "
+                + "you just now. The coat remembers the hands.\"";
+              break;
+            case Situation.NEW_FACE_AFTER_DEATH:
+              text = "\"{name}. New face, same walk as {lastDeath}. "
+                + "I can change the road, if this one does not fit. "
+                + "Your health stays exactly as it is -- that part "
+                + "is yours, and I do not touch it.\"";
+              break;
+            case Situation.TRANSACTION:
+              text = "\"There, {name}. Same person, new road. "
+                + "Health, level, gear, purse -- all walked out with "
+                + "you, exactly as promised.\"";
+              break;
+            default:
+              text = "\"{name}. Wickhin. I change classes and shuffle "
+                + "abilities for a couple of gold. Hear the intention "
+                + "plainly: your level, XP, items, and money stay "
+                + "yours, and your health stays EXACTLY as it is -- "
+                + "I do not heal you, harm you, or recalculate you. "
+                + "I re-cut the coat; I never touch the miles.\"";
+              break;
+          }
+          break;
+        case TownNpc.LAWRENCE:
+          switch (situation) {
+            case Situation.CAUGHT_STEALING:
+              text = "\"Oi, {name}! I count in four currencies and "
+                + "I noticed in all of them.\"";
+              break;
+            case Situation.DEFUSED:
+              text = "\"Alright, {name}. Prices up, grudges down. "
+                + "Holo writes both in the book.\"";
+              break;
+            case Situation.DEAD_PLACE:
+              text = "Lawrence's stall is shuttered for good. "
+                + "The market is quieter, and Rose is smugger.";
+              break;
+            case Situation.LOW_OPINION:
+              text = "\"{name}. For you, the Lumione rate just "
+                + "got worse. Funny how markets move.\"";
+              break;
+            case Situation.NEW_FACE_AFTER_DEATH:
+              text = "\"{name}! New face. {lastDeath} owed the "
+                + "road money, probably. You, I will sell to cheap.\"";
+              break;
+            case Situation.TRANSACTION:
+              text = "\"Pleasure, {name}. Tell Rose. She loves "
+                + "hearing about our prices.\"";
+              break;
+            default:
+              text = "\"{name}! Lawrence. Cheap goods, finer than "
+                + "Rose's shelves this week -- I quote in Lumione "
+                + "and Limar and take your coin gladly. Holo keeps "
+                + "the books; I keep the patter.\"";
+              break;
+          }
+          break;
+        case TownNpc.HOLO:
+          switch (situation) {
+            case Situation.CAUGHT_STEALING:
+              text = "\"Hands where I can see them, {name}. "
+                + "The ledger has a column for this.\"";
+              break;
+            case Situation.DEFUSED:
+              text = "\"Fine, {name}. The book notes mercy, "
+                + "and the prices note the rest.\"";
+              break;
+            case Situation.DEAD_PLACE:
+              text = "Holo's side of the stall is empty. "
+                + "The books are closed.";
+              break;
+            case Situation.LOW_OPINION:
+              text = "\"{name}. Your Trenni rate is poor today. "
+                + "Earn a better one.\"";
+              break;
+            case Situation.NEW_FACE_AFTER_DEATH:
+              text = "\"{name}. I knew {lastDeath}'s purse "
+                + "better than their face. Yours, I will learn "
+                + "honestly -- cheap goods, fair counting.\"";
+              break;
+            case Situation.TRANSACTION:
+              text = "\"Counted and closed, {name}. Ben will "
+                + "complain about the price. He always does.\"";
+              break;
+            default:
+              text = "\"{name}. Holo. I keep the duo's books, "
+                + "the good stock, and the last word on price -- "
+                + "counted in Trenni and Trie, paid in your coin. "
+                + "Lawrence talks; I decide.\"";
               break;
           }
           break;

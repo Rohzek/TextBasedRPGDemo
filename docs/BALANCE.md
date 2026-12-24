@@ -25,13 +25,20 @@ Two principled changes, both mirroring how the player already worked:
    gear could not kill a boss before running out of HP/potions.
 
 And armor stacking now diminishes: chest piece full value (leather
-2, studded 3, iron 5), other pieces +1 each up to +3, shield half
-its value rounded up (wooden buckler +1, iron greatshield +4).
-Full current-best set is roughly AC 20-22, not 26-31.
+2, studded 3, iron 5), other pieces +1 each up to +3 (plus capped
+refinement), and a shield adds its effective AC in full. Shield
+tiers (0.6.0, Erika): material always matters -- buckler wooden
++1 / leather +2 / iron +3, heater 2/3/4, kite 3/4/5, greatshield
+4/5/6 (bulk compressed in the catalog; no hidden halving, the
+sheet shows the effective bonus). Ben's +N adds its tier on top.
+Full current-best plain set is roughly AC 22-24, not 26-31;
+town NPCs with shields got the same +1/+2, so they are harder
+to hit too.
 
 `--combat-test` uses the same enemy formulas (the old model was the
-bug, not a feature to preserve); its test loadout AC is now computed
-with the current armor formula (18 + Dex mod).
+bug, not a feature to preserve); its test loadout AC is computed
+with the current armor formula (full leather + iron kite shield,
+20 + Dex mod).
 
 ## Simulated win rates
 

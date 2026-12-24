@@ -37,18 +37,25 @@ export class Items
 					Weapon.Enchantment.NONE, 1, true);
 	static readonly LONGSWORD_3: Weapon = new Weapon("Longsword+3", 30.0, 3.0, "d8+3", Weapon.DamageType.SLASHING,
 					Weapon.Enchantment.NONE, 1, true);
-	static readonly IRON_BUCKLER: Shield = new Shield("Iron Buckler", 10.0, 8.0, Shield.ShieldMaterial.IRON, 3);
-	static readonly LEATHER_BUCKLER: Shield = new Shield("Leather Buckler", 5.0, 6.0, Shield.ShieldMaterial.LEATHER, 2);
+	// Shields (0.6.0 tiers): armorClass is the EFFECTIVE AC
+	// bonus, shown as-is on the sheet -- material always matters
+	// (wooden < leather < iron by +1) and each size step is +1,
+	// with the greatshield compressed (4/5/6, not 6/7/8) so bulk
+	// diminishes. Prices rise with effective AC; lighter shields
+	// carry a premium at the same bonus. +N variants below add
+	// their tier to both value (doubling) and effective AC.
+	static readonly IRON_BUCKLER: Shield = new Shield("Iron Buckler", 12.0, 8.0, Shield.ShieldMaterial.IRON, 3);
+	static readonly LEATHER_BUCKLER: Shield = new Shield("Leather Buckler", 6.0, 6.0, Shield.ShieldMaterial.LEATHER, 2);
 	static readonly WOODEN_BUCKLER: Shield = new Shield("Wooden Buckler", 2.0, 4.0, Shield.ShieldMaterial.WOODEN, 1);
-	static readonly IRON_HEATER: Shield = new Shield("Iron Heater Shield", 15.0, 15.0, Shield.ShieldMaterial.IRON, 4);
+	static readonly IRON_HEATER: Shield = new Shield("Iron Heater Shield", 18.0, 15.0, Shield.ShieldMaterial.IRON, 4);
 	static readonly LEATHER_HEATER: Shield = new Shield("Leather Heater Shield", 10.0, 9.0, Shield.ShieldMaterial.LEATHER, 3);
-	static readonly WOODEN_HEATER: Shield = new Shield("Wooden Heater Shield", 8.0, 10.0, Shield.ShieldMaterial.WOODEN, 2);
-	static readonly IRON_KITE: Shield = new Shield("Iron Kite Shield", 20.0, 20.0, Shield.ShieldMaterial.IRON, 5);
-	static readonly LEATHER_KITE: Shield = new Shield("Leather Kite Shield", 15.0, 14.0, Shield.ShieldMaterial.LEATHER, 4);
-	static readonly WOODEN_KITE: Shield = new Shield("Wooden Kite Shield", 10.0, 15.0, Shield.ShieldMaterial.WOODEN, 3);
-	static readonly IRON_GREATSHIELD: Shield = new Shield("Iron Greatshield", 50.0, 25.0, Shield.ShieldMaterial.IRON, 8);
-	static readonly LEATHER_GREATSHIELD: Shield = new Shield("Leather Greatshield", 45.0, 15.0, Shield.ShieldMaterial.LEATHER, 7);
-	static readonly WOODEN_GREATSHIELD: Shield = new Shield("Wooden Greatshield", 40.0, 20.0, Shield.ShieldMaterial.WOODEN, 6);
+	static readonly WOODEN_HEATER: Shield = new Shield("Wooden Heater Shield", 5.0, 10.0, Shield.ShieldMaterial.WOODEN, 2);
+	static readonly IRON_KITE: Shield = new Shield("Iron Kite Shield", 28.0, 20.0, Shield.ShieldMaterial.IRON, 5);
+	static readonly LEATHER_KITE: Shield = new Shield("Leather Kite Shield", 16.0, 14.0, Shield.ShieldMaterial.LEATHER, 4);
+	static readonly WOODEN_KITE: Shield = new Shield("Wooden Kite Shield", 9.0, 15.0, Shield.ShieldMaterial.WOODEN, 3);
+	static readonly IRON_GREATSHIELD: Shield = new Shield("Iron Greatshield", 60.0, 25.0, Shield.ShieldMaterial.IRON, 6);
+	static readonly LEATHER_GREATSHIELD: Shield = new Shield("Leather Greatshield", 35.0, 15.0, Shield.ShieldMaterial.LEATHER, 5);
+	static readonly WOODEN_GREATSHIELD: Shield = new Shield("Wooden Greatshield", 20.0, 20.0, Shield.ShieldMaterial.WOODEN, 4);
 	static readonly BUCKLER_SET: Shield[] = [Items.IRON_BUCKLER, Items.LEATHER_BUCKLER, Items.WOODEN_BUCKLER];
 	static readonly HEATER_SET: Shield[] = [Items.IRON_HEATER, Items.LEATHER_HEATER, Items.WOODEN_HEATER];
 	static readonly KITE_SET: Shield[] = [Items.IRON_KITE, Items.LEATHER_KITE, Items.WOODEN_KITE];
@@ -299,7 +306,14 @@ export class Items
 					new Item("Berry Honey Cake", 0.8, 1.0),
 					new Item("Mushroom Omelette", 0.7, 0.8),
 					new Item("Herb-Glazed Duck", 1.0, 1.2),
-					new Item("Tomato Herb Soup", 0.5, 1.0)];
+					new Item("Tomato Herb Soup", 0.5, 1.0),
+					// Revive item (0.6.0, the only one): carry one; at
+					// 0 HP it breaks and revives in place at 25% max HP
+					// (Gear "revive" kind). Mousey grants one for a
+					// 100 gp donation once per character; Skye restocks
+					// a single expensive one. Never Rose, never loot.
+					// Catalog value 100 gp anchors sell-back below both.
+					new Item("Second-Chance Charm", 100.0, 0.1)];
 
 	// Ben the Blacksmith's refinement variants: every armor piece
 	// and shield gains +1/+2/+3 forms (AC +tier, value doubling
@@ -329,6 +343,24 @@ export class Items
 					Items.ITEMS.push(new Shield(item.name + "+" + tier, value,
 						item.weight, item.type, item.armorClass + tier));
 				}
+			}
+		}
+			// Ali's elemental enchants (0.6.0): every weapon (plain or
+		// +1/+2/+3) gains Flaming/Frost/Storm/Acid forms so the
+		// enchantment survives name-only saves/stores. Value adds a
+		// flat 100 gp of magic on top of the weapon's own value.
+		const elements: [string, Weapon.Enchantment][] = [
+			["Flaming", Weapon.Enchantment.FLAMING],
+			["Frost", Weapon.Enchantment.FROST],
+			["Storm", Weapon.Enchantment.STORM],
+			["Acid", Weapon.Enchantment.ACID],
+		];
+		for (const item of [...Items.ITEMS]) {
+			if (!(item instanceof Weapon) || item.damage === "") continue;
+			for (const [prefix, enchantment] of elements) {
+				Items.ITEMS.push(new Weapon(prefix + " " + item.name,
+					item.value + 100.0, item.weight, item.damage, item.type,
+					enchantment, item.handedness, item.offhand));
 			}
 		}
 	}

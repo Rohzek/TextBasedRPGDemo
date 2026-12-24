@@ -10,7 +10,7 @@ browser on [rohzek.com/rpg/](https://rohzek.com/rpg/).
 > `main` is web-only going forward; new features land in the TypeScript
 > version.
 
-As of 0.5.1-alpha the dungeon is playable: character generation (race, age,
+As of 0.6.0-alpha the dungeon is playable: character generation (race, age,
 gender including Non-Binary, any of the twelve 5e classes, god, alignment,
 languages, and ability scores you place yourself), a persistent town with
 its own generated name that you walk around tile by tile (Rose the Merchant,
@@ -22,6 +22,19 @@ Zork-style -- vivid room descriptions (dark rooms stay terse until lit),
 hidden loot, feature interactions, NPCs, and a boss guarding the way out.
 Permadeath is real: your character dies, the town remembers, and Skye sells
 their gear back to your next character.
+
+0.6.0 adds Wickhin the Retrainer (change class or shuffle abilities,
+health untouched), Lawrence and Holo's market duo every other day,
+restocking by in-game days, market-aware Skye pricing, Ali's elemental
+weapon enchants, dungeon merchants, light progression (placed candles,
+carried torches and lanterns), MP spell-boosting and feature recharge,
+a wounded ally who meets you at the boss, starting-floor choice,
+discard-anything with floor persistence, and Mousey's Second-Chance
+Charm: carry one, and at 0 HP it breaks instead of you, reviving you
+in place at 25% HP (100 gp donation once per character; Skye restocks
+one expensively). Tent and bedroll each rest once per run, one free
+throwable opens combat, and sleeping passes real town time. See
+[docs/V060.md](docs/V060.md) for the design defaults.
 
 0.5.1 adds Ben the Blacksmith and his forge (refine weapons, armor, and
 shields to +3; basic metal gear at specialist prices), a forest that rolls

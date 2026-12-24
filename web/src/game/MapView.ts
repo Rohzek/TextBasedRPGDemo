@@ -97,6 +97,12 @@ export class MapView {
       }
       let label: string | undefined = undefined;
       let icon = ".";
+      // Enemy state rides along whatever the icon: live = red,
+      // dead = blue (0.6.0), boss room included, current room
+      // included (the @ keeps the color via CSS border/glow).
+      const enemyState = room.hasLiveEnemy() ? "live" as const
+        : room.enemyName != null && room.enemyHp <= 0
+          ? "dead" as const : undefined;
       if (room.id === dungeon.startId) {
         label = "Start";
         icon = "S";
@@ -105,8 +111,10 @@ export class MapView {
         icon = "B";
       } else if (room.npcPresent()) {
         icon = "N";
-      } else if (room.hasLiveEnemy()) {
+      } else if (enemyState === "live") {
         icon = "E";
+      } else if (enemyState === "dead") {
+        icon = "e";
       } else if (room.marked) {
         icon = "x";
         label = "Chalk mark";
@@ -121,6 +129,9 @@ export class MapView {
         x: room.x, y: room.y, icon, current,
         kind: room.kind.toLowerCase(), exits,
       };
+      if (enemyState !== undefined) {
+        cell.enemyState = enemyState;
+      }
       if (label !== undefined) {
         cell.label = label;
       }
@@ -175,6 +186,12 @@ export class MapView {
       out += "\n  " + row.join("").replace(/\s+$/, "");
     }
     const legend: string[] = ["@ you"];
+    if (state.cells.some((cell) => cell.enemyState === "live")) {
+      legend.push("E live enemy (red)");
+    }
+    if (state.cells.some((cell) => cell.enemyState === "dead")) {
+      legend.push("e dead enemy (blue)");
+    }
     if (state.cells.some((cell) => (cell.icon ?? "").includes("^"))) {
       legend.push("^ rooftop (climb up)");
     }

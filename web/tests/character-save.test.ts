@@ -347,11 +347,11 @@ test("save/load round trip preserves fields", () =>
 	assert.deepEqual(Object.keys(JSON.parse(json)), [
 		"name", "gender", "health", "mana", "ac", "level", "experience", "stats",
 		"race", "class", "magicks", "inventory", "battles", "deepest_floor",
-		"bosses_beaten", "inn_room_access", "bank_access", "town_tile", "looked_tiles",
+		"deepest_cleared_floor", "bosses_beaten", "inn_room_access", "bank_access", "town_tile", "looked_tiles",
 		"visited_tiles", "examined_tiles", "lay_on_hands_pool", "smite_uses",
 		"greater_smite_uses", "known_spells", "spell_slots_remaining",
 		"feature_uses", "arcane_recovery_used", "mage_armor",
-		"poisoned", "poison_guard", "poisoned_weapon",
+		"poisoned", "poison_guard", "poisoned_weapon", "mousey_charm_claimed",
 		"known_recipes", "dish_buff",
 	]);
 

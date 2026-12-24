@@ -56,7 +56,10 @@ import { TownNpc } from "./TownNpc.js";
  * "blacksmith-roof"): fronting a street tile wherever the layout
  * dealt/synthesized it (TownLayout.addForgePosition), exits by
  * that adjacency like the other buildings, parked unreachable in
- * legacy towns until the feature update.
+ * legacy towns until the feature update. Town save v10 adds
+ * Wickhin's retraining shop ("retrain-shop", roof
+ * "retrain-shop-roof") exactly the same way. Lawrence and Holo,
+ * the market duo, share the existing market tile on market days.
  */
 
 /** One town tile (Java nested class TownMap.Tile). */
@@ -209,10 +212,13 @@ export class TownMap {
   static readonly MARKET = new Tile("market", "Market Stalls", 2, 1, null, false,
     "market stalls",
     "Market stalls, shuttered between market days. Canvas flaps in the wind. "
-    + "The square is close by, and the well not far.",
-    "Empty crates, a scale with one pan missing, and price tags from seasons "
-    + "past. Whoever runs these stalls, it isn't anyone you've met. "
-    + "Rose would have opinions about that.",
+    + "Every couple of days Lawrence and Holo open them up with cheap "
+    + "goods and foreign coin talk. The square is close by, and the "
+    + "well not far.",
+    "Crates, a scale with one pan missing, and price tags in hands "
+    + "you half-recognize. When the duo is in, the stalls hold stock "
+    + "Rose cannot match and Ben will not forgive. Rose has opinions "
+    + "about that. So does Ben.",
     null, null);
   static readonly GRAVEYARD = new Tile("graveyard", "The Graveyard", 3, 0, null, false,
     "gravestones",
@@ -469,19 +475,54 @@ export class TownMap {
     + "whole town, working as intended.",
     null, null, "blacksmith");
 
+  // ---- v10 tile: Wickhin's retraining shop ---------------------
+  static readonly RETRAIN_SHOP = new Tile("retrain-shop",
+    "Wickhin's Retraining Shop", 4, -2,
+    TownNpc.WICKHIN, false, null,
+    "Wickhin's retraining shop: twelve class banners hung at "
+    + "exactly the same height, a tailor's dummy wearing three "
+    + "professions at once, and Wickhin the Retrainer looking up "
+    + "from a ledger of lives re-threaded. They change classes "
+    + "and shuffle abilities for a couple of gold -- and they "
+    + "will tell you plainly, before any coin moves, that your "
+    + "health stays exactly as it is.",
+    "Mirrors that show you a half-step to the left of yourself, "
+    + "shelves of folded tabards for every class, and a sign in "
+    + "Wickhin's careful hand: 'Same person. New road. Your "
+    + "health, level, gear, and purse walk out with you -- I "
+    + "re-cut the coat, I do not touch the miles.' A second "
+    + "sign, smaller: 'Ability shuffles: no refunds on fate.'",
+    "The banners hang still, the mirrors show only you, and the "
+    + "ledger is closed. Wickhin is gone, and nobody in town "
+    + "re-threads lives anymore.",
+    "Folded tabards, an empty tailor's dummy, and silence. "
+    + "Without Wickhin, the class you have is the class you "
+    + "keep, and your gifts stay where they fell.");
+  static readonly RETRAIN_SHOP_ROOF = new Tile("retrain-shop-roof",
+    "Wickhin's Rooftop", 4, -2, null, false, null,
+    "Wickhin's roof: twelve small weather vanes, each pointing "
+    + "a slightly different way, and a view of the whole town "
+    + "deciding what to be. 'climb down' returns to the shop "
+    + "door, 'search' checks the gutters.",
+    "Someone has chalked a practice sigil by the chimney and "
+    + "then, thoughtfully, chalked a line through it. From here "
+    + "every roof in town looks like a choice somebody made.",
+    null, null, "retrain-shop");
+
   static readonly TILES: Tile[] = [TownMap.GRAVEYARD, TownMap.NORTH_STREET, TownMap.INN, TownMap.SPELL_SHOP,
     TownMap.ALLEY, TownMap.SQUARE, TownMap.MARKET, TownMap.CHURCH, TownMap.SHOP, TownMap.SOUTH_STREET, TownMap.WELL, TownMap.GATE, TownMap.BANK, TownMap.INN_ROOM,
     TownMap.MAYOR_HALL, TownMap.FLOWER_GARDEN, TownMap.WOODS_EDGE,
     TownMap.HOUSE_PLOT, TownMap.HOME_GARDEN, TownMap.HOME_ORCHARD,
     TownMap.HOME_INTERIOR, TownMap.SHOP_BACK_ALLEY,
     TownMap.SPELL_SHOP_BACK_ALLEY, TownMap.BLACKSMITH,
+    TownMap.RETRAIN_SHOP,
     TownMap.SHOP_ROOF, TownMap.INN_ROOF, TownMap.BANK_ROOF, TownMap.SPELL_SHOP_ROOF, TownMap.MARKET_ROOF,
-    TownMap.BLACKSMITH_ROOF];
+    TownMap.BLACKSMITH_ROOF, TownMap.RETRAIN_SHOP_ROOF];
 
   /** Every rooftop tile, in building order. */
   static readonly ROOFS: Tile[] = [TownMap.SHOP_ROOF, TownMap.INN_ROOF,
     TownMap.BANK_ROOF, TownMap.SPELL_SHOP_ROOF, TownMap.MARKET_ROOF,
-    TownMap.BLACKSMITH_ROOF];
+    TownMap.BLACKSMITH_ROOF, TownMap.RETRAIN_SHOP_ROOF];
 
   private constructor() {
   }
@@ -617,7 +658,7 @@ export class TownMap {
     // Buildings, mayor's hall, and house plot connect to the
     // skeleton tiles they stand beside.
     for (const id of ["shop", "bank", "inn", "spell-shop", "church",
-        "mayor-hall", "house-plot", "blacksmith"]) {
+        "mayor-hall", "house-plot", "blacksmith", "retrain-shop"]) {
       for (const street of skeleton) {
         if (adjacent(id, street)) {
           edges.push([id, street]);

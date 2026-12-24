@@ -2,6 +2,7 @@ import { Rng } from "../../util/Rng.js";
 import { Settings } from "../../util/Settings.js";
 import { Style } from "../../util/Style.js";
 import { Typewriter } from "../../util/Typewriter.js";
+import { Gear } from "../items/Gear.js";
 import { Item } from "../items/Item.js";
 import { Items } from "../items/Items.js";
 import { Shield } from "../items/Shield.js";
@@ -38,6 +39,13 @@ export class Character
 	public battles = 0;
 	/** Deepest dungeon floor reached (0 = never entered). */
 	public deepestFloor = 0;
+	/**
+	 * Deepest dungeon floor whose boss this character has beaten
+	 * (0 = none). Gates the starting-floor choice: a new run may
+	 * start on any floor up to this one. Persisted; older saves
+	 * migrate conservatively in Load (see deepest_cleared_floor).
+	 */
+	public deepestClearedFloor = 0;
 	/** Transient: who/what killed this character, for the death screen. */
 	public deathCause = "";
 	/** Bosses beaten, ever. Rose's shipments improve as this grows. */
@@ -103,6 +111,13 @@ export class Character
 	public poisonGuard = false;
 	/** Basic Poison applied: next landed weapon hit adds 2d4. */
 	public poisonedWeapon = false;
+	/**
+	 * Mousey's Second-Chance Charm donation already claimed
+	 * (0.6.0): once per character, ever -- using, losing, or
+	 * selling the charm does not re-open the offer. Absent in
+	 * old saves = false.
+	 */
+	public mouseyCharmClaimed = false;
 
 	constructor();
 	constructor(name: string, gender: string, health: Health, mana: Mana, ac: number,
@@ -144,6 +159,7 @@ export class Character
 			this.ac, this.level, this.experience, this.stats, this.race!, this.character_class!,
 			this.magicks, this.inventory.copy(), this.battles);
 		copied.deepestFloor = this.deepestFloor;
+		copied.deepestClearedFloor = this.deepestClearedFloor;
 		copied.bossesBeaten = this.bossesBeaten;
 		copied.innRoomAccess = this.innRoomAccess;
 		copied.bankAccess = this.bankAccess;
@@ -164,6 +180,7 @@ export class Character
 		copied.poisoned = this.poisoned;
 		copied.poisonGuard = this.poisonGuard;
 		copied.poisonedWeapon = this.poisonedWeapon;
+		copied.mouseyCharmClaimed = this.mouseyCharmClaimed;
 		return copied;
 	}
 
@@ -456,6 +473,14 @@ export class Character
 		{
 			this.knownSpells = [...Spells.startingKnown(this.className())];
 		}
+		// A fresh character starts charged: spell slots, feature
+		// uses, paladin resources, and MP all full, whatever the
+		// creation flow left behind.
+		this.spellSlotsRemaining = [-1, -1, -1];
+		this.featureUses = -1;
+		this.arcaneRecoveryUsed = false;
+		this.restorePaladinResources();
+		this.mana.current = this.mana.max;
 		this.recalculateAC();
 		return "You start with a dagger and a purse of " + Money.describe(this.inventory)
 			+ " (rolled " + goldRoll + " on 2d6+2, times 5 gold).";
@@ -523,6 +548,197 @@ export class Character
 			return false;
 		}
 		this.spellSlotsRemaining[spellLevel - 1] = this.slotsRemaining(spellLevel) - 1;
+		return true;
+	}
+
+	/**
+	 * Optional MP spend on a damaging spell: +1 damage per point
+	 * (Combat asks; typed "cast <spell> +3" / "mp 3" also works).
+	 * Spends at most the MP actually held; returns points spent.
+	 */
+	public spendManaForDamage(points: number): number
+	{
+		const spent = Math.max(0, Math.min(Math.trunc(points) || 0,
+			this.mana?.current ?? 0));
+		if (spent > 0)
+		{
+			this.mana.Remove(spent);
+		}
+		return spent;
+	}
+
+	// ------------------------------------------------------------------
+	// MP recharge (0.6.0): spend MP to instantly recharge class
+	// features, no rest needed. Costs (documented default):
+	//   Lay on Hands pool: 1 MP per 5 pool points (partial OK)
+	//   Divine Smite use:  3 MP
+	//   Greater Smite use: 5 MP
+	//   Signature feature use (Bardic Inspiration / Channel
+	//     Divinity / Wild Shape / sorcery point): 3 MP
+	// Recharging never exceeds the resource maximum and never
+	// spends MP when the resource is already full.
+	// ------------------------------------------------------------------
+
+	/** MP cost of one recharge of `kind` (lay = per 5 pool). */
+	public static rechargeCost(kind: string): number
+	{
+		switch (kind)
+		{
+		case "lay": return 1;
+		case "smite": return 3;
+		case "greater": return 5;
+		case "feature": return 3;
+		default: return 0;
+		}
+	}
+
+	/** Rechargeable resources currently below max, for UI lists. */
+	public rechargeOptions(): { kind: string; label: string; cost: number }[]
+	{
+		const options: { kind: string; label: string; cost: number }[] = [];
+		if (this.isPaladin() && this.layOnHandsRemaining() < this.layOnHandsMax())
+		{
+			const missing = this.layOnHandsMax() - this.layOnHandsRemaining();
+			options.push({ kind: "lay", label: "Lay on Hands pool (+"
+				+ missing + ")", cost: Math.ceil(missing / 5) });
+		}
+		if (this.smiteMax() > 0 && this.smiteRemaining() < this.smiteMax())
+		{
+			options.push({ kind: "smite", label: "Divine Smite use",
+				cost: Character.rechargeCost("smite") });
+		}
+		if (this.greaterSmiteMax() > 0
+			&& this.greaterSmiteRemaining() < this.greaterSmiteMax())
+		{
+			options.push({ kind: "greater", label: "Greater Smite use",
+				cost: Character.rechargeCost("greater") });
+		}
+		if (this.featureUsesMax() > 0
+			&& this.featureUsesRemaining() < this.featureUsesMax())
+		{
+			const label = this.className() === "Bard" ? "Bardic Inspiration use"
+				: this.className() === "Cleric" ? "Channel Divinity use"
+				: this.className() === "Druid" ? "Wild Shape use"
+				: this.className() === "Sorcerer" ? "Sorcery point"
+				: "Feature use";
+			options.push({ kind: "feature", label,
+				cost: Character.rechargeCost("feature") });
+		}
+		return options;
+	}
+
+	/**
+	 * Instantly recharge one class feature with MP. Returns a
+	 * player-facing result; ok=false spends nothing.
+	 */
+	public rechargeWithMana(kind: string):
+		{ ok: boolean; mpSpent: number; message: string }
+	{
+		const fail = (message: string) => ({ ok: false, mpSpent: 0, message });
+		if (kind === "lay")
+		{
+			if (!this.isPaladin())
+			{
+				return fail("Only paladins have a Lay on Hands pool.");
+			}
+			const missing = this.layOnHandsMax() - this.layOnHandsRemaining();
+			if (missing <= 0)
+			{
+				return fail("Your Lay on Hands pool is already full ("
+					+ this.layOnHandsMax() + ").");
+			}
+			const mp = Math.min(this.mana.current, Math.ceil(missing / 5));
+			if (mp <= 0)
+			{
+				return fail("No MP to pour into the pool.");
+			}
+			this.mana.Remove(mp);
+			const restored = Math.min(missing, mp * 5);
+			this.layOnHandsPool = this.layOnHandsRemaining() + restored;
+			return { ok: true, mpSpent: mp, message: "You pour " + mp
+				+ " MP into your hands; the pool refills by " + restored
+				+ " (" + this.layOnHandsRemaining() + "/"
+				+ this.layOnHandsMax() + ")." };
+		}
+		const cost = Character.rechargeCost(kind);
+		if (cost <= 0)
+		{
+			return fail("Recharge what? (recharge lay on hands / smite / "
+				+ "greater smite / feature)");
+		}
+		if (kind === "smite" && (this.smiteMax() <= 0
+			|| this.smiteRemaining() >= this.smiteMax()))
+		{
+			return fail(this.smiteMax() <= 0
+				? "You have no Divine Smite uses to recharge."
+				: "Your Divine Smite uses are already full.");
+		}
+		if (kind === "greater" && (this.greaterSmiteMax() <= 0
+			|| this.greaterSmiteRemaining() >= this.greaterSmiteMax()))
+		{
+			return fail(this.greaterSmiteMax() <= 0
+				? "You have no Greater Smite uses to recharge."
+				: "Your Greater Smite uses are already full.");
+		}
+		if (kind === "feature" && (this.featureUsesMax() <= 0
+			|| this.featureUsesRemaining() >= this.featureUsesMax()))
+		{
+			return fail(this.featureUsesMax() <= 0
+				? "Your class has no rechargeable feature uses."
+				: "Your feature uses are already full.");
+		}
+		if (this.mana.current < cost)
+		{
+			return fail("That recharge costs " + cost + " MP; you have "
+				+ this.mana.current + ".");
+		}
+		this.mana.Remove(cost);
+		if (kind === "smite")
+		{
+			this.smiteUses = this.smiteRemaining() + 1;
+		} else if (kind === "greater")
+		{
+			this.greaterSmiteUses = this.greaterSmiteRemaining() + 1;
+		} else
+		{
+			this.featureUses = this.featureUsesRemaining() + 1;
+		}
+		const label = kind === "smite" ? "Divine Smite"
+			: kind === "greater" ? "Greater Smite" : "your feature";
+		return { ok: true, mpSpent: cost, message: "You spend " + cost
+			+ " MP and " + label + " recharges instantly." };
+	}
+
+	/** True when the revive item (Second-Chance Charm) is in the pack. */
+	public carriesRevive(): boolean
+	{
+		return Gear.carriesRevive(this.inventory.items);
+	}
+
+	/**
+	 * Death check (0.6.0): at 0 HP the character is dead unless a
+	 * carried Second-Chance Charm breaks instead -- consumed here, HP
+	 * restored to 25% of max (at least 1). Returns true when the
+	 * revive fired and play continues. Every death path (combat,
+	 * poison, fountain, statue) routes through this, so 0 HP
+	 * always ends the character when no charm is carried.
+	 */
+	public tryRevive(): boolean
+	{
+		if (this.health.current >= 1)
+		{
+			return false;
+		}
+		const index = this.inventory.items.findIndex(
+			(item) => Gear.isRevive(item));
+		if (index < 0)
+		{
+			return false;
+		}
+		this.inventory.items.splice(index, 1);
+		this.health.current = Math.max(1,
+			Math.ceil(this.health.max / 4));
+		this.poisoned = false;
 		return true;
 	}
 
@@ -682,7 +898,20 @@ export class Character
 	/** Async: prints through Typewriter. */
 	public async LevelUp(): Promise<void>
 	{
+		const slotsBefore = this.spellSlotsMax();
 		this.level++;
+		// Slots gained by leveling arrive charged: a materialized
+		// remainder grows by the new capacity (a full -1 stays
+		// full), so a fresh slot is usable without an inn rest.
+		const slotsAfter = this.spellSlotsMax();
+		for (let i = 0; i < 3; i++)
+		{
+			if (this.spellSlotsRemaining[i] >= 0
+				&& slotsAfter[i] > slotsBefore[i])
+			{
+				this.spellSlotsRemaining[i] += slotsAfter[i] - slotsBefore[i];
+			}
+		}
 		const increase = Rng.roll(this.character_class!.getHitDice());
 		this.health.max += increase;
 		this.health.Restore(increase);

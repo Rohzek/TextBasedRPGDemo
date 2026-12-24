@@ -24,6 +24,7 @@ import { Enemies } from "../enemies/Enemies.js";
 import { Enemy } from "../enemies/Enemy.js";
 import { EnemyFactory } from "../enemies/EnemyFactory.js";
 import { EAction } from "../enemies/actions/EAction.js";
+import { DroppedItems } from "../items/DroppedItems.js";
 import { Gear } from "../items/Gear.js";
 import { Item } from "../items/Item.js";
 import { ItemPotion } from "../items/ItemPotion.js";
@@ -242,8 +243,12 @@ export class Exploration {
         actions.push("heal");
         actions.push("give potion");
       }
+      if (room.npcKind === "merchant") {
+        actions.push("trade");
+      }
     }
-    if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()) {
+    if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()
+      || room.droppedItems.length > 0) {
       actions.push("take all");
     }
     if (this.skyeHere(room)) {
@@ -262,11 +267,13 @@ export class Exploration {
     }
     // Usable gear shortcuts (typed equivalents: use <item>).
     const pack = this.character.inventory.items;
-    if (!room.hasLiveEnemy() && !this.dungeonField.bedrollUsed
-      && (Gear.has(pack, "Bedroll") || Gear.has(pack, "Tent"))) {
+    if (!room.hasLiveEnemy()
+      && ((!this.dungeonField.bedrollUsed && Gear.has(pack, "Bedroll"))
+        || (!this.dungeonField.tentUsed && Gear.has(pack, "Tent")))) {
       actions.push("rest");
     }
-    if (!room.illuminated && (Gear.has(pack, "Torch") || Gear.has(pack, "Candle")
+    if (this.dungeonField.carriedLight === null && !room.illuminated
+      && (Gear.has(pack, "Torch") || Gear.has(pack, "Candle")
       || Gear.has(pack, "Tinderbox")
       || (Gear.has(pack, "Hooded Lantern") && Gear.has(pack, "Oil Flask")))) {
       actions.push(Gear.has(pack, "Torch") ? "light torch"
@@ -290,7 +297,106 @@ export class Exploration {
     this.emitMap();
   }
 
+  /**
+   * Instant MP class-feature recharge (0.6.0), typed
+   * "recharge lay on hands / smite / greater smite / feature".
+   * Bare "recharge" lists options with costs. Costs live in
+   * Character.rechargeWithMana.
+   */
+  private async recharge(argument: string): Promise<void> {
+    const t = argument.trim().toLowerCase();
+    const kind = t === "lay" || t === "lay on hands" || t === "hands"
+      || t === "pool" ? "lay"
+      : t === "smite" || t === "divine smite" ? "smite"
+      : t === "greater" || t === "greater smite" ? "greater"
+      : ["feature", "inspiration", "bardic inspiration", "channel",
+        "channel divinity", "wild shape", "sorcery", "sorcery point"]
+        .includes(t) ? "feature" : null;
+    if (kind === null) {
+      const options = this.character.rechargeOptions();
+      await Typewriter.Type(options.length === 0
+        ? "Nothing to recharge: your class features are full (or you have none)."
+        : "Recharge what with MP? (you have " + this.character.mana.current
+          + " MP) " + options.map((o) => o.label + " -- " + o.cost + " MP")
+            .join("; ")
+          + ". Type 'recharge lay on hands', 'recharge smite', "
+          + "'recharge greater smite', or 'recharge feature'.",
+        Style.COMMAND);
+      if (options.length > 0) {
+        this.io.setActions?.(options.map((o) => "recharge "
+          + (o.kind === "lay" ? "lay on hands"
+            : o.kind === "greater" ? "greater smite" : o.kind)));
+        this.io.setContextChoices?.(options.map((o) => ({
+          kind: "recharge", label: o.label,
+          command: "recharge " + (o.kind === "lay" ? "lay on hands"
+            : o.kind === "greater" ? "greater smite" : o.kind),
+          detail: o.cost + " MP, instant",
+          disabled: this.character.mana.current < o.cost && o.kind !== "lay",
+          disabledReason: "needs " + o.cost + " MP",
+        })));
+      }
+      return;
+    }
+    const result = this.character.rechargeWithMana(kind);
+    await Typewriter.Type(result.message,
+      result.ok ? Style.XP : Style.WARNING);
+  }
+
+  /**
+   * Death check (0.6.0): true when the player is dead for real
+   * (0 HP, no revive item). A carried Second-Chance Charm breaks
+   * instead and play continues. Every dungeon death path --
+   * poison, statue, fountain, combat -- routes through here.
+   */
+  private async checkDeath(cause: string): Promise<boolean> {
+    if (this.character.health.current >= 1) {
+      return false;
+    }
+    if (this.character.tryRevive()) {
+      await Typewriter.Type("The Second-Chance Charm breaks instead of you -- "
+        + "and you gasp back to life with " + this.character.health.current
+        + " HP!", Style.HEALING);
+      this.autosave();
+      return false;
+    }
+    this.character.deathCause = cause;
+    return true;
+  }
+
+  /**
+   * Skye gathers this floor's dungeon discards (0.6.0): valuable
+   * floor items land on her blanket, worthless ones stay. Called
+   * on descend, leave, back-out, and death (Game also sweeps on
+   * permadeath). Clears the gathered records.
+   */
+  gatherDiscardsForSkye(): number {
+    if (this.townField == null) {
+      return 0;
+    }
+    let gathered = 0;
+    for (const room of this.dungeonField.rooms) {
+      if (room.droppedItems.length === 0) {
+        continue;
+      }
+      gathered += this.townField.gatherDungeonDiscards(
+        room.droppedItems, this.character.name);
+      room.droppedItems = room.droppedItems.filter(
+        (d) => DroppedItems.isWorthless(d.name)
+          || Quests.isQuestItem(d.name));
+    }
+    if (gathered > 0) {
+      this.townField.save();
+    }
+    return gathered;
+  }
+
   async run(): Promise<Exploration.Result> {
+    // Death bug fix: resuming/entering at 0 HP ends the
+    // character unless a revive item burns.
+    if (await this.checkDeath("your wounds, on floor "
+      + this.dungeonField.floor)) {
+      return Exploration.Result.DIED;
+    }
     const room = this.current();
     const firstEntry = !room.visited;
     room.visited = true;
@@ -386,17 +492,33 @@ export class Exploration {
         this.autosave();
         return null;
       case CommandParser.Type.DISCARD: {
+        // Discard anything (0.6.0): it lands on this room's
+        // floor, charges intact, takeable again. Valuable
+        // discards are gathered by Skye when the run ends or
+        // descends; worthless ones (the improvised rod) stay.
         const wanted = command.argument.replace(/^the /, "").trim();
         const match = Items.matchIn(this.character.inventory.items, wanted);
         if (match.item === null) {
-          await Typewriter.Type("Nothing by that name in your pack.", Style.WARNING);
-        } else if (match.item.value > 0) {
-          await Typewriter.Type(match.item.name + " is worth something -- sell or store it rather than discarding it.", Style.WARNING);
+          await Typewriter.Type(match.ambiguous.length > 0
+            ? "Which one? " + Exploration.joinNames(match.ambiguous)
+              + " -- be more specific."
+            : "Nothing by that name in your pack.", Style.WARNING);
         } else {
           this.character.inventory.items.splice(
             this.character.inventory.items.indexOf(match.item), 1);
-          await Typewriter.Type("You discard the " + match.item.name.toLowerCase() + ".", Style.ITEM);
+          room.droppedItems.push(DroppedItems.of(match.item,
+            this.townField?.clock.ticks ?? 0, this.character.name));
+          await Typewriter.Type("You discard the "
+            + Gear.displayName(match.item).toLowerCase()
+            + ". It lies on the floor here; 'take "
+            + match.item.name.toLowerCase() + "' picks it back up.",
+            Style.ITEM);
         }
+        this.autosave();
+        return null;
+      }
+      case CommandParser.Type.RECHARGE: {
+        await this.recharge(command.argument);
         this.autosave();
         return null;
       }
@@ -443,7 +565,16 @@ export class Exploration {
         this.autosave();
         return null;
       case CommandParser.Type.BUY:
+        if (this.merchantHere(room) && !this.skyeHere(room)) {
+          await this.merchantTrade(room, command.argument);
+          this.autosave();
+          return null;
+        }
         return this.buyFromSkye(room, command.argument);
+      case CommandParser.Type.TRADE:
+        await this.merchantTrade(room, command.argument);
+        this.autosave();
+        return null;
       case CommandParser.Type.MAP:
         this.io.clearScreen();
         // Explicit request shows the map even while show_map is off.
@@ -549,11 +680,33 @@ export class Exploration {
     if (room.npcPresent()) {
       choices.push({ kind: "npc", label: room.npcName as string,
         command: "talk", detail: room.npcKind ?? undefined });
+      if (room.npcKind === "merchant") {
+        choices.push({ kind: "service", label: "Trade with " + room.npcPersonalName,
+          command: "trade", detail: "finite stock, dungeon prices" });
+        for (const stockName of room.npcStock) {
+          const item = Items.byName(stockName);
+          if (item != null) {
+            const price = this.merchantPriceCopper(room, item);
+            const afford = this.character.inventory.coins().totalCopper() >= price;
+            choices.push({ kind: "item", label: "Buy " + item.name,
+              command: "buy " + item.name.toLowerCase(),
+              detail: Money.describeCopper(price),
+              disabled: !afford,
+              disabledReason: afford ? undefined : "can't afford it" });
+          }
+        }
+      }
     }
     for (const group of groupNames(room.lootItems)) {
       choices.push({ kind: "item", label: group.label,
         command: "take " + group.name.toLowerCase(),
         detail: "lying in the open" });
+    }
+    for (const dropped of room.droppedItems) {
+      choices.push({ kind: "item", label: DroppedItems.label(dropped),
+        command: "take " + dropped.name.toLowerCase(),
+        detail: "discarded here"
+          + (dropped.source !== "" ? " by " + dropped.source : "") });
     }
     if (!room.lootCoins.isEmpty()) {
       choices.push({ kind: "item", label: "coins", command: "take coins",
@@ -578,12 +731,17 @@ export class Exploration {
       if (def == null || def.kind === "weapon") {
         continue;
       }
+      const freeThrow = Gear.isThrowable(item)
+        && room.hasLiveEnemy() && !room.mimic;
       choices.push({ kind: "item",
-        label: "Use " + group.label,
-        command: Gear.isThrowable(item) && room.hasLiveEnemy()
+        label: freeThrow ? "Throw " + group.label + " (free)"
+          : "Use " + group.label,
+        command: freeThrow
           ? "throw " + item.name.toLowerCase()
           : "use " + item.name.toLowerCase(),
-        detail: def.detail });
+        detail: freeThrow
+          ? "free throw before combat starts; " + def.detail
+          : def.detail });
     }
     if (this.skyeHere(room) && this.townField != null) {
       choices.push({ kind: "npc", label: TownNpc.SKYE.fullName(),
@@ -689,6 +847,13 @@ export class Exploration {
           ".",
         Style.NPC,
       );
+      if ("merchant" === room.npcKind) {
+        await Typewriter.Type(
+          "A dungeon merchant, pack open: finite stock at dungeon prices. "
+            + "'trade' to browse, 'buy <item>', 'sell <item>'.",
+          Style.NPC,
+        );
+      }
       if ("wounded" === room.npcKind) {
         await Typewriter.Type(
           "They are hurt: " +
@@ -716,9 +881,25 @@ export class Exploration {
           + "leaving the dungeon still means beating the boss.",
         Style.WARNING);
     }
-    if (room.lit) {
-      await Typewriter.Type("Your light fills this room; every corner is accounted for.",
+    if (room.placedLight === "candle") {
+      await Typewriter.Type("Your candle burns here, steady and patient; "
+        + "it will still be burning whenever you return to this room.",
         Style.ITEM);
+    } else if (room.illuminated) {
+      const carried = this.dungeonField.carriedLight;
+      await Typewriter.Type(carried !== null && room.carriedLit
+        ? "Your " + carried.kind + " light fills this room ("
+          + carried.roomsLeft + " room"
+          + (carried.roomsLeft === 1 ? "" : "s") + " of light left); "
+          + "every corner is accounted for."
+        : "Your light fills this room; every corner is accounted for.",
+        Style.ITEM);
+    }
+    if (this.dungeonField.ally !== null && !this.dungeonField.ally.down
+      && room.kind === Room.Kind.BOSS && room.hasLiveEnemy()) {
+      await Typewriter.Type(this.dungeonField.ally.name
+        + " is here, weapon ready, watching the boss. "
+        + "\"Together, then.\"", Style.NPC);
     }
     if (room.marked) {
       await Typewriter.Type("Your chalk mark is on the wall here.", Style.ITEM);
@@ -731,9 +912,14 @@ export class Exploration {
       await Typewriter.Type("Poison burns in your veins. Antitoxin, rest, "
         + "or Mousey can cure it.", Style.WARNING);
     }
-    if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()) {
+    if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()
+      || room.droppedItems.length > 0) {
       const visible: string[] = groupNames(room.lootItems)
         .map((group) => group.label);
+      for (const dropped of room.droppedItems) {
+        visible.push(DroppedItems.label(dropped) + " (discarded"
+          + (dropped.source !== "" ? " by " + dropped.source : "") + ")");
+      }
       if (!room.lootCoins.isEmpty()) {
         visible.push(room.lootCoins.describe() + " in loose coins");
       }
@@ -893,10 +1079,16 @@ export class Exploration {
       targets.push(
         new Examine.Target(
           room.npcName as string,
-          [room.npcPersonalName == null ? "adventurer" : room.npcPersonalName, "adventurer", "npc"],
+          [room.npcPersonalName == null ? "adventurer" : room.npcPersonalName, "adventurer", "npc",
+            ...(room.npcKind === "merchant" ? ["merchant", "trader"] : [])],
           room.npcSheet().sheet(room.npcHp, room.npcOpinion),
         ),
       );
+    }
+    if (room.npcPresent() && room.npcKind === "merchant") {
+      targets.push(new Examine.Target("merchant's pack", ["pack", "stock", "wares"],
+        room.npcStock.length === 0 ? "The pack is empty. Sold out, down here, of all places."
+          : "On offer: " + room.npcStock.join(", ") + ". 'trade' for prices."));
     }
     if (this.skyeHere(room) && this.townField != null) {
       targets.push(
@@ -1022,8 +1214,14 @@ export class Exploration {
         actions.push("heal");
         actions.push("give potion");
       }
+      if ("merchant" === room.npcKind) {
+        actions.push("trade");
+        actions.push("buy <item>");
+        actions.push("sell <item>");
+      }
     }
-    if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()) {
+    if (room.lootItems.length > 0 || !room.lootCoins.isEmpty()
+      || room.droppedItems.length > 0) {
       actions.push("take <item>");
     }
     const exits: string[] = [];
@@ -1125,7 +1323,7 @@ export class Exploration {
     await Typewriter.Type("                         back/leave returns to town instead)");
     await Typewriter.Type("  take <item>            pick up visible loot (take all works)");
     await Typewriter.Type("  use <item>             drink a potion, eat food, light a torch, etc.");
-    await Typewriter.Type("  rest / mark / throw <item>  bedroll rest (once per run), chalk-mark, throw a vial");
+    await Typewriter.Type("  rest / mark / throw <item>  bedroll and tent rest (once each per run), chalk-mark, throw a vial (free before combat)");
     await Typewriter.Type("  eat / light torch      food and light shortcuts (lit rooms search better)");
     await Typewriter.Type("  use <item> on <thing>  interact with a room feature");
     await Typewriter.Type("  open chest             ...carefully. Some chests bite.");
@@ -1141,6 +1339,7 @@ export class Exploration {
     await Typewriter.Type("  descend / leave        after the boss: go deeper, or bank your loot");
     await Typewriter.Type("  quests / journal       bounty-board quest log (accept at a town notice board)");
     await Typewriter.Type("  buy <item>             at the entrance room, buy back from Skye");
+    await Typewriter.Type("  trade / buy / sell     with a dungeon merchant, when one is here");
     await Typewriter.Type("  map                    discovered rooms only ('map off' swaps in your paper sheet)");
     await Typewriter.Type("  save / quit            save the run and stop; resume later");
     await Typewriter.Type("  settings               text speed, dynamic text, units, color");
@@ -1168,8 +1367,31 @@ export class Exploration {
       return null;
     }
     const committing = this.canBackOut(this.current());
+    const leavingRoom = this.current();
     this.previousRoomId = this.currentRoomId;
     this.currentRoomId = next.id;
+    // Carried light (0.6.0): entering a room spends a cycle;
+    // the room left behind goes dark again unless a placed
+    // light (candle/tinderbox/spell) holds it.
+    const carried = this.dungeonField.carriedLight;
+    if (carried !== null) {
+      if (leavingRoom.carriedLit && leavingRoom.placedLight === null
+        && leavingRoom.dark) {
+        leavingRoom.lit = false;
+        leavingRoom.illuminated = false;
+      }
+      leavingRoom.carriedLit = false;
+      carried.roomsLeft--;
+      if (carried.roomsLeft < 1) {
+        this.dungeonField.carriedLight = null;
+        await Typewriter.Type("Your " + carried.kind
+          + " gutters and goes out.", Style.WARNING);
+      } else {
+        next.lit = true;
+        next.illuminated = true;
+        next.carriedLit = next.placedLight === null;
+      }
+    }
     this.enteredFromField = direction.opposite();
     if (committing) {
       // Leaving the entrance room commits the run: only now
@@ -1189,8 +1411,8 @@ export class Exploration {
       await Typewriter.Type("Poison burns as you walk: " + tick
         + " damage. (" + this.character.health.current + "/"
         + this.character.health.max + " HP)", Style.WARNING);
-      if (this.character.health.current < 1) {
-        this.character.deathCause = "poison, on floor " + this.dungeonField.floor;
+      if (await this.checkDeath("poison, on floor "
+        + this.dungeonField.floor)) {
         this.autosave();
         return Exploration.Result.DIED;
       }
@@ -1240,6 +1462,7 @@ export class Exploration {
    * Skye, and leaving again means the boss.
    */
   private async backOut(): Promise<Exploration.Result> {
+    this.gatherDiscardsForSkye();
     await Typewriter.Type(
       "You climb back up the stairs into daylight, uncommitted. "
       + "The dungeon keeps its secrets; the town keeps you.",
@@ -1360,6 +1583,12 @@ export class Exploration {
     enemy.RandomizeInventory();
     await Typewriter.Type("\nSearching enemy inventory.\n");
     for (const item of enemy.inventory.items) {
+      if (Gear.isRevive(item) && this.character.carriesRevive()) {
+        await Typewriter.Type("Found " + item.name
+          + " -- but one charm to a soul; it crumbles unclaimed.",
+          Style.WARNING);
+        continue;
+      }
       this.character.inventory.items.push(item.copy());
       await Typewriter.Type("Found " + item.name, Style.ITEM);
     }
@@ -1392,6 +1621,11 @@ export class Exploration {
   private async combat(room: Room): Promise<Exploration.Result | null> {
     const enemy = Exploration.reconstructEnemy(room);
     const fight = new Combat(this.io, this.character);
+    // The fully-healed wounded ally meets you at the boss
+    // (0.6.0): initiative, own turns, boss aggro. Boss only.
+    if (room.boss && this.dungeonField.ally !== null) {
+      fight.setAlly(this.dungeonField.ally);
+    }
     if (room.hazard != null) {
       fight.roomHazard = room.hazard;
       room.hazard = null;
@@ -1413,6 +1647,8 @@ export class Exploration {
           if (!this.bossDefeatedField) {
             this.character.bossesBeaten++;
           }
+          this.character.deepestClearedFloor = Math.max(
+            this.character.deepestClearedFloor, this.dungeonField.floor);
           this.bossDefeatedField = true;
           this.autosave();
           if (!(await this.pauseAndClear())) {
@@ -1424,6 +1660,9 @@ export class Exploration {
         this.autosave();
         return null;
       case Combat.Outcome.DEFEAT:
+        // Boss damage persists (room.enemyHp above) even here;
+        // Skye gathers valuable discards from the floor.
+        this.gatherDiscardsForSkye();
         this.character.deathCause =
           (room.boss ? "the boss, " : "") + enemy.name + ", on floor " + this.dungeonField.floor;
         return Exploration.Result.DIED;
@@ -1444,6 +1683,24 @@ export class Exploration {
             }
           }
           this.current().visited = true;
+          // Fleeing is movement: carried light spends a cycle.
+          const carried = this.dungeonField.carriedLight;
+          if (carried !== null) {
+            if (room.carriedLit && room.placedLight === null && room.dark) {
+              room.lit = false;
+              room.illuminated = false;
+            }
+            room.carriedLit = false;
+            carried.roomsLeft--;
+            if (carried.roomsLeft < 1) {
+              this.dungeonField.carriedLight = null;
+            } else {
+              this.current().lit = true;
+              this.current().illuminated = true;
+              this.current().carriedLit =
+                this.current().placedLight === null;
+            }
+          }
           this.autosave();
           await Typewriter.Type(
             "You flee back the way you came. The " +
@@ -1563,10 +1820,27 @@ export class Exploration {
       64,
       BigInt(Math.trunc(this.dungeonField.seed)) * 31n + BigInt(nextFloor) * 1000003n,
     );
+    // Skye sweeps this floor's valuable discards as you descend.
+    this.gatherDiscardsForSkye();
     const bedrollSpent = this.dungeonField.bedrollUsed;
+    const tentSpent = this.dungeonField.tentUsed;
+    const carriedLight = this.dungeonField.carriedLight;
+    const ally = this.dungeonField.ally;
     this.dungeonField = Dungeon.generate(nextSeed, nextFloor);
-    // Once per run, not per floor: the bedroll rest stays spent.
+    // Once per run, not per floor: bedroll/tent rests stay spent.
     this.dungeonField.bedrollUsed = bedrollSpent;
+    this.dungeonField.tentUsed = tentSpent;
+    // Carried light and the ally travel with you.
+    this.dungeonField.carriedLight = carriedLight;
+    this.dungeonField.ally = ally;
+    if (carriedLight !== null) {
+      const start = this.dungeonField.room(this.dungeonField.startId);
+      if (start != null) {
+        start.lit = true;
+        start.illuminated = true;
+        start.carriedLit = start.placedLight === null;
+      }
+    }
     NpcRegistry.adoptDungeon(this.dungeonField, this.character.name, Rng.random());
     this.currentRoomId = this.dungeonField.startId;
     this.previousRoomId = this.dungeonField.startId;
@@ -1595,6 +1869,12 @@ export class Exploration {
       return null;
     }
     await this.payBankInterest("floor " + this.dungeonField.floor + " cleared");
+    const gathered = this.gatherDiscardsForSkye();
+    if (gathered > 0) {
+      await Typewriter.Type("Skye sweeps the floor behind you: " + gathered
+        + " discarded item" + (gathered === 1 ? "" : "s")
+        + " gathered onto the blanket.", Style.NPC);
+    }
     return Exploration.Result.LEFT;
   }
 
@@ -1686,21 +1966,45 @@ export class Exploration {
 
   private async take(room: Room, argument: string): Promise<void> {
     const wanted = argument.replace(/^the /, "").trim();
-    if (room.lootItems.length === 0 && room.lootCoins.isEmpty()) {
+    if (room.lootItems.length === 0 && room.lootCoins.isEmpty()
+      && room.droppedItems.length === 0) {
       await Typewriter.Type("There's nothing here to take.");
       return;
     }
     if (wanted === "" || wanted === "all" || wanted === "everything") {
       for (const itemName of room.lootItems) {
         const item = Items.byName(itemName);
-        if (item != null) {
+        if (item != null && !(Gear.isRevive(item)
+          && this.character.carriesRevive())) {
           this.character.inventory.items.push(item.copy());
         }
       }
       for (const group of groupNames(room.lootItems)) {
         await Typewriter.Type("Taken: " + group.label, Style.ITEM);
       }
-      room.lootItems.length = 0;
+      room.lootItems = room.lootItems.filter((name) => {
+        const item = Items.byName(name);
+        return item != null && Gear.isRevive(item)
+          && this.character.carriesRevive();
+      });
+      // Discarded floor items, charges intact; a second charm
+      // Charm stays on the floor (carry-one).
+      const remainingDrops = [];
+      for (const dropped of room.droppedItems) {
+        const item = DroppedItems.toItem(dropped);
+        if (item === null) {
+          continue;
+        }
+        if (Gear.isRevive(item) && this.character.carriesRevive()) {
+          remainingDrops.push(dropped);
+          await Typewriter.Type("Left: " + dropped.name
+            + " -- one charm to a soul.", Style.WARNING);
+          continue;
+        }
+        this.character.inventory.items.push(item);
+        await Typewriter.Type("Taken: " + Gear.displayName(item), Style.ITEM);
+      }
+      room.droppedItems = remainingDrops;
       if (!room.lootCoins.isEmpty()) {
         this.character.inventory.addCoins(room.lootCoins);
         await Typewriter.Type("Taken: " + room.lootCoins.describe() + ".");
@@ -1718,6 +2022,29 @@ export class Exploration {
       this.character.inventory.addCoins(room.lootCoins);
       await Typewriter.Type("Taken: " + room.lootCoins.describe() + ".");
       room.lootCoins.clear();
+      return;
+    }
+    const droppedMatch = Items.matchIn(
+      room.droppedItems
+        .map((d) => DroppedItems.toItem(d))
+        .filter((item): item is Item => item !== null), wanted);
+    if (droppedMatch.item !== null) {
+      const index = room.droppedItems.findIndex(
+        (d) => d.name === droppedMatch.item?.name);
+      const dropped = room.droppedItems[index];
+      const item = DroppedItems.toItem(dropped) as Item;
+      if (Gear.isRevive(item) && this.character.carriesRevive()) {
+        await Typewriter.Type("One charm to a soul -- the "
+          + item.name + " stays on the floor.", Style.WARNING);
+        return;
+      }
+      room.droppedItems.splice(index, 1);
+      this.character.inventory.items.push(item);
+      await Typewriter.Type("Taken: " + Gear.displayName(item), Style.ITEM);
+      if (this.townField != null) {
+        await this.printQuestMessages(
+          Quests.refreshProgress(this.townField, this.character));
+      }
       return;
     }
     const visible: Item[] = [];
@@ -1741,6 +2068,11 @@ export class Exploration {
           Style.WARNING,
         );
       }
+      return;
+    }
+    if (Gear.isRevive(found) && this.character.carriesRevive()) {
+      await Typewriter.Type("One charm to a soul -- the "
+        + found.name + " stays where it lies.", Style.WARNING);
       return;
     }
     const lootIndex = room.lootItems.indexOf(found.name);
@@ -1813,10 +2145,19 @@ export class Exploration {
       return null;
     }
 
-    // Plain "use <item>": potions and adventuring gear.
-    let item = await this.findCarried(itemName);
-    if (item == null) {
+    // Plain "use <item>": potions and adventuring gear. Bare
+    // "rest" arrives as itemName "rest": pick the best unspent
+    // rest gear instead of a named item.
+    let item = itemName === "rest"
+      ? this.gearFallback("bedroll")
+      : await this.findCarried(itemName);
+    if (item == null && itemName !== "rest") {
       item = this.gearFallback(itemName);
+    }
+    if (item == null && itemName === "rest") {
+      await Typewriter.Type("You carry no bedroll or tent to rest in.",
+        Style.WARNING);
+      return null;
     }
     if (item == null) {
       await Typewriter.Type('You aren\'t carrying "' + command.argument + '".');
@@ -1882,6 +2223,14 @@ export class Exploration {
     const find = (name: string): Item | null =>
       pack.find((item) => item.name === name) ?? null;
     if (itemName === "bedroll" || itemName === "tent") {
+      // Separate once-per-run uses (0.6.0): prefer whichever
+      // rest is still unspent (tent first -- it heals more).
+      if (!this.dungeonField.tentUsed && find("Tent") != null) {
+        return find("Tent");
+      }
+      if (!this.dungeonField.bedrollUsed && find("Bedroll") != null) {
+        return find("Bedroll");
+      }
       return find("Tent") ?? find("Bedroll");
     }
     if (["torch", "candle", "lantern", "hooded lantern", "tinderbox"]
@@ -1915,6 +2264,13 @@ export class Exploration {
     switch (def.kind) {
       case "food":
       case "drink": {
+        if ((item.charges ?? 1) <= 0) {
+          await Typewriter.Type("The " + item.name.toLowerCase()
+            + " is empty (0/" + (Gear.fullCharges(item.name) ?? 0)
+            + "). Refill it at a fountain: 'use waterskin on fountain'.",
+            Style.WARNING);
+          return null;
+        }
         // Feeding the wounded adventurer instead of yourself.
         if (room.npcPresent() && room.npcKind === "wounded"
           && room.npcHp < room.npcMaxHp
@@ -1937,7 +2293,14 @@ export class Exploration {
           this.removeCarried(item);
         }
         await Typewriter.Type("You " + (def.kind === "drink" ? "drink" : "eat")
-          + " the " + item.name + " and recover "
+          + " the " + item.name
+          + (Gear.keepsWhenEmpty(item)
+            ? " (" + (item.charges ?? 0) + "/"
+              + (Gear.fullCharges(item.name) ?? 0) + " left"
+              + ((item.charges ?? 0) <= 0
+                ? "; the empty skin stays in your pack" : "") + ")"
+            : "")
+          + " and recover "
           + (this.character.health.current - before) + " HP. ("
           + this.character.health.current + "/" + this.character.health.max
           + ")", Style.HEALING);
@@ -1968,10 +2331,20 @@ export class Exploration {
             Style.WARNING);
           return null;
         }
-        if (this.dungeonField.bedrollUsed) {
-          await Typewriter.Type("You've already had your dungeon rest "
-            + "this run. The " + item.name.toLowerCase()
-            + " stays rolled until the next run.", Style.WARNING);
+        const restSpent = def.kind === "tent"
+          ? this.dungeonField.tentUsed : this.dungeonField.bedrollUsed;
+        if (restSpent) {
+          const other = def.kind === "tent" ? "Bedroll" : "Tent";
+          const otherUnused = def.kind === "tent"
+            ? !this.dungeonField.bedrollUsed : !this.dungeonField.tentUsed;
+          await Typewriter.Type("You've already had your "
+            + item.name.toLowerCase() + " rest this run. The "
+            + item.name.toLowerCase()
+            + " stays rolled until the next run."
+            + (otherUnused && Gear.has(pack, other)
+              ? " (Your " + other.toLowerCase()
+                + " rest is still unspent: 'rest "
+                + other.toLowerCase() + "'.)" : ""), Style.WARNING);
           return null;
         }
         if (this.character.health.current >= this.character.health.max
@@ -1980,7 +2353,45 @@ export class Exploration {
             + "it counts -- it only works once per run.", Style.WARNING);
           return null;
         }
-        this.dungeonField.bedrollUsed = true;
+        if (def.kind === "tent") {
+          this.dungeonField.tentUsed = true;
+        } else {
+          this.dungeonField.bedrollUsed = true;
+        }
+        // Sleeping underground passes time above ground too:
+        // half a day (12 ticks) through the town clock funnel, so
+        // restock / market duo / garden / charm / discard-expiry
+        // systems fire (Town.onTimeAdvanced).
+        if (this.townField != null) {
+          this.townField.advanceTime(12);
+          this.townField.save();
+        }
+        // Light burn (0.6.0): half a day asleep burns carried
+        // light down -- a torch (1-2 room-cycles) gutters out,
+        // a lantern loses 2 cycles. Placed candle/tinderbox/
+        // spell light is permanent and unaffected.
+        let lightNote = "";
+        const carried = this.dungeonField.carriedLight;
+        if (carried !== null) {
+          carried.roomsLeft -= carried.kind === "torch"
+            ? carried.roomsLeft : 2;
+          if (carried.roomsLeft < 1) {
+            this.dungeonField.carriedLight = null;
+            if (room.carriedLit && room.placedLight === null
+              && room.dark) {
+              room.lit = false;
+              room.illuminated = false;
+            }
+            room.carriedLit = false;
+            lightNote = " Your " + carried.kind
+              + " burned down while you slept and went out.";
+          } else {
+            lightNote = " Your lantern burned lower while you "
+              + "slept (" + carried.roomsLeft + " room"
+              + (carried.roomsLeft === 1 ? "" : "s")
+              + " of light left).";
+          }
+        }
         const fraction = def.kind === "tent" ? 0.75 : 0.6;
         const before = this.character.health.current;
         this.character.health.Restore(
@@ -1993,7 +2404,10 @@ export class Exploration {
           + this.character.health.max + ")"
           + (cured ? "; the poison sweats out as you sleep" : "")
           + ". The " + item.name.toLowerCase()
-          + " is not consumed, but this run's rest is spent.",
+          + " is not consumed, but this run's "
+          + item.name.toLowerCase() + " rest is spent. "
+          + "Half a day passes above ground while you sleep."
+          + lightNote,
           Style.HEALING);
         this.autosave();
         return null;
@@ -2001,7 +2415,31 @@ export class Exploration {
       case "light":
       case "lantern":
       case "tinderbox": {
-        if (room.illuminated) {
+        // Light progression (0.6.0): a candle stays lit forever
+        // but is stuck in the room where it was placed; a torch
+        // is carried light for 1-2 room-cycles; a hooded lantern
+        // on one oil flask is carried light for 3-5 cycles.
+        // Tinderbox sparks place a permanent room light, like a
+        // candle. A cycle counts the room it is lit in; entering
+        // another room spends one, and a dark room left behind
+        // goes dark again (placed lights never do).
+        const isTorch = item.name === "Torch";
+        const isCandle = item.name === "Candle";
+        if (isCandle && room.placedLight === "candle") {
+          await Typewriter.Type("Your candle already burns here, "
+            + "and it is not going out. Save this one for another room.");
+          return null;
+        }
+        if ((isTorch || def.kind === "lantern")
+          && this.dungeonField.carriedLight !== null) {
+          const carried = this.dungeonField.carriedLight;
+          await Typewriter.Type("Your " + carried.kind + " already lights "
+            + "the way (" + carried.roomsLeft + " room"
+            + (carried.roomsLeft === 1 ? "" : "s") + " of light left). "
+            + "Save this for when it gutters out.");
+          return null;
+        }
+        if (room.illuminated && !isTorch && def.kind !== "lantern") {
           await Typewriter.Type("This room is already lit. Save your "
             + item.name.toLowerCase() + " for darker places.");
           return null;
@@ -2015,26 +2453,44 @@ export class Exploration {
             return null;
           }
           this.removeCarried(oil);
+          const cycles = 3 + Rng.nextInt(3); // 3-5 room-cycles
+          this.dungeonField.carriedLight = { kind: "lantern", roomsLeft: cycles };
           await Typewriter.Type("You fill and light the hooded lantern. "
-            + "Steady light fills the room -- details, corners, and "
-            + "better searching (+15).", Style.ITEM);
+            + "Steady carried light -- it will see you through about "
+            + cycles + " rooms, corners and better searching (+15) "
+            + "included.", Style.ITEM);
         } else if (def.kind === "tinderbox") {
           if (Gear.spendCharge(item) === "empty") {
             this.removeCarried(item);
           }
-          await Typewriter.Type("Sparks from the tinderbox catch. "
-            + "The room is lit -- details, corners, and better "
-            + "searching (+15). (" + (item.charges ?? 0) + " sparks left)",
-            Style.ITEM);
-        } else {
+          room.placedLight = "tinderbox";
+          await Typewriter.Type("Sparks from the tinderbox catch and "
+            + "settle into a steady glow. This room stays lit -- "
+            + "details, corners, and better searching (+15). ("
+            + (item.charges ?? 0) + " sparks left)", Style.ITEM);
+        } else if (isTorch) {
           this.removeCarried(item);
-          await Typewriter.Type("You light the " + item.name.toLowerCase()
-            + " and set it where it does the most good. The room is "
-            + "lit -- details, corners, and better searching (+15).",
-            Style.ITEM);
+          const cycles = 1 + Rng.nextInt(2); // 1-2 room-cycles
+          this.dungeonField.carriedLight = { kind: "torch", roomsLeft: cycles };
+          await Typewriter.Type("You light the torch and carry it high. "
+            + "It will burn for about " + cycles + " room"
+            + (cycles === 1 ? "" : "s")
+            + " -- details, corners, and better searching (+15) "
+            + "while it lasts.", Style.ITEM);
+        } else {
+          // Candle: placed, permanent, stuck in this room.
+          this.removeCarried(item);
+          room.placedLight = "candle";
+          await Typewriter.Type("You light the candle and set it where "
+            + "it does the most good. It stays here, burning steady "
+            + "forever -- this room will always be lit when you "
+            + "return, but the candle does not travel. Better "
+            + "searching (+15) here.", Style.ITEM);
         }
         room.lit = true;
         room.illuminated = true;
+        room.carriedLit = isTorch || def.kind === "lantern"
+          ? room.placedLight === null : false;
         room.lookedAround = true;
         this.autosave();
         return null;
@@ -2194,16 +2650,7 @@ export class Exploration {
       case "thrown":
       case "net": {
         if (room.hasLiveEnemy() && !room.mimic) {
-          const enemy = Exploration.reconstructEnemy(room);
-          const fight = new Combat(this.io, this.character);
-          fight.queuedThrow = item.name.toLowerCase();
-          if (room.hazard != null) {
-            fight.roomHazard = room.hazard;
-            room.hazard = null;
-          }
-          const outcome = await fight.Encounter(enemy);
-          room.enemyHp = Math.max(0, enemy.hp);
-          return this.afterGearCombat(room, outcome);
+          return this.openCombatWithThrow(room, item);
         }
         await Typewriter.Type("Save the " + item.name.toLowerCase()
           + " for something alive. ('throw " + item.name.toLowerCase()
@@ -2214,12 +2661,7 @@ export class Exploration {
       case "trap":
       case "oil": {
         if (room.hasLiveEnemy() && !room.mimic) {
-          const enemy = Exploration.reconstructEnemy(room);
-          const fight = new Combat(this.io, this.character);
-          fight.queuedThrow = item.name.toLowerCase();
-          const outcome = await fight.Encounter(enemy);
-          room.enemyHp = Math.max(0, enemy.hp);
-          return this.afterGearCombat(room, outcome);
+          return this.openCombatWithThrow(room, item);
         }
         if (room.hazard != null) {
           await Typewriter.Type("Your " + room.hazard.toLowerCase()
@@ -2288,6 +2730,34 @@ export class Exploration {
     return null;
   }
 
+  /**
+   * Open combat with one FREE throwable use (0.6.0): typed
+   * "throw <item>" / "use <item>" or the UI throw row, only
+   * with a live (non-mimic) enemy present pre-combat. The throw
+   * resolves before initiative and spends no turn -- the
+   * player's initiative advantage, like the mimic surprise
+   * blow. Boss fights keep the wounded ally and room hazard,
+   * exactly as a plain "fight" would.
+   */
+  private async openCombatWithThrow(
+    room: Room,
+    item: Item,
+  ): Promise<Exploration.Result | null> {
+    const enemy = Exploration.reconstructEnemy(room);
+    const fight = new Combat(this.io, this.character);
+    fight.queuedThrow = item.name.toLowerCase();
+    if (room.boss && this.dungeonField.ally !== null) {
+      fight.setAlly(this.dungeonField.ally);
+    }
+    if (room.hazard != null) {
+      fight.roomHazard = room.hazard;
+      room.hazard = null;
+    }
+    const outcome = await fight.Encounter(enemy);
+    room.enemyHp = Math.max(0, enemy.hp);
+    return this.afterGearCombat(room, outcome);
+  }
+
   /** Shared outcome handling for gear-opened combat. */
   private async afterGearCombat(
     room: Room,
@@ -2308,6 +2778,8 @@ export class Exploration {
           if (!this.bossDefeatedField) {
             this.character.bossesBeaten++;
           }
+          this.character.deepestClearedFloor = Math.max(
+            this.character.deepestClearedFloor, this.dungeonField.floor);
           this.bossDefeatedField = true;
           this.autosave();
           if (!(await this.pauseAndClear())) {
@@ -2542,8 +3014,8 @@ export class Exploration {
               this.character.health.max +
               " HP)",
           );
-          if (this.character.health.current < 1) {
-            this.character.deathCause = "foul fountain water, on floor " + this.dungeonField.floor;
+          if (await this.checkDeath("a statue's curse, on floor "
+            + this.dungeonField.floor)) {
             return Exploration.Result.DIED;
           }
         } else {
@@ -2552,9 +3024,26 @@ export class Exploration {
         break;
       case "fountain": {
         if (item != null && item.name === "Waterskin") {
+          // A fountain refills a waterskin only a couple of
+          // times before it runs too low (0.6.0). Topping up an
+          // already-full skin does not count.
+          if ((item.charges ?? 0) >= (Gear.fullCharges("Waterskin") ?? 3)) {
+            await Typewriter.Type("Your waterskin is already full (3/3). "
+              + "The fountain keeps its water.", Style.ITEM);
+            break;
+          }
+          if (room.fountainRefills >= 2) {
+            await Typewriter.Type("The fountain has run too low to fill "
+              + "a waterskin -- a couple of refills was all it had. "
+              + "Find another fountain.", Style.WARNING);
+            break;
+          }
+          room.fountainRefills++;
           item.charges = Gear.fullCharges("Waterskin");
           await Typewriter.Type("You refill the waterskin at the fountain. "
-            + "(3 drinks)", Style.ITEM);
+            + "(3/3 drinks; the fountain looks lower"
+            + (room.fountainRefills >= 2
+              ? " -- that was its last refill" : "") + ")", Style.ITEM);
           break;
         }
         if (gearKind === "fishing") {
@@ -2616,8 +3105,8 @@ export class Exploration {
               this.character.health.max +
               " HP)",
           );
-          if (this.character.health.current < 1) {
-            this.character.deathCause = "foul fountain water, on floor " + this.dungeonField.floor;
+          if (await this.checkDeath("foul fountain water, on floor "
+            + this.dungeonField.floor)) {
             return Exploration.Result.DIED;
           }
           if (!this.character.poisoned && Rng.nextInt(100) < 50) {
@@ -2715,6 +3204,16 @@ export class Exploration {
 
   /** Exploration casting: heals (self or wounded NPC), mage armor, light, recovery. */
   private async castExploration(room: Room, argument: string): Promise<void> {
+    // Optional MP spend on healing spells (0.6.0): "cast cure
+    // wounds +2" / "mp 2" = +1 healing per MP, typed here; the
+    // combat prompt covers in-fight casting.
+    let mpSpend = 0;
+    const mpMatch = argument.match(
+      /\s+(?:\+\s*(\d+)|mp\s*(\d+)|with\s+(\d+)\s*mp)\s*$/i);
+    if (mpMatch !== null) {
+      mpSpend = Math.trunc(Number(mpMatch[1] ?? mpMatch[2] ?? mpMatch[3]));
+      argument = argument.substring(0, mpMatch.index).trim();
+    }
     if (!this.character.isCaster() || this.character.knownSpells.length === 0) {
       await Typewriter.Type("You know no spells. Ali in town sells learning.", Style.WARNING);
       return;
@@ -2746,7 +3245,14 @@ export class Exploration {
     switch (spell.kind()) {
       case Spells.Kind.HEAL: {
         this.character.spendSlot(spell.level());
-        const heal = Math.max(1, Rng.roll(spell.dice()) + this.character.castingMod());
+        const mpBonus = mpSpend > 0
+          ? this.character.spendManaForDamage(mpSpend) : 0;
+        if (mpBonus > 0) {
+          await Typewriter.Type("You pour " + mpBonus + " MP into the spell (+"
+            + mpBonus + " healing).", Style.XP);
+        }
+        const heal = Math.max(1, Rng.roll(spell.dice())
+          + this.character.castingMod() + mpBonus);
         if (room.npcPresent() && "wounded" === room.npcKind) {
           const applied = Math.min(heal, room.npcMaxHp - room.npcHp);
           await Typewriter.Type(
@@ -2781,6 +3287,8 @@ export class Exploration {
         const wasDark = room.darkUnlit();
         room.lit = true;
         room.illuminated = true;
+        room.placedLight = "spell";
+        room.carriedLit = false;
         await Typewriter.Type(
           (wasDark
             ? "Light blooms, and the dark room gives up its shape at last. "
@@ -2877,6 +3385,13 @@ export class Exploration {
           );
           this.markHelped(room);
           break;
+        case "merchant":
+          await Typewriter.Type(
+            "Options: trade (buy/sell), talk, or walk away and return later. "
+              + "The pack stays open.",
+            Style.COMMAND,
+          );
+          break;
         case "rival":
           if (!room.npcCoins.isEmpty()) {
             const gift = room.npcCoins.copy();
@@ -2961,6 +3476,12 @@ export class Exploration {
         this.autosave();
         return;
       }
+      if (room.npcKind === "merchant" && (text === "trade" || text === "browse"
+          || text.startsWith("buy ") || text.startsWith("sell "))) {
+        await this.merchantTrade(room, text);
+        this.autosave();
+        continue;
+      }
       const topic = Dialogue.parseTopicChoice(text, DungeonDialogue.MENU,
         [name, room.npcKind as string]);
       if (topic === null) {
@@ -3008,6 +3529,12 @@ export class Exploration {
         await this.givePotion(room, text.substring(4).trim());
         this.autosave();
         return "";
+      }
+      if (room.npcKind === "merchant" && (text === "trade" || text === "browse"
+          || text.startsWith("buy ") || text.startsWith("sell "))) {
+        await this.merchantTrade(room, text);
+        this.autosave();
+        continue;
       }
       const tone: Tone | null = Dialogue.parseTone(text);
       if (tone === Tone.DEEPER) {
@@ -3120,6 +3647,11 @@ export class Exploration {
         label: DungeonDialogue.topicLabel(topic, room.npcPersonalName as string),
         command: DungeonDialogue.topicCommand(topic) });
       actions.push(DungeonDialogue.topicCommand(topic));
+    }
+    if (room.npcKind === "merchant") {
+      menu += "\n  trade / buy <item> / sell <item> -- the pack is open";
+      choices.push({ kind: "service", label: "Trade", command: "trade" });
+      actions.push("trade");
     }
     if (room.npcKind === "wounded") {
       menu += "\n  heal / give potion -- help them, then step back";
@@ -3336,9 +3868,10 @@ export class Exploration {
         room.npcRewardCoins.clear();
       }
       if (room.npcRewardItem != null) {
-        this.character.inventory.items.push(
-          (Items.byName(room.npcRewardItem) as Item).copy(),
-        );
+        const reward = (Items.byName(room.npcRewardItem) as Item).copy();
+        if (!(Gear.isRevive(reward) && this.character.carriesRevive())) {
+          this.character.inventory.items.push(reward);
+        }
         await Typewriter.Type("Received: " + room.npcRewardItem + ".", Style.ITEM);
         room.npcRewardItem = null;
       }
@@ -3348,14 +3881,46 @@ export class Exploration {
       }
       const xp = 25 * this.dungeonField.floor;
       await this.character.GainEXP(xp);
-      await Typewriter.Type(
-        "Kindness teaches something too. (+" +
-          xp +
-          " XP) " +
-          room.npcPersonalName +
-          " limps off toward the entrance -- you may meet again.",
-        Style.XP,
-      );
+      // Fully healed = ally (0.6.0): they follow at a distance
+      // and meet you at the boss, weapon ready. One ally per
+      // run; a second fully-healed adventurer heads for the
+      // entrance instead (the first keeps the promise).
+      if (this.dungeonField.ally === null) {
+        const sheet = room.npcSheet();
+        const weapon = Items.byName(sheet.weaponName);
+        this.dungeonField.ally = {
+          name: room.npcPersonalName as string,
+          race: sheet.race,
+          className: sheet.className,
+          level: sheet.level,
+          hp: room.npcMaxHp,
+          maxHp: room.npcMaxHp,
+          ac: sheet.ac(),
+          dexMod: Math.floor(((sheet.stats[1] ?? 10) - 10) / 2),
+          weapon: sheet.weaponName || "Dagger",
+          weaponDamage: weapon instanceof Weapon ? weapon.damage : "1d6",
+          attackBonus: sheet.attackBonus(),
+          damageBonus: sheet.abilityMod(),
+          fromRoomId: room.id,
+          down: false,
+        };
+        await Typewriter.Type(
+          "Kindness teaches something too. (+" + xp + " XP) "
+            + room.npcPersonalName + " rolls their shoulders, checks "
+            + "their weapon, and falls in behind you. \"You pulled me "
+            + "out of this room. When you face the boss, I'll be there.\"",
+          Style.XP,
+        );
+      } else {
+        await Typewriter.Type(
+          "Kindness teaches something too. (+" +
+            xp +
+            " XP) " +
+            room.npcPersonalName +
+            " limps off toward the entrance -- you may meet again.",
+          Style.XP,
+        );
+      }
     } else {
       await Typewriter.Type(
         room.npcPersonalName +
@@ -3385,6 +3950,181 @@ export class Exploration {
   }
 
   /** Unlisted steal, same hidden rule as town. Caught = combat. */
+  /** Dungeon merchant present and willing to trade. */
+  private merchantHere(room: Room): boolean {
+    return room.npcPresent() && room.npcKind === "merchant";
+  }
+
+  /** Opinion multiplier, mirroring town shop pricing. */
+  private static opinionMultiplier(opinion: number): number {
+    if (opinion >= 20) return 0.95;
+    if (opinion >= 0) return 1.0;
+    if (opinion >= -19) return 1.10;
+    if (opinion >= -49) return 1.25;
+    return 1.5;
+  }
+
+  /** Buy price: 125% of catalog (dungeon markup), opinion-adjusted. */
+  merchantPriceCopper(room: Room, item: Item): number {
+    return Math.max(1, Math.ceil(Money.priceCopper(item) * 1.25
+      * Exploration.opinionMultiplier(room.npcOpinion) - 1e-9));
+  }
+
+  /** Sell price: 50% of catalog, opinion-adjusted like town. */
+  merchantBuyPriceCopper(room: Room, item: Item): number {
+    const fraction = room.npcOpinion >= 20 ? 0.55
+      : room.npcOpinion >= 0 ? 0.50
+      : room.npcOpinion >= -19 ? 0.45
+      : room.npcOpinion >= -49 ? 0.35 : 0.25;
+    return Math.max(1, Math.floor(Money.priceCopper(item) * fraction + 1e-9));
+  }
+
+  /**
+   * Trade with the dungeon merchant: 'trade' lists finite stock,
+   * 'buy <name or number>' buys, 'sell <name>' sells from pack.
+   * Stock and till live on the room (npcStock/npcCoins), persist
+   * in the run save, and pool as loot if the merchant dies.
+   */
+  async merchantTrade(room: Room, text: string): Promise<void> {
+    if (!this.merchantHere(room)) {
+      await Typewriter.Type("No merchant here to trade with. "
+        + "Lawrence and Holo work the town market; down here, keep walking.",
+        Style.WARNING);
+      return;
+    }
+    const name = room.npcPersonalName as string;
+    if (room.npcOpinion <= -30) {
+      await Typewriter.Type(name + " folds their arms. \"No trade, "
+        + this.character.name + ". Not after last time.\"", Style.NPC);
+      return;
+    }
+    const clean = text.trim().toLowerCase();
+    if (clean.startsWith("buy ")) {
+      const wanted = clean.substring(4).replace(/^the /, "").trim();
+      const stock: Item[] = [];
+      for (const stockName of room.npcStock) {
+        const item = Items.byName(stockName);
+        if (item != null) stock.push(item);
+      }
+      let item: Item | null = null;
+      let match: Items.Match | null = null;
+      const index = Exploration.parseJavaInt(wanted);
+      if (index != null) {
+        if (index - 1 >= 0 && index - 1 < stock.length) item = stock[index - 1];
+      } else {
+        match = Items.matchIn(stock, wanted);
+        item = match.item;
+      }
+      if (item === null) {
+        await Typewriter.Type(match !== null && match.ambiguous.length !== 0
+          ? "\"Which one, " + this.character.name + "? "
+            + match.ambiguous.map((c) => c.name).join(", ") + " -- buy the number.\""
+          : "\"Not in the pack, " + this.character.name
+            + ",\" " + name + " says. \"'trade' shows what is.\"", Style.WARNING);
+        return;
+      }
+      if (Gear.isRevive(item) && this.character.carriesRevive()) {
+        await Typewriter.Type("\"One charm to a soul, "
+          + this.character.name + ",\" " + name
+          + " says. \"Yours is already spoken for.\"", Style.WARNING);
+        return;
+      }
+      const price = this.merchantPriceCopper(room, item);
+      const purse = this.character.inventory.coins();
+      if (purse.totalCopper() < price) {
+        await Typewriter.Type("\"" + Money.describeCopper(price) + ", "
+          + this.character.name + ". Dungeon prices. The stairs charge more.\"",
+          Style.WARNING);
+        return;
+      }
+      const transaction = Coins.pay(purse, room.npcCoins, price);
+      if (transaction === null) {
+        await Typewriter.Type("\"Change,\" " + name + " says, \"is a town custom. "
+          + "Smaller coins, " + this.character.name + ".\"", Style.WARNING);
+        return;
+      }
+      this.character.inventory.setCoins(purse);
+      room.npcStock.splice(room.npcStock.indexOf(item.name), 1);
+      this.character.inventory.items.push(item.copy());
+      room.npcOpinion = Math.min(100, room.npcOpinion + 1);
+      await Typewriter.Type("You buy the " + item.name + " from " + name
+        + " for " + Money.describeCopper(price) + ". "
+        + transaction.describe("You hand over") + " Purse: "
+        + Money.describePurse(this.character.inventory) + ".", Style.ITEM);
+      NpcRegistry.updateFromRoom(room, this.character.name);
+      this.autosave();
+      return;
+    }
+    if (clean.startsWith("sell ")) {
+      const wanted = clean.substring(5).replace(/^the /, "").trim();
+      const match = Items.matchIn(this.character.inventory.items, wanted);
+      if (match.item === null) {
+        await Typewriter.Type(match.ambiguous.length !== 0
+          ? "\"Which one, " + this.character.name + "? "
+            + match.ambiguous.map((c) => c.name).join(", ") + "\""
+          : "\"Nothing by that name in your pack, " + this.character.name
+            + ". Unequip it first if you're wearing it.\"", Style.WARNING);
+        return;
+      }
+      if (Quests.isQuestItem(match.item.name)) {
+        await Typewriter.Type("\"Board work,\" " + name
+          + " says, hands up. \"Even down here. Especially down here.\"",
+          Style.WARNING);
+        return;
+      }
+      const price = this.merchantBuyPriceCopper(room, match.item);
+      const purse = this.character.inventory.coins();
+      const transaction = Coins.payout(room.npcCoins, purse, price);
+      if (transaction === null) {
+        await Typewriter.Type("\"Till's light, " + this.character.name
+          + ",\" " + name + " says. \"Buy something, or try Rose in town.\"",
+          Style.WARNING);
+        return;
+      }
+      this.character.inventory.setCoins(purse);
+      this.character.inventory.items.splice(
+        this.character.inventory.items.indexOf(match.item), 1);
+      room.npcStock.push(match.item.name);
+      room.npcOpinion = Math.min(100, room.npcOpinion + 1);
+      await Typewriter.Type("You sell the " + match.item.name + " to " + name
+        + " for " + Money.describeCopper(price) + ". "
+        + transaction.describe(name + " pays") + " Purse: "
+        + Money.describePurse(this.character.inventory) + ".", Style.CURRENCY);
+      if (this.townField != null) {
+        await this.printQuestMessages(Quests.event(this.townField,
+          this.character, "SELL", "", price));
+      }
+      NpcRegistry.updateFromRoom(room, this.character.name);
+      this.autosave();
+      return;
+    }
+    // Bare trade/browse: list finite stock and pack sell prices.
+    await Typewriter.Type(name + " opens the pack. \"Dungeon prices, "
+      + this.character.name + " -- 125% of town catalog, opinion permitting. "
+      + "I buy at half. 'buy <name or number>', 'sell <name>'.\"", Style.NPC);
+    await Typewriter.TypeInstant("Your purse: "
+      + Money.describePurse(this.character.inventory), Style.CURRENCY);
+    if (room.npcStock.length === 0) {
+      await Typewriter.TypeInstant("The pack is empty. Sold out, down here, "
+        + "of all places.", Style.WARNING);
+    }
+    room.npcStock.forEach((stockName, i) => {
+      const item = Items.byName(stockName);
+      if (item != null) {
+        void Typewriter.TypeInstant("  " + (i + 1) + ". " + item.name
+          + " -- " + Money.describeCopper(this.merchantPriceCopper(room, item))
+          + " each", Style.PRICE);
+      }
+    });
+    if (this.character.inventory.items.length !== 0) {
+      const sellable = groupItems(this.character.inventory.items).map((g) =>
+        g.label + " (" + Money.describeCopper(
+          this.merchantBuyPriceCopper(room, g.item)) + " each)");
+      await Typewriter.TypeInstant("In your pack (" + name + " buys): "
+        + sellable.join(", "), Style.ITEM);
+    }
+  }
+
   private async stealFromNpc(room: Room): Promise<Exploration.Result | null> {
     if (this.skyeHere(room) && !room.npcPresent()) {
       return this.stealFromSkye(room);
@@ -3415,9 +4155,30 @@ export class Exploration {
     }
     room.npcRobbed = true;
     room.npcOpinion = Math.max(-100, room.npcOpinion - 10);
+    // Carry-one (0.6.0): a second charm is never stolen; it
+    // stays in the pack/pocket and the steal finds other loot.
+    const stealable = (names: string[]): string[] =>
+      this.character.carriesRevive()
+        ? names.filter((n) => {
+            const it = Items.byName(n);
+            return it === null || !Gear.isRevive(it);
+          })
+        : names;
     let loot: string | null = null;
-    if (room.npcCarried.length > 0 && Rng.nextInt(100) < 50) {
-      const name = room.npcCarried.splice(Rng.nextInt(room.npcCarried.length), 1)[0];
+    if (room.npcKind === "merchant"
+        && stealable(room.npcStock).length > 0
+        && Rng.nextInt(100) < 50) {
+      const pool = stealable(room.npcStock);
+      const name = pool[Rng.nextInt(pool.length)];
+      room.npcStock.splice(room.npcStock.indexOf(name), 1);
+      this.character.inventory.items.push((Items.byName(name) as Item).copy());
+      loot = "the " + name + " from the merchant's pack";
+    } else if (stealable(room.npcCarried).length > 0
+        && Rng.nextInt(100) < 50) {
+      const pool = stealable(room.npcCarried);
+      const picked = pool[Rng.nextInt(pool.length)];
+      const name = room.npcCarried.splice(
+        room.npcCarried.indexOf(picked), 1)[0];
       this.character.inventory.items.push((Items.byName(name) as Item).copy());
       loot = "the " + name;
     } else if (!room.npcCoins.isEmpty()) {
@@ -3507,6 +4268,10 @@ export class Exploration {
         // Nothing auto-taken: gear, purse, and any wounded reward
         // land in the room loot pool, piece by piece.
         room.lootItems.push(...sheet.gearNames());
+        if (room.npcStock.length > 0) {
+          room.lootItems.push(...room.npcStock);
+          room.npcStock = [];
+        }
         if (room.npcRewardItem != null) {
           room.lootItems.push(room.npcRewardItem);
           room.npcRewardItem = null;
@@ -3922,8 +4687,16 @@ export class Exploration {
       return this.skyeCombat(room);
     }
     let loot: string | null = null;
-    if (town.skyeStock.length > 0 && Rng.nextInt(100) < 50) {
-      const name = town.skyeStock.splice(Rng.nextInt(town.skyeStock.length), 1)[0];
+    const stealableSkye = this.character.carriesRevive()
+      ? town.skyeStock.filter((n) => {
+          const it = Items.byName(n);
+          return it === null || !Gear.isRevive(it);
+        })
+      : town.skyeStock;
+    if (stealableSkye.length > 0 && Rng.nextInt(100) < 50) {
+      const picked = stealableSkye[Rng.nextInt(stealableSkye.length)];
+      const name = town.skyeStock.splice(
+        town.skyeStock.indexOf(picked), 1)[0];
       this.character.inventory.items.push((Items.byName(name) as Item).copy());
       loot = "the " + name + " off Skye's blanket";
     } else if (!town.skyeTill.isEmpty()) {
@@ -4143,6 +4916,13 @@ export class Exploration {
             });
           }
         }
+        for (const group of groupItems(this.character.inventory.items)) {
+          gearItems.push({
+            label: "Discard " + group.label,
+            detail: "drop it on this room's floor",
+            command: "discard " + group.item.name.toLowerCase(),
+          });
+        }
         for (const item of this.character.inventory.equipped()) {
           gearItems.push({
             label: "Unequip " + item.name,
@@ -4176,6 +4956,8 @@ export class Exploration {
             Style.ITEM,
           );
           this.character.recalculateAC();
+        } else if (text.startsWith("discard ") || text.startsWith("drop ")) {
+          await this.handle(CommandParser.parse(text));
         } else {
           await Typewriter.Type(
             "Try: equip shortsword, equip wooden buckler off hand, unequip dagger, back.",

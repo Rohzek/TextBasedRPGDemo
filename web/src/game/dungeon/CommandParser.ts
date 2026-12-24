@@ -65,6 +65,9 @@ export class CommandParser {
     if (verb === "buy" || text === "buyback" || text === "skye") {
       return new CommandParser.Command(CommandParser.Type.BUY, text, null);
     }
+    if (verb === "trade" || verb === "sell" || text === "browse") {
+      return new CommandParser.Command(CommandParser.Type.TRADE, text, null);
+    }
 
     if (text === "recover" || text === "arcane recovery") {
       return new CommandParser.Command(CommandParser.Type.RECOVER, "", null);
@@ -132,10 +135,12 @@ export class CommandParser {
           CommandParser.Type.USE, "chalk", null);
       case "rest":
       case "camp":
-        // Bedroll rest (tent if that's what you carry; the
-        // exploration layer picks the best carried rest gear).
+        // Bare "rest": the exploration layer picks the best
+        // unspent carried rest gear (tent and bedroll each have
+        // their own once-per-run use, 0.6.0). "rest tent" /
+        // "rest bedroll" name one explicitly.
         return new CommandParser.Command(
-          CommandParser.Type.USE, rest === "" ? "bedroll" : rest, null);
+          CommandParser.Type.USE, rest === "" ? "rest" : rest, null);
       case "throw":
       case "scatter":
         // "throw acid vial" (at the room's enemy, if any).
@@ -200,6 +205,9 @@ export class CommandParser {
         return new CommandParser.Command(CommandParser.Type.HEAL, rest, null);
       case "cast":
         return new CommandParser.Command(CommandParser.Type.CAST, rest, null);
+      case "recharge":
+        // MP class-feature recharge (0.6.0).
+        return new CommandParser.Command(CommandParser.Type.RECHARGE, rest, null);
       default:
         return new CommandParser.Command(CommandParser.Type.UNKNOWN, text, null);
     }
@@ -267,9 +275,11 @@ export namespace CommandParser {
     GIVE = "GIVE",
     HEAL = "HEAL",
     CAST = "CAST",
+    RECHARGE = "RECHARGE",
     MAP = "MAP",
     QUESTS = "QUESTS",
     BUY = "BUY",
+    TRADE = "TRADE",
     UNKNOWN = "UNKNOWN",
     EMPTY = "EMPTY",
   }

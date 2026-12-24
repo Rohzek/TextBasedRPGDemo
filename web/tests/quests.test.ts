@@ -194,7 +194,7 @@ test("v4 save migrates; v8 roundtrip preserves quest + Skye state", () => {
   const fresh = new Town();
   fresh.name = "Meadowhelm";
   const v8 = JSON.parse(fresh.toJson()) as Record<string, unknown>;
-  assert.equal(v8["version"], 9);
+  assert.equal(v8["version"], 10);
   const v4: Record<string, unknown> = { ...v8, version: 4 };
   for (const key of ["quest_board", "active_quests", "quest_completions",
     "quest_serial", "small_opinion_seen", "skye_stock", "skye_stock_from",
@@ -215,7 +215,7 @@ test("v4 save migrates; v8 roundtrip preserves quest + Skye state", () => {
   // Pre-0.5.0 town: legacy layout until the opt-in feature update.
   assert.equal(migrated.needsFeatureUpdate(), true);
   assert.equal(migrated.layout.legacy, true);
-  assert.equal(JSON.parse(migrated.toJson())["version"], 9);
+  assert.equal(JSON.parse(migrated.toJson())["version"], 10);
 
   const town = townWithPosting("skye-slay");
   const testa = character("Testa");
@@ -336,23 +336,30 @@ test("Skye generosity frees excess stock, cheapest/duplicated first", () => {
   assert.equal(town.skyeFreeCount(), 0);
 });
 
-test("buyback markup 150% with opinion tiers", () => {
+test("Skye pricing is market-aware: cheaper than new in stock, gouge unavailable", () => {
   const town = new Town();
   const potion = Items.byName("Lesser Potion of Healing")!;
   const value = Money.priceCopper(potion);
-  assert.equal(town.skyePriceCopper(potion), Math.ceil(value * 1.5 - 1e-9));
+  // Rose stocks lesser potions: Skye undercuts the replacement price.
+  assert.ok(town.stockQuantity("Lesser Potion of Healing") > 0
+    || town.marketStockQuantity("Lesser Potion of Healing") > 0);
+  const inStock = town.skyePriceCopper(potion);
+  assert.ok(inStock < value, "cheaper than new: " + inStock + " < " + value);
+  assert.equal(inStock, Math.ceil(value * 0.9 - 1e-9));
+  // Opinion still scales the market price.
   town.adjustOpinion(TownNpc.SKYE, 25);
   assert.equal(town.skyePriceCopper(potion),
-    Math.ceil(value * 1.5 * 0.95 - 1e-9));
-  town.adjustOpinion(TownNpc.SKYE, -35);
+    Math.ceil(value * 0.9 * 0.95 - 1e-9));
+  town.adjustOpinion(TownNpc.SKYE, -25);
+  // Unavailable anywhere: ordinary goods gouge at 150% of catalog.
+  town.roseStock.delete("Lesser Potion of Healing");
+  town.marketStock.delete("Lesser Potion of Healing");
+  // Day 1: duo absent, so no market quote either.
+  assert.equal(town.skyePriceCopper(potion),
+    Math.ceil(value * 1.5 - 1e-9));
+  town.adjustOpinion(TownNpc.SKYE, -10);
   assert.equal(town.skyePriceCopper(potion),
     Math.ceil(value * 1.5 * 1.10 - 1e-9));
-  town.adjustOpinion(TownNpc.SKYE, -30);
-  assert.equal(town.skyePriceCopper(potion),
-    Math.ceil(value * 1.5 * 1.25 - 1e-9));
-  town.adjustOpinion(TownNpc.SKYE, -40);
-  assert.equal(town.skyePriceCopper(potion),
-    Math.ceil(value * 1.5 * 1.50 - 1e-9));
 });
 
 test("Skye pronouns they/them; figure variant is neutral", () => {

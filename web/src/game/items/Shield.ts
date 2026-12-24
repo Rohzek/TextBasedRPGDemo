@@ -13,6 +13,22 @@ export class Shield extends Item
 		this.armorClass = ac;
 	}
 
+	/**
+	 * Effective AC bonus when equipped (0.6.0 shield tiers):
+	 * the catalog armorClass IS the effective bonus -- no hidden
+	 * halving. Bucklers are wooden +1 / leather +2 / iron +3,
+	 * each larger size +1 more (heater 2/3/4, kite 3/4/5,
+	 * greatshield 4/5/6: the top size is compressed, diminishing
+	 * returns on bulk). Ben's +N refinement is already included
+	 * in armorClass, so a +3 shield is +3 effective over plain.
+	 * Ali's elemental enchants are weapons-only; shields cannot
+	 * be enchanted.
+	 */
+	public effectiveAc(): number
+	{
+		return this.armorClass;
+	}
+
 	override copy(): Shield
 	{
 		return new Shield(this.name, this.value, this.weight, this.type, this.armorClass);

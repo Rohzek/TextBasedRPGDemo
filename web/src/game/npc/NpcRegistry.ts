@@ -127,7 +127,8 @@ export class NpcRegistry
 			let returning: NpcRegistry.Record | null = null;
 			if (random.nextInt(100) < NpcRegistry.RETURN_CHANCE_PERCENT)
 			{
-				returning = NpcRegistry.drawReturning(used, random);
+				returning = NpcRegistry.drawReturning(used, random,
+						room.npcKind === "merchant");
 			}
 			if (returning !== null)
 			{
@@ -155,7 +156,8 @@ export class NpcRegistry
 	}
 
 	/** Weighted draw of a living dungeon NPC; dead never return. */
-	public static drawReturning(excludeIds: Set<string>, random: JavaRandom): NpcRegistry.Record | null
+	public static drawReturning(excludeIds: Set<string>, random: JavaRandom,
+			merchantRoom = false): NpcRegistry.Record | null
 	{
 		const candidates: NpcRegistry.Record[] = [];
 		const weights: number[] = [];
@@ -164,6 +166,12 @@ export class NpcRegistry
 		{
 			if (!record.alive || record.origin !== "dungeon"
 				|| excludeIds.has(record.id as string))
+			{
+				continue;
+			}
+			// Merchant rooms draw only Merchant-class returners;
+			// other rooms never draw a Merchant out of trade.
+			if ((record.sheet.className === "Merchant") !== merchantRoom)
 			{
 				continue;
 			}

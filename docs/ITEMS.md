@@ -23,7 +23,7 @@ for 1d4 instead of doing nothing.
 | Meat Pie | 0.2 gp | 1d2+1 | inn staple |
 | Fresh Fish | 0.2 gp | 1d4 | caught at fountains; not stocked |
 | Hearty Stew | 0.3 gp | 1d4 | inn staple |
-| Waterskin | 0.2 gp | 1d2 | 3 charges; refill at fountains |
+| Waterskin | 0.2 gp | 1d2 | 3 charges; stays in pack at 0/3; fountains refill twice (0.6.0) |
 | Rations | 0.5 gp | 1d4 | Rose always restocks these |
 | Bottle of Cheap Wine | 1 gp | 1d3 | pre-existing item, now drinkable |
 
@@ -45,15 +45,40 @@ Rose restocks. Rose also stocks food in her shuffled shelves.
   spent flag carries down the stairs and persists in the run
   save), not consumed, resets next run. Refused at full HP so it
   is never wasted.
-- **Tent** (2 gp, tier 2): same slot, 75% of max HP.
+- **Tent** (2 gp, tier 2): 75% of max HP. Tent and bedroll are
+  **separate** once-per-run rests (0.6.0): carrying both means
+  two dungeon rests, neither consumed. Bare `rest` picks the
+  best unspent one; `rest tent` / `rest bedroll` name one.
+  Either rest passes half a day of town time and burns carried
+  light down (torch out, lantern −2 cycles).
+
+## Shields (effective AC tiers, 0.6.0)
+
+A shield's catalog AC **is** its effective bonus -- no hidden
+halving; the character sheet shows e.g. `+2 AC (leather
+shield)`. Material always matters (+1 per step) and each size
+step is +1, with greatshield bulk compressed:
+
+| Shield | Wooden | Leather | Iron |
+| --- | --- | --- | --- |
+| Buckler | +1 (2 gp) | +2 (6 gp) | +3 (12 gp) |
+| Heater | +2 (5 gp) | +3 (10 gp) | +4 (18 gp) |
+| Kite | +3 (9 gp) | +4 (16 gp) | +5 (28 gp) |
+| Greatshield | +4 (20 gp) | +5 (35 gp) | +6 (60 gp) |
+
+Ben's +1/+2/+3 refinement adds its tier to effective AC (value
+doubles per tier). Ali's elemental enchants are weapons-only --
+shields cannot be enchanted.
 
 ## Light and marking
 
-- **Torch** (0.05 gp) / **Candle** (0.02 gp): consumed to light
-  the current room (`light torch`). **Hooded Lantern** (5 gp)
-  lights a room by consuming an **Oil Flask** (0.1 gp).
-  **Tinderbox** (0.5 gp, 5 charges) lights a room per charge.
-  The Light spell also sets the flag.
+- Light progression (0.6.0, docs/V060.md): **Candle**
+  (0.02 gp) is placed light — lit forever in its room, never
+  travels. **Torch** (0.05 gp) is carried light for 1–2
+  room-cycles. **Hooded Lantern** (5 gp) on one **Oil Flask**
+  (0.1 gp) is carried light for 3–5 cycles. **Tinderbox**
+  (0.5 gp, 5 charges) and the Light spell place permanent
+  room light.
 - Lit rooms (`room.lit`, persisted in the run save) get a more
   detailed description, +15% hidden-loot search chance, and
   +10% mimic-spotting.
@@ -87,9 +112,18 @@ Rose restocks. Rose also stocks food in her shuffled shelves.
 
 ## Combat consumables
 
-`throw <item>` in combat, or from exploration to open with it;
-`use <item>` on a live enemy does the same. Thrown vials roll
-d20 + Dex + proficiency vs AC; a miss wastes the item.
+`throw <item>` in combat costs the turn. From exploration with
+a live enemy in the room it is **one free throw before combat
+starts** (resolves before initiative, spends no turn; UI row
+"Throw … (free)"); `use <item>` on a live enemy does the same.
+Thrown vials roll d20 + Dex + proficiency vs AC; a miss wastes
+the item.
+
+- **Second-Chance Charm** (100 gp catalog): the only revive
+  item, carry one. At 0 HP it breaks and revives you in place
+  at 25% max HP. Sources only: Mousey's 100 gp donation (once
+  per character) and Skye's expensive restock. Rose never
+  stocks, sells, or buys it; it never drops as loot.
 
 - **Holy Water** (8 gp, tier 2): 2d6 vs undead (skeleton, zombie,
   ghost, vampire, wight, undead by name), else 1d4 splash. Also:
@@ -137,23 +171,27 @@ a deliberate, documented default.
 
 ## Rose's restock and the inn menu
 
-- Counters persist in the town save (v7): completed runs and
-  genuinely new characters since the last restock. A death counts
-  as a completed run; the first-ever character counts as the
-  first new face.
-- When either counter reaches **2**, both reset and Rose turns
-  her shelves over: **all** old stock is cleared — including
-  anything sold to her — and replaced with all-new finite stock
-  shuffled from the tier-unlocked pool (potions, weapons, armor,
-  shields, and all gear/food/consumables at or below her shipment
-  tier). Healing potions (5–10, tier-appropriate), Rations (4–8),
-  and Torches (3–6) are always stocked; plus 11 + 2×tier other
+- Restock is by **in-game days** (0.6.0): every **2–4 days** on
+  the town clock Rose turns her shelves over — sleeping, resting,
+  delving, and dying all pass the time that fires it
+  (`Town.onTimeAdvanced`). Runs and new characters no longer
+  trigger it. The schedule persists in the town save (v10).
+- Turnover clears **all** old stock — including anything sold
+  to her that has not rotated out — and replaces it with all-new
+  finite stock shuffled from the tier-unlocked pool (potions,
+  weapons, armor, shields, and gear/food/consumables at or
+  below her shipment tier; never the Second-Chance Charm).
+  Healing potions (5–10, tier-appropriate), Rations (4–8), and
+  Torches (3–6) are always stocked; plus 11 + 2×tier other
   distinct listings. Her till is preserved. Boss-tier shipments
   still unlock tiers and add their one-time stock on top.
-- Erika's inn menu refreshes at the same moment.
-- The turnover is announced on return to town / next arrival and
-  in Rose's dialogue; if Rose is dead her shop is not resurrected
-  (counters still reset, inn menu still refreshes).
+- Items players sold Rose may **rotate out** before the
+  turnover (1-in-8 per phase step of town time; her till gains
+  the listed price).
+- Erika's inn menu refreshes at the same moment. The turnover
+  is announced on return to town / next arrival and in Rose's
+  dialogue; if Rose is dead her shop is not resurrected (the
+  schedule keeps its cadence, inn menu still refreshes).
 - Loot pools mirror the tiers: floor-tier chest/hidden loot and
   a 30% enemy gear drop (tier 1–2 non-weapons) include the new
   items, so gear is findable as well as buyable.

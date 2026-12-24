@@ -52,7 +52,7 @@ export class DungeonDialogue {
 	];
 
 	private static readonly KINDS: string[] = [
-		"prisoner", "pilgrim", "ghost", "rival", "wounded", "default",
+		"prisoner", "pilgrim", "ghost", "rival", "wounded", "default", "merchant",
 	];
 	private static readonly GREET: string[][] = [
   [
@@ -84,6 +84,11 @@ export class DungeonDialogue {
     "{name}. I'm {npc}, {race} {class}. The dark makes neighbors of strangers.",
     "Well met, {name}, insofar as down here allows. {npc}, at your service and my own.",
     "You look like a person with an exit plan, {name}. I'm {npc}. Share the optimism."
+  ],
+  [
+    "Trade, {name}? I'm {npc}, {race} {class} -- pack open, prices honest-ish, potions cold. 'trade' to browse.",
+    "{name}. {npc}. I sell to delvers because the boss never tips. Buy, sell, or talk; all three are commerce.",
+    "Down here everything has a price, {name}. Mine are merely written down. I'm {npc}; 'trade' when ready."
   ]
 ];
 	private static readonly RETURNING: string[][] = [
@@ -292,6 +297,33 @@ export class DungeonDialogue {
       "I'm {trait}, {name}, and I {value}. The dark hasn't edited that yet.",
       "Level {level} {class}, {weapon} in hand. Biography enough for down here."
     ]
+  ],
+  [
+    [
+      "Why down here, {name}? Delvers carry gold and need potions. I am the meeting point, with a pack.",
+      "The dungeon is a market with teeth. I price the teeth in, {name}.",
+      "I followed the money, {name}. It led downstairs and started bleeding. So: potions."
+    ],
+    [
+      "Seen: bosses hoard, chests bite, and nobody packs enough torches. {hint}",
+      "I've seen delvers sell their last potion and buy it back at my markup. Plan better, {name}.",
+      "Dead ends hide loot, {name}. Also me, occasionally. Both are worth the walk."
+    ],
+    [
+      "Home is {home}, {name}. I send coin back and keep the road. It balances, mostly.",
+      "{home} has a shop with a roof. I chose this. The ledger and I have discussed it.",
+      "I think about {home} when business is slow. Then someone bleeds nearby and business resumes."
+    ],
+    [
+      "Warning, {name}: my prices rise when you are rude and fall when you are kind. Opinion is currency. {hint}",
+      "Never sell your last light source, {name}. I will buy it. That is not the same as advice.",
+      "Boss is the exit, {name}. Stock up before, not during. I cannot follow you in. Well. I choose not to."
+    ],
+    [
+      "{npc}, {race} {class}, {alignment}. {trait}. {habit}. The pack is the biography.",
+      "I'm {trait}, {name}, and I {value}. Merchant is a life, not a class you pick -- remember that in town.",
+      "Level {level} {class}, {weapon} for disagreements. Mostly I disagree about prices."
+    ]
   ]
 ];
 	private static readonly MEMORY: string[][] = [
@@ -388,6 +420,10 @@ export class DungeonDialogue {
   [
     "Go carefully, {name}. The dark is listening.",
     "Mind the stairs, {name}. Come back up them."
+  ],
+  [
+    "Spend well, {name}. Come back rich or come back bleeding -- I stock for both.",
+    "Good trading, {name}. Mind the boss; he never pays his tab."
   ]
 ];
 
@@ -396,7 +432,7 @@ export class DungeonDialogue {
 
 	private static kindIndex(kind: string): number {
 		const index = DungeonDialogue.KINDS.indexOf(kind);
-		return index < 0 ? DungeonDialogue.KINDS.length - 1 : index;
+		return index < 0 ? DungeonDialogue.KINDS.indexOf("default") : index;
 	}
 
 	static topicLabel(topic: Topic, npcName: string): string {

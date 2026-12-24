@@ -6,6 +6,8 @@ import { Examine } from "../Examine.js";
 import { Enemies } from "../enemies/Enemies.js";
 import type { Enemy } from "../enemies/Enemy.js";
 import { EnemyFactory } from "../enemies/EnemyFactory.js";
+import { DroppedItems } from "../items/DroppedItems.js";
+import type { DroppedItem } from "../items/DroppedItems.js";
 import { Gear } from "../items/Gear.js";
 import type { Item } from "../items/Item.js";
 import { Items } from "../items/Items.js";
@@ -75,6 +77,12 @@ export namespace Woods {
     /** Visible dropped item (the dropped weapon), or null. */
     lootItem: string | null;
     lootItemTaken: boolean;
+    /**
+     * Items discarded here (0.6.0), charges intact. Within a
+     * visit they lie on this tile; across visits Town re-seeds
+     * them (the woods rearrange) for at least a full day cycle.
+     */
+    droppedItems: DroppedItem[];
     /** Huntable animal id present (Hunt.ANIMALS), or null. */
     animalId: string | null;
     /** This tile holds the puzzle chest. */
@@ -423,7 +431,7 @@ export namespace Woods {
           discovered: false, searched: false,
           forageItem: null, forageTaken: false,
           lootCoins: null, lootCoinsTaken: false,
-          lootItem: null, lootItemTaken: false,
+          lootItem: null, lootItemTaken: false, droppedItems: [],
           animalId: null, puzzle: false,
           impassable: false, blocker: null,
           waterDepth: 0, fishStock: 0,
@@ -837,12 +845,36 @@ export namespace Woods {
     return depth + " (fish)";
   }
 
+  /**
+   * Re-seed persisted woods discards into a fresh layout: each
+   * lands on a passable tile of the kind it was left on (first
+   * match), or the entry tile when the rearranged woods has no
+   * such tile. The record itself is shared with Town storage,
+   * so taking it here must also remove it there (Game does).
+   */
+  export function seedDropped(state: WoodsState,
+    entries: { dropped: DroppedItem; tileKind: string }[]): void {
+    for (const entry of entries) {
+      const tile = state.tiles.find((t) => !t.impassable
+        && t.kind === entry.tileKind)
+        ?? state.tiles[state.entryTileId];
+      if (!tile.droppedItems.includes(entry.dropped)) {
+        tile.droppedItems.push(entry.dropped);
+      }
+    }
+  }
+
   export function describeTile(state: WoodsState,
     tile = currentTile(state), character?: Character): string {
     const lines = [tile.name, tile.description];
     if (tile.forageItem != null && !tile.forageTaken) {
       lines.push("Foraging here: " + tile.forageItem.toLowerCase()
         + ", ripe for the taking. (forage)");
+    }
+    for (const dropped of tile.droppedItems) {
+      lines.push("On the ground here: " + DroppedItems.label(dropped)
+        + (dropped.source !== "" ? " (left by " + dropped.source + ")" : "")
+        + ". (take " + dropped.name.toLowerCase() + ")");
     }
     if (tile.lootItem != null && !tile.lootItemTaken) {
       lines.push("Half-buried in the leaf litter: a "
@@ -910,6 +942,9 @@ export namespace Woods {
     }
     if (tile.lootItem != null && !tile.lootItemTaken) {
       list.push("take " + tile.lootItem.toLowerCase());
+    }
+    for (const dropped of tile.droppedItems) {
+      list.push("take " + dropped.name.toLowerCase());
     }
     const animal = Hunt.animalById(tile.animalId);
     if (animal != null) {
@@ -1766,6 +1801,7 @@ export namespace Woods {
         loot_coins: coinsToArray(t.lootCoins),
         loot_coins_taken: t.lootCoinsTaken,
         loot_item: t.lootItem, loot_item_taken: t.lootItemTaken,
+        dropped_items: t.droppedItems.map((d) => DroppedItems.toJson(d)),
         animal_id: t.animalId, puzzle: t.puzzle,
         impassable: t.impassable, blocker: t.blocker,
         water_depth: t.waterDepth, fish_stock: t.fishStock,
@@ -1824,6 +1860,8 @@ export namespace Woods {
         lootCoinsTaken: bool(t["loot_coins_taken"]),
         lootItem: strOrNull(t["loot_item"]),
         lootItemTaken: bool(t["loot_item_taken"]),
+        // 0.6.0 floor items; absent in older blobs.
+        droppedItems: DroppedItems.listFromJson(t["dropped_items"]),
         animalId: Hunt.animalById(strOrNull(t["animal_id"]))?.id ?? null,
         puzzle: bool(t["puzzle"]),
         // Newer fields default for old blobs: passable, dry.

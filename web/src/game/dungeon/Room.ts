@@ -1,4 +1,5 @@
 import { Coins } from "../character/Coins.js";
+import type { DroppedItem } from "../items/DroppedItems.js";
 import { NpcRegistry } from "../npc/NpcRegistry.js";
 import { NpcSheet } from "../npc/NpcSheet.js";
 import { Direction } from "./Direction.js";
@@ -80,6 +81,8 @@ export class Room {
   npcArmor: string[] = [];
   npcShield: string | null = null;
   npcCarried: string[] = [];
+  /** Dungeon merchant trade stock (npcKind "merchant"), finite. */
+  npcStock: string[] = [];
   npcCoins: Coins = new Coins();
   npcOpinion = 0;
   npcStealDc = 12;
@@ -141,6 +144,28 @@ export class Room {
   lit = true;
   /** Player brought light here: search/mimic bonuses apply. */
   illuminated = false;
+  /**
+   * Permanent placed light stuck in this room ("candle",
+   * "tinderbox", "spell"): a lit candle stays lit forever but
+   * never leaves the room it was placed in. Null = none.
+   * Persisted in the .run save; absent in older saves.
+   */
+  placedLight: string | null = null;
+  /**
+   * This room is lit only by the player's carried torch/lantern
+   * right now: leaving (or the light expiring) lets a dark room
+   * go dark again. Persisted so a resumed run matches.
+   */
+  carriedLit = false;
+  /** Waterskin refills taken from this room's fountain (max 2). */
+  fountainRefills = 0;
+  /**
+   * Items discarded here (0.6.0): on the floor, takeable, with
+   * charges intact. Persist for the run in the .run save; when
+   * the run ends or descends, Skye gathers the valuable ones
+   * (see Town.gatherDungeonDiscards).
+   */
+  droppedItems: DroppedItem[] = [];
 
   /** Dark and not yet lit: only terse description is shown. */
   darkUnlit(): boolean {
@@ -244,6 +269,9 @@ export class Room {
         break;
       case "rival":
         descriptor = "a rival adventurer";
+        break;
+      case "merchant":
+        descriptor = "a dungeon merchant";
         break;
       default:
         descriptor = "an adventurer";

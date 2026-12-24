@@ -79,6 +79,14 @@ export class Load
 			// Older saves predate dungeon floors; absent means never entered.
 			character.deepestFloor = has(json, "deepest_floor") ? getInt(json, "deepest_floor") : 0;
 			character.bossesBeaten = has(json, "bosses_beaten") ? getInt(json, "bosses_beaten") : 0;
+			// Deepest cleared floor (starting-floor choice). Older
+			// saves migrate conservatively: reaching floor N+1
+			// proves floor N was cleared; a boss beaten without
+			// descending proves floor 1. Never guess deeper.
+			character.deepestClearedFloor = has(json, "deepest_cleared_floor")
+				? Math.max(0, getInt(json, "deepest_cleared_floor"))
+				: character.deepestFloor > 1 ? character.deepestFloor - 1
+					: character.bossesBeaten > 0 ? 1 : 0;
 			// Inn room access is per character; old saves never paid.
 			character.innRoomAccess = has(json, "inn_room_access")
 				&& asBoolean(json["inn_room_access"]);
@@ -151,6 +159,8 @@ export class Load
 				&& asBoolean(json["poison_guard"]);
 			character.poisonedWeapon = has(json, "poisoned_weapon")
 				&& asBoolean(json["poisoned_weapon"]);
+			character.mouseyCharmClaimed = has(json, "mousey_charm_claimed")
+				&& asBoolean(json["mousey_charm_claimed"]);
 			const cookingState = Cooking.deserialize({ known_recipes: json["known_recipes"], dish_buff: json["dish_buff"] });
 			character.knownRecipes = cookingState.knownRecipes;
 			character.dishBuff = cookingState.buff;

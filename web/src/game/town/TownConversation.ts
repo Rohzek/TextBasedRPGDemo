@@ -631,7 +631,7 @@ export class TownConversation {
       "Elior counts the vault nightly and worries in exact figures. Mousey waters herbs like patients. Ali lectures scrolls. Lamp sings to the well. {town}, {name}.",
       "Someone leaves flowers at the graveyard for every new stone. I won't say who. Some kindnesses keep their privacy.",
       "The alley cat has three names and four feeders. It runs this town more honestly than most councils.",
-      "Market day isn't today, again. The stalls stay shuttered and people browse anyway. Hope has habits.",
+      "Lawrence and Holo come every couple of days, and Rose and Ben complain every single time. Hope has habits.",
       "Mousey sets bandages in a neat row, hopeful and realistic. I set out cups the same way."
     ],
     [
@@ -1871,7 +1871,7 @@ export class TownConversation {
 		["We keep the memorials, {name}. {memorial} is in the register and the graveyard both. Moving town never leaves a stone behind."],
 		["{deaths} deaths in the register, {name}. I read the names at council. It keeps us honest."],
 		["Bosses beaten: the town's best is {townBosses}, {name}. Rose and Ali stock better for it. Civic pride, with shelves."],
-		["Shipments delivered, shelves turned over -- the town provides, {name}. Rose restocks every couple of runs."],
+		["Shipments delivered, shelves turned over -- the town provides, {name}. Rose restocks every few days now -- caravans, not corpses."],
 		["Lamp has been given {lampGifts} coins over the years, {name}. The town keeps him; he keeps our songs."],
 		["My opinion of you stands at {opinionLabel}, {name}. It is recorded, and it moves with the town."],
 		["{deadNpc} is gone, {name}. The register has a black border on that page. Services end; memory does not."],
@@ -1996,6 +1996,9 @@ export class TownConversation {
 		["Skye recovers what the dead carried and sells it back, {name}, names spelled right. Half of it crosses my anvil. They do the stairs so the rest of us do not have to."],
 		["Mayor Liefling sells the house plot, arranges upgrades, and can move the whole town free under the same name, {name}. My forge landed somewhere new once. He remembers everyone."],
 		["Me? Ben. Forge, rack, cat. Ask about the refining if you want the sermon, {name}."],
+		["Wickhin re-threads lives for a couple of gold, {name}, health untouched. They/them. Sends me customers whose new class needs iron. I send them customers whose gear is fine and whose road is not. Fair trade."],
+		["Lawrence? Cheap goods a tier above Rose's shelves, quoting Lumione and Limar, undercutting honest iron at seventy percent, {name}. I complain every market day because it is true. Holo decides the price; he just talks."],
+		["Holo keeps their books in Trenni and Trie and the last word on price, {name}. She/her. Rose complains, I complain louder, and the town buys cheap. Lugnut remains neutral. Traitor."],
 	];
 	/** What each other NPC says about Ben, by speaker ordinal. */
 	private static readonly ABOUT_BEN: string[] = [
@@ -2010,6 +2013,614 @@ export class TownConversation {
 	/** The mayor on Ben (his ordinal has no ABOUT_BEN row). */
 	private static readonly MAYOR_ABOUT_BEN =
 		"Ben the Blacksmith? A resident in excellent standing, {name}. Iron always in stock, metal bought back fair, refining to +3 -- and Lugnut, who supervises the forge and, by extension, the town.";
+
+	// Wickhin / Lawrence / Holo (0.6.0): compact tables, same shapes.
+	private static readonly COMPACT: Record<string, {
+		greet: string[][]; react: string[][]; topic: string[][];
+		deeper: string[][]; tone: string[][]; goodbye: string[][];
+		events: string[][]; cond: string[][];
+		others: Record<string, string>;
+	}> = {
+		Wickhin: {
+		"greet": [
+				[
+						"{name}, is it? Wickhin, they/them. I re-thread lives here: new class, shuffled gifts, same person. Your health stays exactly as it is -- that is the intention, stated before any coin moves."
+				],
+				[
+						"{name}. New face, old walk -- {lastDeath} stood there too. If the road does not fit, I can re-cut it. Health untouched, always."
+				],
+				[
+						"{name}. Back again. Still yourself, I see. Want to stay that way, or shall we look at the other banners?"
+				],
+				[
+						"{name}, again. The mirrors know you now. That is either comfort or a warning, depending on the day."
+				],
+				[
+						"{name}! Favorite coat to re-cut. Come in; the banners are all hung at the same height, as they should be."
+				],
+				[
+						"{name}. The fee is a little higher for you just now. The coat remembers the hands, and so do I."
+				],
+				[
+						"{name}. Retrain or leave; hands where I can see them. The needle is small and my opinions are not."
+				],
+				[
+						"{name}. One wrong move and your next class is cautionary tale. Speak, then go."
+				]
+		],
+		"react": [
+				[
+						"A fallen paladin, {name}. I could re-thread the oath into another road entirely. Or not. The choice, and the health, stay yours."
+				],
+				[
+						"You are hurt, {name}. Mousey first. I change classes, not wounds -- your health stays exactly as it is here, hurt included."
+				],
+				[
+						"That gear, {name}, and that class. Sometimes the road is fine and the coat is wrong. Sometimes it is the other way. We can look."
+				],
+				[
+						"Fine equipment, {name}. If the class ever chafes, the banners are here. A couple of gold and a new shape."
+				],
+				[
+						"Seasoned, {name}. Deep floors, deep levels -- and still, a new road is a couple of gold away. Level and XP come with you."
+				],
+				[
+						"New to delving, {name}? Then hear it plainly: if your class feels wrong, it is not a life sentence. A couple of gold, health untouched."
+				],
+				[
+						"Kin in the craft, {name}. Wizards re-thread the world; I just do it one person at a time."
+				],
+				[
+						"Tiefling to tiefling, {name}: the horns are not the story. The road you choose is."
+				],
+				[
+						"The town watches you carefully, {name}. I watch the seams. Give us both reasons to relax."
+				]
+		],
+		"topic": [
+				[
+						"Wickhin, retrainer of {town}, they/them. Twelve banners, one needle, and a ledger of lives re-threaded -- never replaced. There is a difference and I keep it."
+				,
+						"I was a wizard who kept mending other people's coats, {name}. One day the mending became the trade. The magic helps; the listening helps more.",
+						"They/them, tiefling, tailor of roads. If a pronoun or a class does not fit, we change the fit -- never the person wearing it, {name}.",
+						"My ledger records every change and no reasons. Reasons are private, {name}. The banners are public enough.",
+						"People ask if I miss delving. I delve in other people's turning points now, {name}. Quieter, mostly. Better lit.",
+						"I keep twelve banners and no favorites. A road is not better for being mine, {name}; it is better for fitting you."
+				],
+				[
+						"Services, {name}: class change or ability shuffle, a couple of gold each. Level, XP, items, and money stay yours; health stays EXACTLY as it is, current and maximum. That is the intention, every time.",
+						"A shuffle deals your same six ability scores to new homes -- nothing rerolled from nothing, nothing lost. No refunds on fate. A class change keeps alignment and god, and if the new road casts and your mana is low, mana rerolls fuller.",
+						"Merchant is not on my banners, {name}. That is a life, not a class -- ask Lawrence and Holo, who live it every market day."
+				,
+						"A couple of gold, {name}: class changed or abilities shuffled. Level, XP, gear, and purse stay. Health stays exactly as it is -- I do not heal, harm, or recalculate it. That is the intention.",
+						"Shuffle means the same six scores dealt to new homes, {name}. Nothing rerolled from nothing, nothing lost. Fate, rearranged, for a couple of gold.",
+						"If the new class casts and your mana is low, it rerolls with the road, {name}. Wounds do not. See Mousey for wounds; see me for shape.",
+						"Gear the new class cannot use goes back in your pack, {name}, with a note. I re-thread lives, not inventories.",
+						"Merchant is refused, {name}. That is a life, not a class -- ask Lawrence, who will charge you for the answer in foreign coin."
+				],
+				[
+						"Gossip, {name}? Rose counts stock, Ben counts hammer blows, Lawrence counts in Lumione, and I count seams. That is the town, complete.",
+						"Lawrence and Holo arrive every couple of days with cheap goods and foreign coin talk. Rose complains, Ben complains louder, and both send me their customers anyway."
+				,
+						"Rose thinks I steal her customers' identities, {name}. I steal nothing; people arrive already wanting a different coat.",
+						"Ben refines steel, I refine direction. He respects it the way mountains respect weather, {name}: silently, from a distance.",
+						"Lawrence tried to sell me a banner in Lumione once, {name}. Holo stopped him. She keeps their books and his conscience.",
+						"Mousey sends me the ones healing cannot fix, {name}. Not wounds -- callings. We have an understanding and excellent tea.",
+						"The mayor remembers everyone, {name}. I remember who they decided to become. Between us, nobody here is only one thing."
+				],
+				[
+						"The dungeon eats gear and people, {name}, in that order on good days. Whatever class you take down, take health you have actually kept. Mine is not a healing shop."
+				,
+						"The dungeon sorts people by what they can survive, {name}. Come back and we will sort by what you want to be.",
+						"Bosses do not care what class you are, {name}. They care that you are standing. Keep health sacred; I keep it untouched.",
+						"If a delve teaches you the road is wrong, that is data, not failure, {name}. Bring it here for a couple of gold.",
+						"Potions first, pride later, {name}. A new class will not refill your health -- by design. Mine, specifically.",
+						"Dead ends hide loot and lessons, {name}. The lessons are the ones that follow you home and ask for a new banner."
+				]
+		],
+		"deeper": [
+				[
+						"Deeper, {name}? Every banner hangs at the same height because no road is the real one. I have re-threaded paladins into rogues and rogues into paladins. Both wept. Both were right."
+				],
+				[
+						"The fee is a couple of gold because it should be a choice, not a fortune, {name}. Opinion moves it a little. Fate, in the shuffle, moves the rest."
+				],
+				[
+						"Gossip: Rose thinks I steal her customers. I send her everyone whose new class needs new gear. She has not thanked me. The ledger notes it."
+				],
+				[
+						"The dungeon does not care what class you are, {name}, only whether you come back up. Pick the road you will actually walk."
+				],
+				[
+						"About the others: ask by name. I have re-cut half their coats in my head. Their health, like yours, was never mine to touch."
+				],
+				[
+						"Events go in the ledger: deaths, bosses, new faces with old walks. I keep the shape of the town so nobody carries it alone."
+				]
+		],
+		"tone": [
+				[
+						"Kindly said, {name}. The needle notes it."
+				],
+				[
+						"Rude, {name}. The banners have heard worse. My fee files it under alterations."
+				],
+				[
+						"Noted, {name}. Brief as a chalk mark. Good."
+				]
+		],
+		"goodbye": [
+				[
+						"Goodbye, {name}. Same person, whatever road. Health exactly as it is -- go keep it that way."
+				],
+				[
+						"Until next time, {name}. Favorite coat. The warm mirror is yours."
+				],
+				[
+						"Go on, then, {name}. The banners will be here. Try to be here too."
+				]
+		],
+		"events": [
+				[
+						"We keep the memorials, {name}. {memorial} is in the graveyard and in my ledger both. Some roads end downstairs."
+				],
+				[
+						"{deaths} deaths, {name}. I count the coats never claimed. It keeps the needle honest."
+				],
+				[
+						"Bosses beaten: the town's best is {townBosses}, {name}. Better stock, better spells -- and still a couple of gold to change roads."
+				],
+				[
+						"Caravans come, shelves turn over, Lawrence and Holo argue in four currencies. The town provides, {name}."
+				],
+				[
+						"Lamp has been given {lampGifts} coins over the years, {name}. He was a bard, is a bard. Some coats fit forever."
+				],
+				[
+						"My opinion of you stands at {opinionLabel}, {name}. It moves the fee a little, same as everyone's prices."
+				],
+				[
+						"{deadNpc} is gone, {name}. The town is smaller for it. Services end; memory does not."
+				],
+				[
+						"Quiet times, {name}. Banners still, mirrors kind, dungeon waiting. A retrainer could ask for no better report."
+				]
+		],
+		"cond": [
+				[
+						"No bosses yet, {name}. The deep floors wait. Pick the road you will walk down there."
+				],
+				[
+						"You are hurt, {name}. Mousey, then rest. I will not touch your health -- that is the whole intention."
+				],
+				[
+						"No healing potions, {name}? Rose stocks them; the duo undercuts her on market days. Not dying is your department."
+				],
+				[
+						"That gear, {name}, in that class. One of them is wrong. I can fix exactly one of those."
+				],
+				[
+						"Seasoned, {name}. The deep floors know your name. Make sure your road still fits the person carrying it."
+				]
+		],
+		"others": {
+				"Rose": "Rose? Finite shelves, exact memory. She thinks retraining steals customers, {name}; I send her everyone whose new class needs gear. We compete politely.",
+				"Elior": "Elior counts coin exactly, {name}. He has audited my fee twice. A couple of gold, both times. He approves, in his way.",
+				"Erika": "Erika keeps the inn and an oath, {name}. Paladin first. If anyone's road fits them perfectly, it is hers.",
+				"Ali": "Ali sells spells and now sets weapons alight with elements, {name}. Magic past +3 is her department. We stay out of each other's smoke.",
+				"Mousey": "Mousey patches people up, {name}. She touches health; I never do. Between us, a person can be mended and re-threaded. Order matters.",
+				"Lamp": "Lamp was a bard and is a bard, {name}. Some people need a new road. Lamp needs a coin and a listener. True things, both.",
+				"Skye": "Skye recovers what the dead carried, {name}, names spelled right. They do the stairs so the rest of us do not have to.",
+				"Liefling": "Mayor Liefling can move the whole town free under the same name, {name}. My shop landed somewhere new once. The banners did not move an inch relative to each other. I checked.",
+				"Ben": "Ben refines steel to +3, {name}, and Lugnut supervises. He complains about Lawrence and Holo's prices the way I complain about nothing. Out loud, and often.",
+				"Lawrence": "Lawrence quotes in Lumione and Limar and undercuts Rose for sport, {name}. He/him, all patter. Holo decides the actual price.",
+				"Holo": "Holo keeps the duo's books in Trenni and Trie, {name}. She/her, last word on every price. Rose and Ben complain; she smiles and counts.",
+				"Wickhin": "Me? Wickhin, they/them. Banners, needle, ledger. Ask about retraining if you want the sermon, {name}."
+		}
+},
+		Lawrence: {
+		"greet": [
+				[
+						"{name}! Lawrence, he/him. Cheap goods, finer than Rose's shelves this week, quoted in Lumione and Limar. Holo keeps the books; I keep the patter."
+				],
+				[
+						"{name}. New face! {lastDeath} owed the road money, probably. You, I sell to cheap. Market day rules."
+				],
+				[
+						"{name}. Back again! The stalls missed you. Rose did not, but that is her whole personality now."
+				],
+				[
+						"{name}, again. Practically a local. Locals get the good prices and the better stories."
+				],
+				[
+						"{name}! Favorite customer. Holo, write that down. In Trie, so it is official."
+				],
+				[
+						"{name}. For you, the Lumione rate got worse. Funny how markets move after certain incidents."
+				],
+				[
+						"{name}. Buy, sell, or move along. Hands visible; Holo counts in four currencies."
+				],
+				[
+						"{name}. One wrong move and Holo closes the book on you. Speak, then shop."
+				]
+		],
+		"react": [
+				[
+						"A fallen paladin, {name}. We sell to everyone. The road does not judge; it just charges."
+				],
+				[
+						"You are hurt, {name}. Mousey first, market after. Bleeding on the goods is bad for business."
+				],
+				[
+						"That gear, {name}. We have better, cheaper, today only -- well, every couple of days only."
+				],
+				[
+						"Fine equipment, {name}. Someone sold you that properly. Was it us? It should have been us."
+				],
+				[
+						"Seasoned delver, {name}. Deep floors need deep stock. Ours runs a tier above Rose's. Ask her. She loves that."
+				],
+				[
+						"New to delving, {name}? Buy cheap, sell dear, come back up. Dead customers are terrible for repeat business."
+				],
+				[
+						"A fellow talker, {name}. Merchant is a life, not a class -- but you have the gift. Holo, note the gift."
+				],
+				[
+						"Kin, of a sort, {name}. Humans built these stalls. Well. This human did. Holo supervised."
+				],
+				[
+						"The town watches you carefully, {name}. We watch the till. Give us both reasons to relax."
+				]
+		],
+		"topic": [
+				[
+						"Lawrence, market trader, he/him. Half of a duo: I talk, Holo decides. We arrive every couple of days with goods Rose cannot match and prices Ben will not forgive."
+				,
+						"Lawrence, he/him, market trader. I talk, Holo decides, the road provides. Every couple of days we open the stalls, {name}.",
+						"I have sold in four currencies and been cheated in six, {name}. Lumione, Limar, Trenni, Trie -- I quote them all and take local coin.",
+						"Holo keeps the books, {name}. I keep the patter. Between us the duo has never once agreed on which is harder.",
+						"Merchant is a life, {name}, not a class Wickhin can hand you. I was apprenticed to a cart and graduated to a stall.",
+						"Rose calls me a peddler like it is an insult, {name}. Peddlers arrive. That is the whole advantage, and it is enough."
+				],
+				[
+						"Services, {name}: cheap goods every couple of days, including stock a tier above Rose's shelves, at seventy percent of catalog. I quote in Lumione and Limar; Holo counts in Trenni and Trie; your coin settles it.",
+						"We buy pack goods too, fair fraction, no board work. Quest items have paperwork and we do not touch paperwork."
+				,
+						"Cheap goods, higher tier than Rose's shelves, every couple of days, {name}. Finite stock -- the road deals, then the road leaves.",
+						"Prices in local coin, quoted in Lumione or Limar for flavor, {name}. Holo does the arithmetic; I do the smiling.",
+						"We buy pack goods too, {name}, at the standard fraction. Board work refused -- paperwork, you understand.",
+						"Sell to Holo for the opinion, buy from me for the stories, {name}. The till is shared; the credit is negotiable.",
+						"If the stalls are shuttered, try tomorrow, {name}. Every couple of days means exactly that, give or take a caravan."
+				],
+				[
+						"Gossip, {name}? Rose complains, Ben complains louder, and the town buys cheap. That is not a scandal, that is a market.",
+						"Wickhin sends us everyone whose new class needs gear. Rose sends us everyone whose purse is light. Neither admits it."
+				,
+						"Rose complains we undercut her, {name}. She is right, and her shelves are still there when we leave. Both things can be true.",
+						"Ben says our iron snaps. Our iron has never met Ben, {name}, but it has heard the rumors and stands straighter.",
+						"Wickhin could re-thread me into a wizard, {name}. Holo says the hat would not fit the ledger. She is probably right.",
+						"Skye prices against us now, {name}. Market-aware, they call it. Flattering. Expensive for somebody, but flattering.",
+						"The mayor lets us pitch the stalls because the town likes cheap potions, {name}. Democracy, with crates."
+				],
+				[
+						"The dungeon gives up gear, {name}, and we buy what survives. Go down cheap, come up rich, sell to us. That is the whole road."
+				,
+						"Delvers sell us the strangest things, {name}. We resell most of it two towns over. The dungeon is a supply chain with teeth.",
+						"Buy the potion before the boss, {name}, not after. After is Skye's department and Skye charges for the lesson.",
+						"Higher-tier goods on our stalls are not a promise the dungeon is safe, {name}. They are a promise it is profitable.",
+						"If you meet a merchant down there, {name}, be polite. Cousins of the road, all of us. Their markup has a reason: stairs.",
+						"Dead ends, boss, exit -- in that order, {name}. And a torch. Always a torch. We sell torches."
+				]
+		],
+		"deeper": [
+				[
+						"Deeper, {name}? The road provides what the town cannot: stock a tier up, prices a step down, and stories in four currencies."
+				],
+				[
+						"Our prices are seventy percent of catalog because our overhead is a cart and our rent is gossip, {name}."
+				],
+				[
+						"Gossip: Rose's shutters rattle when we open. Ben's hammer stops. Then both of them send us customers. The town runs on it."
+				],
+				[
+						"The dungeon gives up gear, {name}, and we buy it fair. Bring us what survives; Holo counts, I compliment your taste."
+				],
+				[
+						"About the others: ask by name. I have a price opinion on every one of them. Holo has the actual opinion."
+				],
+				[
+						"Events: deaths, bosses, caravans. We hear it all at the stalls, {name}, usually before the mayor does."
+				]
+		],
+		"tone": [
+				[
+						"Kindly said, {name}. Holo, write that down. In Limar."
+				],
+				[
+						"Rude, {name}. The stalls have heard worse. Prices file it under weather."
+				],
+				[
+						"Noted, {name}. Brief. Holo approves of brief."
+				]
+		],
+		"goodbye": [
+				[
+						"Goodbye, {name}. Tell Rose about our prices. She loves hearing it."
+				],
+				[
+						"Until next market day, {name}. Favorite customer. Holo has it in the book."
+				],
+				[
+						"Go on, then, {name}. The stalls will be back in a couple of days. Be here too."
+				]
+		],
+		"events": [
+				[
+						"We keep no memorials, {name}, but we hear the names. {memorial} is in the graveyard and in the market talk both."
+				],
+				[
+						"{deaths} deaths, {name}. The road counts differently, but it counts."
+				],
+				[
+						"Bosses beaten: town's best is {townBosses}, {name}. Rose stocks better for it. We stock better than that."
+				],
+				[
+						"Caravans, restocks, market days -- the town provides, {name}, and we undercut the providing."
+				],
+				[
+						"Lamp has been given {lampGifts} coins, {name}. We give him the dented fruit. He sings. Fair trade."
+				],
+				[
+						"Our opinion of you stands at {opinionLabel}, {name}. It moves prices, same as everyone's."
+				],
+				[
+						"{deadNpc} is gone, {name}. The market is smaller for it. Even Rose noticed."
+				],
+				[
+						"Quiet times, {name}. Stalls full, road kind, dungeon waiting. A trader could ask for no better report."
+				]
+		],
+		"cond": [
+				[
+						"No bosses yet, {name}. Buy cheap now; the deep floors charge more."
+				],
+				[
+						"You are hurt, {name}. Mousey first. Then potions -- ours are cheaper."
+				],
+				[
+						"No healing potions, {name}? We stock them under Rose's price. Market day rules."
+				],
+				[
+						"That gear, {name}. Our stalls first, dungeon after. Trader's advice, free with the patter."
+				],
+				[
+						"Seasoned, {name}. The deep floors know your name. Our top shelf knows it too."
+				]
+		],
+		"others": {
+				"Rose": "Rose? Finite shelves, exact prices, and a grudge against our stalls you could set a watch by, {name}. She complains every market day. Then her customers come to us. Best merchant I ever undercut.",
+				"Elior": "Elior counts coin exactly, {name}, and has opinions about Lumione. All of them wrong, all of them confident. Trust him with money anyway.",
+				"Erika": "Erika keeps the inn and an oath, {name}. She buys our fruit for the stew and pretends not to. Paladin first, customer second.",
+				"Ali": "Ali sells spells and enchants weapons with elements now, {name}. Fire, frost, storm, acid. We sell the blade; she sells the weather.",
+				"Mousey": "Mousey patches people and sells a second chance for a hundred gold donation, {name}. Once per character. Even we cannot undercut a blessing.",
+				"Lamp": "Lamp sings for dented fruit, {name}. True things in the songs, too. The road respects Lamp.",
+				"Skye": "Skye recovers the dead's gear and prices it by the whole market now, {name}. Cheaper than new when we stock it. We taught them that. Probably.",
+				"Liefling": "Mayor Liefling lets us pitch the stalls and moves the town when he pleases, {name}. Our spot moves with it. The book notes the rent: gossip.",
+				"Ben": "Ben? Honest iron, honest prices, and a complaint about ours every market day, {name}. He buys metal at sixty percent. We sell gear at seventy. The arithmetic offends him personally. Lugnut is neutral.",
+				"Holo": "Holo keeps the books, the good stock, and the last word, {name}. She/her. I talk; she decides. Best arrangement on the road.",
+				"Wickhin": "Wickhin re-threads lives for a couple of gold, {name}, health untouched. They/them. Even we cannot sell a new class. We checked.",
+				"Lawrence": "Me? Lawrence, he/him. Stalls, patter, Lumione. Ask about the goods if you want the sermon, {name}."
+		}
+},
+		Holo: {
+		"greet": [
+				[
+						"{name}. Holo, she/her. I keep the duo's books, the good stock, and the last word on price -- counted in Trenni and Trie, paid in your coin."
+				],
+				[
+						"{name}. New face. I knew {lastDeath}'s purse better than their face. Yours I will learn honestly: cheap goods, fair counting."
+				],
+				[
+						"{name}. Back again. The book has your page. Lawrence has the patter; I have the prices."
+				],
+				[
+						"{name}, again. Regulars get the good stock first. The book insists."
+				],
+				[
+						"{name}. Favorite customer -- it is written down, in Trie, so it is official."
+				],
+				[
+						"{name}. Your Trenni rate is poor today. Earn a better one."
+				],
+				[
+						"{name}. Buy, sell, or move along. The ledger has a column for trouble."
+				],
+				[
+						"{name}. One wrong move and the book closes on you. Speak, then shop."
+				]
+		],
+		"react": [
+				[
+						"A fallen paladin, {name}. We sell to everyone. The book does not judge; it balances."
+				],
+				[
+						"You are hurt, {name}. Mousey first, market after. Blood on the goods is a write-off."
+				],
+				[
+						"That gear, {name}. Ours is better and cheaper. The book can prove both."
+				],
+				[
+						"Fine equipment, {name}. Someone counted that sale properly. It should have been us."
+				],
+				[
+						"Seasoned delver, {name}. Our stock runs a tier above Rose's. She complains. The book records the complaint and the sales."
+				],
+				[
+						"New to delving, {name}? Buy cheap, come back up. Dead customers do not repeat."
+				],
+				[
+						"A fellow counter, {name}. Merchant is a life, not a class -- but you have the eye. Noted."
+				],
+				[
+						"Kin, of a sort, {name}. Half-elves keep books the way others keep grudges: exactly."
+				],
+				[
+						"The town watches you carefully, {name}. I watch the ledger. Give us both reasons to relax."
+				]
+		],
+		"topic": [
+				[
+						"Holo, market trader, she/her. Half of a duo: Lawrence talks, I decide. Every couple of days we open the stalls with goods Rose cannot match."
+				,
+						"Holo, she/her, market trader. Lawrence talks, I decide, the ledger remembers. Every couple of days, {name}.",
+						"Half-elf, half of a duo, whole of the arithmetic, {name}. Lumione, Limar, Trenni, Trie -- I count them all without blinking.",
+						"Lawrence calls it patter, {name}. I call it overhead. The stalls open anyway, cheap and finite.",
+						"Merchant is a life, not a class, {name}. Wickhin refuses it for good reason: you cannot re-thread a ledger into a person.",
+						"Rose thinks we are a weather event, {name}. We are a schedule. Every couple of days, whether she complains or not."
+				],
+				[
+						"Services, {name}: cheap goods every couple of days, a tier above Rose's shelves, seventy percent of catalog. Lawrence quotes Lumione and Limar; I count Trenni and Trie; your coin settles it.",
+						"We buy pack goods at a fair fraction. No quest items -- board work has paperwork."
+				,
+						"Seventy percent of catalog, opinion permitting, {name}. Higher-tier goods included. When it is gone, it is gone until the road deals again.",
+						"We buy at the standard fraction, {name}. Quest items refused. Foreign coin quoted, local coin taken, change attempted.",
+						"Buy from Lawrence for the opinion, sell to me for the books, {name}. Or either. The till does not care; I do.",
+						"Shuttered means tomorrow, {name}. Every couple of days is a promise the road keeps better than most people.",
+						"Skye undercuts us when we stock a thing, {name}. Market-aware pricing. I respect it and price accordingly."
+				],
+				[
+						"Gossip, {name}? Rose complains, Ben complains louder, and the town buys cheap. That is a market, not a scandal.",
+						"Wickhin sends us new-class customers; Rose sends us light purses. Neither admits it. The book knows."
+				,
+						"Ben complains our goods undercut his forge, {name}. His rack is always in stock; ours is a rumor with crates. Different trades.",
+						"Rose's shelves turn over every few days now, {name}. Caravans, not corpses. She still glares at our stalls. Tradition.",
+						"Wickhin keeps health exactly as it is, {name}. I keep prices exactly as written. Professionals recognize each other.",
+						"Mousey's charm blessing is once per character, {name}. Ours is every couple of days. Different kinds of second chances.",
+						"The mayor remembers everyone, {name}. I remember every price. Between us, this town cannot hide a thing."
+				],
+				[
+						"The dungeon gives up gear, {name}. Go down cheap, come up rich, sell to us. That is the whole road."
+				,
+						"The dungeon pays in loot and charges in health, {name}. Stock up before the boss; the exit is through him.",
+						"A merchant down there charges dungeon prices for dungeon reasons, {name}. Stairs, teeth, and no Rose to complain to.",
+						"Sell the heavy stuff before you descend, {name}. Carrying capacity is a price too, and the boss collects.",
+						"Potions, torches, rations -- boring goods, {name}, until the moment they are the whole story. We stock the story.",
+						"If the road deals you a higher-tier blade cheap, {name}, take it. The dungeon will not offer the same courtesy."
+				]
+		],
+		"deeper": [
+				[
+						"Deeper, {name}? The road provides stock a tier up and prices a step down. My job is making sure both survive Lawrence's patter."
+				],
+				[
+						"Seventy percent of catalog, {name}, because our overhead is a cart and our rent is gossip. Opinion moves it, same as everywhere."
+				],
+				[
+						"Gossip: Rose's shutters rattle, Ben's hammer stops, and then their customers arrive at our stalls. The town runs on it."
+				],
+				[
+						"The dungeon gives up gear, {name}. We buy what survives, fair fraction, no board work. Paperwork is where profit goes to die."
+				],
+				[
+						"About the others: ask by name. Lawrence has a story for each; I have the figures."
+				],
+				[
+						"Events go in the book: deaths, bosses, caravans, market days. Nothing balances itself."
+				]
+		],
+		"tone": [
+				[
+						"Kindly said, {name}. Noted, in Trie."
+				],
+				[
+						"Rude, {name}. The book files it under weather. Prices may follow."
+				],
+				[
+						"Noted, {name}. Brief. I approve of brief."
+				]
+		],
+		"goodbye": [
+				[
+						"Goodbye, {name}. Counted and closed. Ben will complain about the price; he always does."
+				],
+				[
+						"Until next market day, {name}. Favorite customer -- written down, official."
+				],
+				[
+						"Go on, then, {name}. The stalls return in a couple of days. Be here too."
+				]
+		],
+		"events": [
+				[
+						"The book keeps no memorials, {name}, but it keeps names. {memorial} is in the graveyard and in my margins both."
+				],
+				[
+						"{deaths} deaths, {name}. The ledger counts differently, but it counts."
+				],
+				[
+						"Bosses beaten: town's best is {townBosses}, {name}. Rose stocks better for it. We stock better than that."
+				],
+				[
+						"Caravans, restocks, market days. The town provides, {name}; we undercut the providing."
+				],
+				[
+						"Lamp has been given {lampGifts} coins, {name}. We give him dented fruit; he sings. Balanced."
+				],
+				[
+						"Our opinion of you stands at {opinionLabel}, {name}. It moves prices, same as everyone's."
+				],
+				[
+						"{deadNpc} is gone, {name}. The market is smaller for it. Even Rose noticed."
+				],
+				[
+						"Quiet times, {name}. Stalls full, books balanced, dungeon waiting. A trader could ask for no better report."
+				]
+		],
+		"cond": [
+				[
+						"No bosses yet, {name}. Buy cheap now; the deep floors charge more."
+				],
+				[
+						"You are hurt, {name}. Mousey first. Then potions -- ours are cheaper."
+				],
+				[
+						"No healing potions, {name}? We stock them under Rose's price."
+				],
+				[
+						"That gear, {name}. Our stalls first, dungeon after. The book advises it."
+				],
+				[
+						"Seasoned, {name}. The deep floors know your name. Our top shelf knows it too."
+				]
+		],
+		"others": {
+				"Rose": "Rose? Finite shelves, exact prices, and a complaint about our stalls every market day, {name}. She is the best merchant I ever undercut. The book says so.",
+				"Elior": "Elior counts coin exactly and distrusts Trenni on principle, {name}. His arithmetic is sound; his exchange rate is fiction. Trust him with money anyway.",
+				"Erika": "Erika keeps the inn and an oath, {name}. She buys our fruit for the stew. Paladin first, customer second, receipt always.",
+				"Ali": "Ali sells spells and enchants weapons with elements, {name}. We sell the blade; she sells the weather. A fair division.",
+				"Mousey": "Mousey sells a second chance for a hundred gold donation, once per character, {name}. Even we cannot undercut a blessing.",
+				"Lamp": "Lamp sings for dented fruit, {name}. True things in the songs. The book respects Lamp.",
+				"Skye": "Skye prices by the whole market now, {name}: cheaper than new when we stock it, gouging when nobody does. Sensible. I approve.",
+				"Liefling": "Mayor Liefling pitches our stalls and moves the town when he pleases, {name}. Rent is gossip. The book balances it.",
+				"Ben": "Ben? Honest iron, and a complaint about our prices every market day, {name}. He buys metal at sixty percent; we sell at seventy. The arithmetic offends him. Lugnut remains neutral, which I respect.",
+				"Lawrence": "Lawrence talks, I decide, {name}. He/him, all patter, quotes in Lumione and Limar. Best arrangement on the road.",
+				"Wickhin": "Wickhin re-threads lives for a couple of gold, health untouched, {name}. They/them. Even we cannot sell a new class. We checked. Twice.",
+				"Holo": "Me? Holo, she/her. Books, stock, last word. Ask about prices if you want the figures, {name}."
+		}
+},
+	};
+
+	/** What town regulars say about the 0.6.0 arrivals. */
+	private static readonly ABOUT_NEW: Record<string, string> = {
+		Wickhin: "Wickhin? They re-thread lives for a couple of gold, {name} -- new class, shuffled gifts, health exactly as it was. They/them, banners all one height. I send them customers and pretend I do not.",
+		Lawrence: "Lawrence and Holo, {name}. Every couple of days, cheap goods a tier above my shelves, quoting Lumione and Limar like that settles it. I complain because it works and because it is true: they undercut me.",
+		Holo: "Holo keeps their books in Trenni and Trie and the last word on every price, {name}. She/her. Lawrence talks, she decides, and my shutters rattle. I complain. It changes nothing.",
+	};
+	/** Rose, specifically, on the duo -- she has opinions. */
+	private static readonly ROSE_ON_DUO =
+		"Lawrence and Holo? Cheap goods, higher tier than my shelves, foreign coin patter -- Lumione, Limar, Trenni, Trie -- and prices at seventy percent like rent is a rumor, {name}. I complain every market day. Ben complains louder. And still the town buys cheap, because of course it does. Mind you buy from me between their visits; my shelves are finite and honest.";
 
 
 	private constructor() {
@@ -2031,6 +2642,9 @@ export class TownConversation {
 			case TownNpc.SKYE: return "Ask about recovery and buyback";
 			case TownNpc.LIEFLING: return "Ask about the house, upgrades, and moving town";
 			case TownNpc.BEN: return "Ask about the forge and refining";
+			case TownNpc.WICKHIN: return "Ask about retraining and shuffling";
+			case TownNpc.LAWRENCE: return "Ask about the market stalls";
+			case TownNpc.HOLO: return "Ask about prices and the books";
 			default: return "Ask about trade";
 			}
 		case Topic.GOSSIP:
@@ -2077,6 +2691,9 @@ export class TownConversation {
 		case TownNpc.SKYE: return "buyback";
 		case TownNpc.LIEFLING: return "mayor";
 		case TownNpc.BEN: return "forge";
+		case TownNpc.WICKHIN: return "retrain";
+		case TownNpc.LAWRENCE: return "market";
+		case TownNpc.HOLO: return "market";
 		default: return "talk";
 		}
 	}
@@ -2093,6 +2710,9 @@ export class TownConversation {
 		case TownNpc.SKYE: return "Browse Skye's blanket (buyback)";
 		case TownNpc.LIEFLING: return "Mayor Liefling: house, upgrades, move town";
 		case TownNpc.BEN: return "Ben's forge: buy, sell, refine gear";
+		case TownNpc.WICKHIN: return "Wickhin: change class / shuffle abilities";
+		case TownNpc.LAWRENCE: return "Lawrence + Holo: market stalls";
+		case TownNpc.HOLO: return "Holo + Lawrence: market stalls";
 		default: return "Trade";
 		}
 	}
@@ -2118,18 +2738,23 @@ export class TownConversation {
 		}
 		const mayor = npc === TownNpc.LIEFLING;
 		const ben = npc === TownNpc.BEN;
-		let line = Dialogue.pick(ben
-			? TownConversation.BEN_GREET[category]
-			: mayor
-				? TownConversation.MAYOR_GREET[category]
-				: TownConversation.GREET[npc.ordinal()][category]);
+		const compact = TownConversation.COMPACT[npc.name];
+		let line = Dialogue.pick(compact !== undefined
+			? compact.greet[category]
+			: ben
+				? TownConversation.BEN_GREET[category]
+				: mayor
+					? TownConversation.MAYOR_GREET[category]
+					: TownConversation.GREET[npc.ordinal()][category]);
 		const reaction = TownConversation.reactionCategory(npc, character);
 		if (reaction >= 0) {
-			line += " " + Dialogue.pick(ben
-				? TownConversation.BEN_REACT[reaction]
-				: mayor
-					? TownConversation.MAYOR_REACT[reaction]
-					: TownConversation.REACT[npc.ordinal()][reaction]);
+			line += " " + Dialogue.pick(compact !== undefined
+				? compact.react[reaction]
+				: ben
+					? TownConversation.BEN_REACT[reaction]
+					: mayor
+						? TownConversation.MAYOR_REACT[reaction]
+						: TownConversation.REACT[npc.ordinal()][reaction]);
 		}
 		return TownConversation.fill(line, npc, town, character, null);
 	}
@@ -2198,6 +2823,11 @@ export class TownConversation {
 			return className === "Bard" || className === "Rogue";
 		case TownNpc.SKYE:
 			return className === "Ranger" || className === "Rogue" || className === "Druid";
+		case TownNpc.WICKHIN:
+			return className === "Wizard" || className === "Sorcerer" || className === "Bard";
+		case TownNpc.LAWRENCE:
+		case TownNpc.HOLO:
+			return className === "Rogue" || className === "Bard";
 		default:
 			return false;
 		}
@@ -2224,6 +2854,12 @@ export class TownConversation {
 			return race === "Halfling" || race === "Gnome";
 		case TownNpc.SKYE:
 			return race === "Half-Elf" || race === "Elf" || race === "Human";
+		case TownNpc.WICKHIN:
+			return race === "Tiefling";
+		case TownNpc.LAWRENCE:
+			return race === "Human";
+		case TownNpc.HOLO:
+			return race === "Half-Elf" || race === "Elf";
 		default:
 			return false;
 		}
@@ -2236,6 +2872,10 @@ export class TownConversation {
 		}
 		if (npc === TownNpc.BEN) {
 			return TownConversation.benTopicLine(topic, town, character, other);
+		}
+		if (TownConversation.COMPACT[npc.name] !== undefined) {
+			return TownConversation.compactTopicLine(npc, topic, town,
+				character, other);
 		}
 		const index = npc.ordinal();
 		let line: string;
@@ -2260,7 +2900,12 @@ export class TownConversation {
 				? "Mayor Liefling? He sells the house plot, arranges upgrades, and can move the whole town for free under the same name. He remembers everyone, {name}. Everyone."
 				: chosen === TownNpc.BEN
 					? TownConversation.ABOUT_BEN[index]
-					: Dialogue.pick(TownConversation.OTHERS[index][chosen.ordinal()]);
+					: TownConversation.COMPACT[chosen.name] !== undefined
+						? (npc === TownNpc.ROSE
+								&& chosen !== TownNpc.WICKHIN
+								? TownConversation.ROSE_ON_DUO
+								: TownConversation.ABOUT_NEW[chosen.name])
+						: Dialogue.pick(TownConversation.OTHERS[index][chosen.ordinal()]);
 			return TownConversation.fill(line, npc, town, character, chosen);
 		}
 		case Topic.EVENTS: {
@@ -2404,11 +3049,60 @@ export class TownConversation {
 		return TownConversation.fill(line, npc, town, character, other);
 	}
 
+	private static compactTopicLine(npc: TownNpc, topic: Topic,
+			town: Town, character: Character, other: TownNpc | null): string {
+		const compact = TownConversation.COMPACT[npc.name];
+		let line: string;
+		switch (topic) {
+		case Topic.SELF:
+		case Topic.SERVICE:
+		case Topic.GOSSIP:
+			line = Dialogue.pick(compact.topic[topic.ordinal()]);
+			break;
+		case Topic.DUNGEON:
+			line = Dialogue.pick(compact.topic[3]);
+			line += " " + Dialogue.pick(compact.cond[
+				TownConversation.condCategory(npc, town, character)]);
+			break;
+		case Topic.OTHERS: {
+			let chosen = other;
+			if (chosen === null || chosen === npc) {
+				const candidates = TownNpc.values().filter((c) => c !== npc);
+				chosen = candidates[Rng.nextInt(candidates.length)];
+			}
+			line = compact.others[chosen.name]
+				?? "{other}? The town keeps them, {name}, and they keep the town.";
+			return TownConversation.fill(line, npc, town, character, chosen);
+		}
+		case Topic.EVENTS: {
+			const applicable: number[] = [];
+			if (town.newestMemorial() !== null) applicable.push(0);
+			if (town.deaths > 0) applicable.push(1);
+			if (town.townBossesBeaten > 0 || character.bossesBeaten > 0) applicable.push(2);
+			if (town.shipmentsDelivered > 1 || town.aliShipmentsDelivered > 1) applicable.push(3);
+			if (town.lampGifts > 0) applicable.push(4);
+			if (town.opinion(npc) !== 0) applicable.push(5);
+			if (TownConversation.deadNpcName(npc, town) !== null) applicable.push(6);
+			if (applicable.length === 0) applicable.push(7);
+			const category = applicable[Rng.nextInt(applicable.length)];
+			line = Dialogue.pick(compact.events[category]);
+			break;
+		}
+		default:
+			line = Dialogue.pick(compact.topic[0]);
+			break;
+		}
+		return TownConversation.fill(line, npc, town, character, other);
+	}
+
 	static deeperLine(npc: TownNpc, topic: Topic, town: Town, character: Character): string {
 		const topicIndex = Math.max(0, Math.min(5, topic.ordinal()));
+		const compact = TownConversation.COMPACT[npc.name];
 		return TownConversation.fill(
-			Dialogue.pick(npc === TownNpc.BEN
-				? TownConversation.BEN_DEEPER[topicIndex]
+			Dialogue.pick(compact !== undefined
+				? compact.deeper[topicIndex]
+				: npc === TownNpc.BEN
+					? TownConversation.BEN_DEEPER[topicIndex]
 				: npc === TownNpc.LIEFLING
 					? TownConversation.MAYOR_DEEPER[topicIndex]
 					: TownConversation.DEEPER[npc.ordinal()][topicIndex]),
@@ -2417,9 +3111,12 @@ export class TownConversation {
 
 	static toneLine(npc: TownNpc, tone: Tone, town: Town, character: Character): string {
 		const toneIndex = tone === Tone.KIND ? 0 : tone === Tone.RUDE ? 1 : 2;
+		const compact = TownConversation.COMPACT[npc.name];
 		return TownConversation.fill(
-			Dialogue.pick(npc === TownNpc.BEN
-				? TownConversation.BEN_TONE[toneIndex]
+			Dialogue.pick(compact !== undefined
+				? compact.tone[toneIndex]
+				: npc === TownNpc.BEN
+					? TownConversation.BEN_TONE[toneIndex]
 				: npc === TownNpc.LIEFLING
 					? TownConversation.MAYOR_TONE[toneIndex]
 					: TownConversation.TONE[npc.ordinal()][toneIndex]),
@@ -2429,9 +3126,12 @@ export class TownConversation {
 	static goodbyeLine(npc: TownNpc, town: Town, character: Character): string {
 		const opinion = town.opinion(npc);
 		const category = opinion >= 20 ? 1 : opinion < 0 ? 2 : 0;
+		const compact = TownConversation.COMPACT[npc.name];
 		return TownConversation.fill(
-			Dialogue.pick(npc === TownNpc.BEN
-				? TownConversation.BEN_GOODBYE[category]
+			Dialogue.pick(compact !== undefined
+				? compact.goodbye[category]
+				: npc === TownNpc.BEN
+					? TownConversation.BEN_GOODBYE[category]
 				: npc === TownNpc.LIEFLING
 					? TownConversation.MAYOR_GOODBYE[category]
 					: TownConversation.GOODBYE[npc.ordinal()][category]),
@@ -2439,6 +3139,22 @@ export class TownConversation {
 	}
 
 	static variantCount(npc: TownNpc, topic: Topic): number {
+		const compact = TownConversation.COMPACT[npc.name];
+		if (compact !== undefined) {
+			switch (topic) {
+			case Topic.SELF:
+			case Topic.SERVICE:
+			case Topic.GOSSIP:
+			case Topic.DUNGEON:
+				return compact.topic[topic.ordinal()].length;
+			case Topic.OTHERS:
+				return 1;
+			case Topic.EVENTS:
+				return compact.events[7].length;
+			default:
+				return 0;
+			}
+		}
 		if (npc === TownNpc.BEN) {
 			switch (topic) {
 			case Topic.SELF:
