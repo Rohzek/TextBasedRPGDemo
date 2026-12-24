@@ -485,7 +485,7 @@ test("conversation: Ben greetings, topics, tones, others both ways", () => {
   }
 });
 
-test("quests: Ben posts civic work; turn-in raises his opinion", () => {
+test("quests: Ben posts civic work; turn-in raises his opinion", async () => {
   const town = namedTown("Questwick");
   assert.equal(Quests.boardForTemplate("civic-ben-ore"), "civic");
   assert.equal(Quests.boardForTemplate("civic-ben-kobolds"), "civic");
@@ -515,7 +515,7 @@ test("quests: Ben posts civic work; turn-in raises his opinion", () => {
   quest.board = "civic";
   town.activeQuests.push(quest);
   const opinionBefore = town.opinion(TownNpc.BEN);
-  const result = Quests.turnIn(town, character, quest, false);
+  const result = await Quests.turnIn(town, character, quest, false);
   assert.match(result, /forge|Lugnut/);
   assert.ok(town.opinion(TownNpc.BEN) > opinionBefore,
     "Ben fondness path");

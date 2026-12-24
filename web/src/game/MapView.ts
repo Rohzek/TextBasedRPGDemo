@@ -38,6 +38,8 @@ export class MapView {
     case "woods-edge": return "T";
     case "house-plot": case "home-garden": case "home-orchard": case "home-interior": return "h";
     case "shop-back-alley": case "spell-shop-back-alley": return "a";
+    case "blacksmith": return "F";
+    case "retrain-shop": return "w";
     default: return ".";
     }
   }
@@ -62,7 +64,19 @@ export class MapView {
       const roofKnown = roof != null
         && (visitedTileIds.includes(roof.id) || onRoof);
       const current = tile.id === currentTileId || onRoof;
-      if (!current && !visitedTileIds.includes(tile.id) && !roofKnown) {
+      // Migrated-in shops (Ben's forge, Wickhin's retraining
+      // shop) announce themselves in town and their notice says
+      // "check the map", so standing on any neighboring tile --
+      // where you can plainly see the shopfront -- reveals them.
+      // Without this, an existing town gained the shop in a cell
+      // the player had never visited and the map showed nothing
+      // (Velior, 0.6.0: Wickhin north of the woods edge).
+      const shopSeen = (tile.id === "blacksmith"
+          || tile.id === "retrain-shop")
+        && [...TownMap.exits(tile).values()]
+          .some((neighbor) => visitedTileIds.includes(neighbor.id));
+      if (!current && !visitedTileIds.includes(tile.id) && !roofKnown
+          && !shopSeen) {
         continue;
       }
       const exits: string[] = [];

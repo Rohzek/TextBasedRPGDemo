@@ -1989,6 +1989,10 @@ export class Game {
 			if (this.town().pendingForgeNotice)
 			{
 				this.town().pendingForgeNotice = false;
+				if (!this.character.visitedTiles.includes("blacksmith"))
+				{
+					this.character.visitedTiles.push("blacksmith");
+				}
 				await Typewriter.Type("Word in town: Ben the Blacksmith has opened his forge. "
 					+ "Iron gear on the rack, fair prices for your metal, and he can "
 					+ "refine weapons, armor, and shields -- for a price. Check the map.",
@@ -1999,6 +2003,10 @@ export class Game {
 			if (this.town().pendingRetrainNotice)
 			{
 				this.town().pendingRetrainNotice = false;
+				if (!this.character.visitedTiles.includes("retrain-shop"))
+				{
+					this.character.visitedTiles.push("retrain-shop");
+				}
 				await Typewriter.Type("Word in town: Wickhin (they/them) has opened a "
 						+ "retraining shop. Class changed or abilities shuffled for a "
 						+ "couple of gold -- level, XP, gear, purse, and health exactly "
@@ -3589,7 +3597,7 @@ export class Game {
 			}
 			const giver = quest.giverNpc();
 			let atBoard: boolean = giver === null || !this.town().alive(giver);
-			await Typewriter.Type(Quests.turnIn(this.town(), this.character, quest, atBoard),
+			await Typewriter.Type(await Quests.turnIn(this.town(), this.character, quest, atBoard),
 					Style.XP);
 			return true;
 		}
