@@ -92,7 +92,8 @@ export namespace Quests {
 
     describe(): string {
       const reward = Money.describeCopper(this.rewardCopper)
-        + (this.rewardItem == null ? "" : " + " + this.rewardItem);
+        + (this.rewardItem == null ? "" : " + " + this.rewardItem)
+        + " + " + xpReward(this) + " XP";
       return "\"" + this.title + "\" -- " + this.giver + ". " + this.blurb
         + " (" + this.progressText() + "; reward " + reward + ")";
     }
@@ -470,8 +471,30 @@ export namespace Quests {
     return Math.max(1, quest.opinion - done);
   }
 
-  export function turnIn(town: Town, character: Character, quest: Quest,
-    atBoard: boolean): string {
+  /**
+   * XP granted on turn-in, scaled by board and difficulty:
+   * dungeon postings pay most, woods next, civic least; the
+   * coin reward (which already grows with bosses beaten) and
+   * hard kinds (boss, depth, mercy) add on top. A boss quest
+   * is ~150 XP against the boss's own 300; a civic errand is
+   * ~25-40. Rounded to the nearest 5, minimum 15.
+   */
+  export function xpReward(quest: Quest): number {
+    const boardBase = quest.board === "dungeon" ? 45
+      : quest.board === "woods" ? 30 : 20;
+    const kindBonus = quest.kind === "BOSS" ? 60
+      : quest.kind === "DEPTH" ? 30
+      : quest.kind === "HEAL" ? 20
+      : quest.kind === "CAT" ? 10 : 0;
+    const slayBonus = quest.kind === "SLAY"
+      ? Math.min(25, Math.max(0, quest.goal - 1) * 5) : 0;
+    const raw = boardBase + quest.rewardCopper / 20
+      + kindBonus + slayBonus;
+    return Math.max(15, Math.round(raw / 5) * 5);
+  }
+
+  export async function turnIn(town: Town, character: Character,
+    quest: Quest, atBoard: boolean): Promise<string> {
     refreshProgress(town, character);
     if (quest.acceptedBy !== character.name) {
       return "\"" + quest.title + "\" was taken by " + quest.acceptedBy
@@ -507,7 +530,9 @@ export namespace Quests {
         message += ", plus a " + quest.rewardItem;
       }
     }
-    message += ".";
+    const xp = xpReward(quest);
+    message += ", and " + xp + " XP.";
+    await character.GainEXP(xp);
     const giver = quest.giverNpc();
     if (!atBoard && giver != null && town.alive(giver)) {
       const gain = opinionGainBeforeCompletion(town, quest);

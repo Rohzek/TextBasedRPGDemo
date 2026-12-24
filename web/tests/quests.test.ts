@@ -76,7 +76,7 @@ test("board is seeded deterministic with distinct givers", () => {
     first.questBoard.length);
 });
 
-test("accept -> progress -> turn in lifecycle", () => {
+test("accept -> progress -> turn in lifecycle", async () => {
   const town = townWithPosting("lamp-wine");
   const testa = character("Testa");
   testa.inventory.setCoins(new Coins(0, 0, 0, 50, 0));
@@ -90,7 +90,7 @@ test("accept -> progress -> turn in lifecycle", () => {
   assert.equal(quest.complete(), true);
   const coinsBefore = testa.inventory.coins().totalCopper();
   const opinionBefore = town.opinion(TownNpc.LAMP);
-  assert.match(Quests.turnIn(town, testa, quest, false), /Reward:/);
+  assert.match(await Quests.turnIn(town, testa, quest, false), /Reward:/);
   assert.equal(testa.inventory.coins().totalCopper(),
     coinsBefore + quest.rewardCopper);
   assert.equal(town.opinion(TownNpc.LAMP), opinionBefore + quest.opinion);
@@ -113,12 +113,12 @@ test("abandon returns posting with progress reset", () => {
   assert.equal(back!.acceptedBy, "");
 });
 
-test("death returns active quest; completed stays completed", () => {
+test("death returns active quest; completed stays completed", async () => {
   const town = townWithPosting("mousey-donate");
   const testa = character("Testa");
   Quests.accept(town, testa, "mousey-donate");
   Quests.event(town, testa, "DONATE", "", 500);
-  Quests.turnIn(town, testa, town.activeQuests[0], false);
+  await Quests.turnIn(town, testa, town.activeQuests[0], false);
   assert.equal(town.questCompletions.get("mousey-donate"), 1);
   Quests.ensureBoard(town);
   const second = town.questBoard[0];
@@ -557,7 +557,7 @@ test("gender options are first-class", () => {
   assert.equal(c.gender, "agender");
 });
 
-test("missing cat quest lifecycle", () => {
+test("missing cat quest lifecycle", async () => {
   const town = townWithPosting("mousey-cat");
   const testa = character("Testa");
   const posting = town.questBoard.find((q) => q.template === "mousey-cat")!;
@@ -574,7 +574,7 @@ test("missing cat quest lifecycle", () => {
   assert.match(Quests.catLine(town, testa, "church")!, /purring/);
   const opinionBefore = town.opinion(TownNpc.MOUSEY);
   const coinsBefore = testa.inventory.coins().totalCopper();
-  assert.match(Quests.turnIn(town, testa, quest, false), /church is whole again/);
+  assert.match(await Quests.turnIn(town, testa, quest, false), /church is whole again/);
   assert.ok(town.opinion(TownNpc.MOUSEY) > opinionBefore);
   assert.ok(testa.inventory.coins().totalCopper() > coinsBefore);
   const town2 = townWithPosting("mousey-cat");

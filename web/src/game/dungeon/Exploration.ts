@@ -4367,7 +4367,7 @@ export class Exploration {
             ? " -- or here at the entrance room." : "."), Style.WARNING);
       return;
     }
-    await Typewriter.Type(Quests.turnIn(town, this.character, quest, false), Style.XP);
+    await Typewriter.Type(await Quests.turnIn(town, this.character, quest, false), Style.XP);
     town.save();
   }
 
