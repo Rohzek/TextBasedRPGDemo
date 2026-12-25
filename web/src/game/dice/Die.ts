@@ -28,15 +28,20 @@ export class Die
 		}
 	}
 
+	/** Individual faces from the most recent roll. */
+	public last_faces: number[] = [];
+
 	/** Returns {raw roll total, modified total}. */
 	Roll(random: JavaRandom): [number, number]
 	{
 		let rolls = 0;
 		let number = 0;
+		this.last_faces = [];
 
 		for (let i = 0; i < this.count; i++)
 		{
 			number = 1 + random.nextInt(this.size);
+			this.last_faces.push(number);
 			rolls += number;
 		}
 
