@@ -28,6 +28,7 @@ import {
 import { refreshSyncVisibility } from "./SyncUI.js";
 import { normalizeTimePhase, timeIconSvg } from "./TimeIcon.js";
 import { normalizeSeedInput } from "../util/SeedHash.js";
+import { onNarratorWriting } from "../game/narrator/Narrator.js";
 
 export type { ActionContext, ActionContextGameIO } from "./ActionLayout.js";
 
@@ -107,6 +108,7 @@ export interface TerminalIOElements {
 	saveQuitButton?: HTMLButtonElement;
 	directionPad?: HTMLElement;
 	timeIcon?: HTMLElement;
+	narratorBadge?: HTMLElement;
 	popupRoot?: HTMLElement;
 	sheetModalRoot?: HTMLElement;
 }
@@ -214,6 +216,8 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	private readonly saveQuitButton: HTMLButtonElement;
 	private readonly directionPad: HTMLElement;
 	private readonly timeIcon: HTMLElement;
+	private readonly narratorBadge: HTMLElement;
+	private narratorBadgeTimer: ReturnType<typeof setTimeout> | null = null;
 	private readonly popupRoot: HTMLElement;
 	private readonly sheetModalRoot: HTMLElement;
 
@@ -308,6 +312,8 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 			ensureTopButton("save-quit-button", "save & quit", "save-quit-button");
 		this.directionPad = elements.directionPad ?? ensureDirectionPad(this.actionsRow);
 		this.timeIcon = ensureTimeIcon(this.terminal, elements.timeIcon);
+		this.narratorBadge = ensureNarratorBadge(this.terminal, elements.narratorBadge);
+		onNarratorWriting((state) => this.showNarratorBadge(state));
 		this.popupRoot = elements.popupRoot ?? ensurePopupRoot();
 		this.sheetModalRoot =
 			elements.sheetModalRoot ?? ensureSheetModalRoot();
@@ -556,6 +562,40 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		icon.hidden = false;
 	}
 
+	/**
+	 * Narrator writing overlay: top-left corner pill (time icon
+	 * owns top-right), grid overlay so it displaces nothing.
+	 * Hourglass spins while the model writes; then a green check
+	 * (AI text used) or red X (authored fallback) lingers ~2s.
+	 */
+	private showNarratorBadge(state: "writing" | "used" | "fallback"): void {
+		const badge = this.narratorBadge;
+		if (this.narratorBadgeTimer !== null) {
+			clearTimeout(this.narratorBadgeTimer);
+			this.narratorBadgeTimer = null;
+		}
+		badge.dataset.state = state;
+		badge.hidden = false;
+		badge.classList.remove("narrator-badge-fade");
+		const icon = badge.querySelector<HTMLElement>(".narrator-badge-icon");
+		const label = badge.querySelector<HTMLElement>(".narrator-badge-label");
+		if (icon !== null) {
+			icon.textContent = state === "writing" ? "\u23F3" : state === "used" ? "\u2713" : "\u2717";
+			icon.classList.toggle("narrator-badge-spin", state === "writing");
+		}
+		if (label !== null) {
+			label.textContent = state === "writing" ? "Narrator Writing Scene"
+				: state === "used" ? "Narrator" : "Authored text";
+		}
+		badge.setAttribute("aria-label", label?.textContent ?? "Narrator");
+		if (state !== "writing") {
+			this.narratorBadgeTimer = setTimeout(() => {
+				badge.classList.add("narrator-badge-fade");
+				this.narratorBadgeTimer = setTimeout(() => { badge.hidden = true; }, 400);
+			}, 2000);
+		}
+	}
+
 	private renderSheetButton(): void {
 		const snapshot = this.snapshot;
 		// Always visible in its fixed top-bar slot; greyed with no
@@ -673,7 +713,7 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	}
 
 	clearScreen(): void {
-		if (Settings.aiNarrator) { /* scene log: keep transcript, just reset controls */ } else this.terminal.textContent = "";
+		this.terminal.textContent = "";
 		this.lastPrinted = "";
 		this.recentLines = [];
 		this.actionContext = null;
@@ -1757,6 +1797,37 @@ function ensureTimeIcon(
 		?? document.body;
 	stage.appendChild(icon);
 	return icon;
+}
+
+/** Narrator badge mount: created/reused, parked in #stage like
+ * the time icon (outside #terminal so clearScreen keeps it). */
+function ensureNarratorBadge(
+	terminal: HTMLElement,
+	handedIn?: HTMLElement,
+): HTMLElement {
+	let badge = handedIn ?? document.getElementById("narrator-badge");
+	if (badge === null) {
+		badge = document.createElement("div");
+		badge.id = "narrator-badge";
+	}
+	badge.hidden = true;
+	badge.setAttribute("role", "status");
+	if (badge.querySelector(".narrator-badge-icon") === null) {
+		const icon = document.createElement("span");
+		icon.className = "narrator-badge-icon";
+		icon.setAttribute("aria-hidden", "true");
+		badge.appendChild(icon);
+	}
+	if (badge.querySelector(".narrator-badge-label") === null) {
+		const label = document.createElement("span");
+		label.className = "narrator-badge-label";
+		badge.appendChild(label);
+	}
+	const stage = document.getElementById("stage")
+		?? terminal.parentElement
+		?? document.body;
+	stage.appendChild(badge);
+	return badge;
 }
 
 /** Context-popup mount point: from index.html, or at body end. */

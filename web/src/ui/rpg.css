@@ -509,6 +509,47 @@ body.keyboard-open {
 	}
 }
 
+
+/* -- Narrator writing overlay --------------------------------------- */
+/* Top-left counterpart to #time-icon (top-right): same pill,
+   grid overlay in the terminal cell, displaces nothing. */
+#narrator-badge {
+	grid-area: terminal;
+	justify-self: start;
+	align-self: start;
+	z-index: 5;
+	margin: 8px;
+	pointer-events: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 34px;
+	padding: 4px 12px 4px 8px;
+	border: 1px solid rgba(143, 163, 196, 0.45);
+	border-radius: 999px;
+	background: rgba(5, 7, 15, 0.62);
+	color: var(--text);
+	font: inherit;
+	font-size: 0.78rem;
+	line-height: 1;
+	white-space: nowrap;
+	opacity: 1;
+	transition: opacity 0.4s ease;
+}
+#narrator-badge[hidden] { display: none; }
+#narrator-badge.narrator-badge-fade { opacity: 0; }
+.narrator-badge-icon { display: inline-block; font-size: 1rem; }
+#narrator-badge[data-state="used"] .narrator-badge-icon { color: #4ade80; font-weight: 700; }
+#narrator-badge[data-state="fallback"] .narrator-badge-icon { color: #ff5252; font-weight: 700; }
+.narrator-badge-spin { animation: narrator-spin 1.2s linear infinite; }
+@keyframes narrator-spin {
+	from { transform: rotate(0deg); }
+	to { transform: rotate(360deg); }
+}
+@media (max-width: 48rem) {
+	#narrator-badge { margin: 6px; height: 32px; font-size: 0.72rem; }
+}
+
 /* -- Tap-button action row -------------------------------------------- */
 
 #actions {

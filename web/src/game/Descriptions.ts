@@ -101,6 +101,19 @@ export class Descriptions {
 		"bank-roof": ["Every bank roof slab is numbered in faded paint, because Elior accounts for roofs too.", "A pigeon nest in the one unnumbered corner is lined with ledger ribbon."],
 		"spell-shop-roof": ["Chalk runes ring Ali's chimney, refreshed often enough that the chalk never fades.", "The book-shaped weather vane turns pages in the wind, reading the sky."],
 		"market-roof": ["Canvas awnings drum underfoot, holding rainwater in bright pockets between market days.", "Price tags from seasons past flutter from the stall frames, still advertising peaches."],
+		"blacksmith": ["The forge's anvil is scarred bright where ten thousand honest blows landed; the quench barrel steams beside it.", "Racks of iron gear line the forge walls, every piece replaceable because Ben makes more.", "Lugnut the grey workshop cat supervises the forge from its warmest spot, inspecting boots for grease.", "The coal-bright hearth breathes with the bellows, and hammer-sound carries from the forge across town."],
+		"blacksmith-roof": ["Heat shimmers off the forge roof tiles in a column you could steer by.", "Bent nails line the forge ridge, sorted by how badly they bent."],
+		"mayor-hall": ["The mayor's hall flag snaps over flower boxes and a door that is always, pointedly, open.", "A charter under glass and a civic notice board anchor the mayor's hall."],
+		"flower-garden": ["Raised beds and a worn bench anchor the flower garden; bees work the blooms like it is their job.", "A small sign in the flower garden reads: PLEASE ENJOY. THE BEES INSIST."],
+		"woods-edge": ["The woods notice board is nailed to a post where town stops pretending it is in charge.", "Mushrooms ring a stump at the woods edge, and the trees get serious quickly."],
+		"house-plot": ["A fence, good soil, and a FOR SALE sign mark the house plot.", "The house plot catches the morning sun like it was saving it for you."],
+		"home-garden": ["Your garden beds wait in honest dirt and sun.", "Whatever you planted in your garden grows with the town's days."],
+		"home-orchard": ["Young fruit trees stand in your orchard, taking their time.", "Your orchard grass grows long between the trees."],
+		"home-interior": ["Your house holds its quiet the way a chest holds what you cannot bear to lose.", "The hearth, the bed, the locking door: your house, yours."],
+		"shop-back-alley": ["Crates and barrels crowd the back alley behind Rose's shop; deliveries come this way.", "A cat-sized gap in the fence behind Rose's shop is worn smooth."],
+		"spell-shop-back-alley": ["Chalk runes ring the back step behind Ali's spell shop, one just saying NO.", "The back alley behind Ali's shop hums faintly of ozone and old paper."],
+		"retrain-shop": ["Twelve class banners hang at exactly the same height in Wickhin's retraining shop.", "Mirrors in Wickhin's shop show you a half-step to the left of yourself."],
+		"retrain-shop-roof": ["Twelve small weather vanes on Wickhin's roof point twelve slightly different ways.", "A chalked practice sigil by Wickhin's chimney has a thoughtful line through it."],
 		"inn-room": ["The room's floorboards creak in a pattern you could learn like a song, if you stayed long enough.", "Someone has scratched a tiny map of the town into the windowsill, gate and all.", "The chest's lid bears ring-marks from cups set down by travelers planning tomorrow.", "Through the floor comes the common room's murmur, muffled into something almost like weather."]
 	};
 	/** Short place-specific detail for the concise tier. */
@@ -123,6 +136,19 @@ export class Descriptions {
 		"bank-roof": ["Flat stone, iron railings, and a view of the dungeon stairs.", "Birds do not respect ledgers, whatever Elior says."],
 		"spell-shop-roof": ["The roof hums faintly, and ozone tickles your nose.", "Runes ring the chimney in Ali's precise hand."],
 		"market-roof": ["Canvas drum-tight under your boots, square laid out below.", "Between market days, the awnings dream of crowds."],
+		"blacksmith": ["Hammer, hearth, and Lugnut supervising: the forge at work.", "Iron on the racks, coal in the hearth, Ben appraising your gear."],
+		"blacksmith-roof": ["Warm tiles over the hearth's breath, whole town below.", "Everything up here is either hot or Lugnut's."],
+		"mayor-hall": ["Flag, flower boxes, and a door pointedly open.", "Deeds, upgrades, and town-moving, all from one tidy hall."],
+		"flower-garden": ["Bees, blooms, and a bench facing the flowers.", "The garden is tended with love and a very small trowel."],
+		"woods-edge": ["Shade, birdsong, and a path that thinks about continuing.", "Town sounds reach the woods edge softened to a murmur."],
+		"house-plot": ["Good soil, a fence, and a house that could be yours.", "Room for a garden, an orchard, and a porch."],
+		"home-garden": ["Soil, sun, and whatever you planted.", "Your garden grows while you are away."],
+		"home-orchard": ["Young trees and future fruit.", "The orchard takes its time, then gives generously."],
+		"home-interior": ["Your floor, your walls, your locking door.", "Home, with storage that outlives you."],
+		"shop-back-alley": ["Deliveries come this way; gossip leaves.", "Crates, barrels, and Rose's honest back door."],
+		"spell-shop-back-alley": ["Chalk runes and a faint hum behind Ali's shop.", "One rune just says NO, in three alphabets."],
+		"retrain-shop": ["Same person, new road, health untouched.", "Twelve banners, one tailor's dummy, three professions."],
+		"retrain-shop-roof": ["Twelve vanes, twelve directions, one town deciding.", "Every roof looks like a choice somebody made."],
 		"inn-room": ["Your room holds its quiet the way the chest holds your things.", "Downstairs murmurs; up here, the lock clicks and the day lets go."]
 	};
 	private static readonly TOWN_CLOSING: string[] = [
@@ -141,6 +167,9 @@ export class Descriptions {
 		"Erika": ["Erika wipes a table that is already clean, listening to the room the way innkeepers do.", "Erika hums while she works, a tune with more verses than anyone remembers teaching her.", "Erika carries two bowls and a conversation at once, and drops neither."],
 		"Ali": ["Ali annotates a margin, frowns, and annotates the annotation.", "Ali holds a scroll to the light, reading something that is not on the page.", "Ali sorts scrolls by trouble, murmuring the names like a roll call of old friends."],
 		"Mousey": ["Mousey sets out bandages in a neat row, hopeful and realistic in equal measure.", "Mousey waters a small herb pot by the door, talking to it like a patient.", "Mousey sweeps the steps in short, thorough strokes, holy symbol catching the light."],
+		"Ben": ["Ben looks up from the work, hammer paused, appraising your gear the way Rose appraises your purse.", "Ben quenches a blade and watches the steam like it owes him an answer.", "Ben scratches Lugnut behind one ear without looking, a treaty renewed daily."],
+		"Liefling": ["Mayor Liefling knows every resident by name, including the ones who arrive with new faces.", "Liefling aligns the civic notice board's corners, satisfied by both."],
+		"Wickhin": ["Wickhin looks up from a ledger of lives re-threaded.", "Wickhin measures you for a profession the way tailors measure shoulders."],
 		"Skye": ["Skye arranges the blanket stall by value and by story, in that order.", "Skye turns a recovered trinket over once, pricing the memory as well as the metal."]
 	};
 	private static readonly NPC_DEAD: Record<string, string[]> = {
@@ -149,6 +178,9 @@ export class Descriptions {
 		"Erika": ["The hearth is cold, and the common room holds its breath without her.", "The guest book lies closed; no new names will be welcomed here."],
 		"Ali": ["The pigeonholes stand empty, and the ozone smell is fading from the step.", "Chalk runes on the step are weathering away, unrefreshed."],
 		"Mousey": ["The herb pot by the door is dry, and the bandages are no longer laid out.", "No humming comes from the church steps anymore."],
+		"Ben": ["The forge is cold and Lugnut's warm spot by the hearth is empty.", "No hammer sounds from the forge anymore."],
+		"Liefling": ["The mayor's hall flag hangs at half-mast.", "Nobody is left to sell deeds or move the town."],
+		"Wickhin": ["The banners hang still and the mirrors show only you.", "The class you have is the class you keep now."],
 		"Skye": ["The blanket stall is gone from the gate, and what the dead carried stays lost."]
 	};
 	private static readonly LAMP_ACTIVITY: Record<string, string[]> = {

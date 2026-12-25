@@ -810,10 +810,19 @@ export class Exploration {
       await Typewriter.Type(Descriptions.dungeonDark(descriptionState));
     } else {
       const entry = Descriptions.dungeonEntryOverride(descriptionState);
-      await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+"|entry",place:"dungeon floor "+this.dungeonField.floor,kind:"dungeon room",canned:(entry ?? room.description) + " " + Descriptions.dungeonConcise(descriptionState),exits:[...room.exits.keys()].map(d=>d.label),present:room.hasLiveEnemy()?[room.enemyName as string]:[],items:[]}));
-    }
-    if (!room.darkUnlit() && room.lookedAround && room.lookDescription != null && room.lookDescription.trim() !== "") {
-      await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+"|look",place:"dungeon floor "+this.dungeonField.floor,kind:"dungeon look around",canned:room.lookDescription + " " + Descriptions.dungeonLook(descriptionState),exits:[...room.exits.keys()].map(d=>d.label),present:[],items:[],full:true}));
+      const showLook = room.lookedAround && room.lookDescription != null && room.lookDescription.trim() !== "";
+      if (Settings.aiNarrator) {
+        // One combined scene, as in town: entry+look tiers printed
+        // back to back doubled every room under the narrator.
+        const canned = (entry ?? room.description) + " " + Descriptions.dungeonConcise(descriptionState)
+          + (showLook ? " " + room.lookDescription + " " + Descriptions.dungeonLook(descriptionState) : "");
+        await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+(showLook?"|look":"|entry"),place:"dungeon floor "+this.dungeonField.floor,kind:showLook?"dungeon look around":"dungeon room",canned,exits:[...room.exits.keys()].map(d=>d.label),present:room.hasLiveEnemy()?[room.enemyName as string]:[],items:[],full:showLook}));
+      } else {
+        await Typewriter.Type((entry ?? room.description) + " " + Descriptions.dungeonConcise(descriptionState));
+        if (showLook) {
+          await Typewriter.Type(room.lookDescription + " " + Descriptions.dungeonLook(descriptionState));
+        }
+      }
     }
     if (this.enteredFromField != null && room.exits.has(this.enteredFromField)) {
       await Typewriter.Type(
