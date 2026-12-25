@@ -1227,7 +1227,7 @@ export class Game {
 			// back to back doubled every tile (2026-12-25 playtest).
 			const canned = (tile.describe(this.town()) ?? "") + " " + Descriptions.townConcise(descriptionState)
 				+ (showLook ? " " + (tile.describeLook(this.town()) ?? "") + " " + Descriptions.townLook(descriptionState) : "");
-			await Typewriter.Type(await narrate({key:this.town().name+"|town|"+tile.id+(showLook?"|look":"|entry")+"|"+this.town().clock.sceneKey(),place:tile.name+", "+this.town().name,kind:showLook?"town look around":"town tile",canned,exits:[...TownMap.exits(tile).keys()].map(d=>d.label),present:this.narratorPresent(tile),absent:this.narratorAbsent(tile),items:[],time:this.town().clock.phase(),calendar:this.town().clock.dateLabel(),season:this.town().clock.season(),weather:this.town().clock.weather(),full:showLook}));
+			await Typewriter.Type(await narrate({key:this.town().name+"|town|"+tile.id+(showLook?"|look":"|entry")+"|"+this.town().clock.sceneKey(),place:tile.name+", "+this.town().name,kind:showLook?"town look around":"town tile",canned,exits:[...TownMap.exits(tile).keys()].map(d=>d.label),present:this.narratorPresent(tile),absent:this.narratorAbsent(tile),items:[],features:tile.feature!=null?[tile.feature]:[],light:"lit",time:this.town().clock.phase(),calendar:this.town().clock.dateLabel(),season:this.town().clock.season(),weather:this.town().clock.weather(),full:showLook}));
 		}
 		else
 		{
