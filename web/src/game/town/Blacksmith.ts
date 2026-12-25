@@ -98,7 +98,7 @@ export class Blacksmith {
    */
   static sellPrice(item: Item, opinionMult = 1): number {
     return Math.max(1, Math.ceil(
-      item.value * 100 * 1.25 * opinionMult - 1e-9));
+      Items.effectiveValueGp(item) * 100 * 1.25 * opinionMult - 1e-9));
   }
 
   /**
@@ -115,7 +115,7 @@ export class Blacksmith {
     if (!Blacksmith.isForgeGear(item)) {
       return null;
     }
-    const raw = Math.floor(item.value * 100 * 0.60 * opinionMult + 1e-9);
+    const raw = Math.floor(Items.effectiveValueGp(item) * 100 * 0.60 * opinionMult + 1e-9);
     const cap = Blacksmith.sellPrice(item, opinionMult) - 1;
     if (cap < 1) {
       return null;
