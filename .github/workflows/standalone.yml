@@ -43,13 +43,27 @@ jobs:
             Copy-Item llama-tmp/* src-tauri/bin/ -Recurse -Force
             Remove-Item llama-tmp -Recurse -Force
           }
-      - name: Build Tauri app
+      # NSIS installers cap at 2 GB and the model alone is ~2 GB, so CI
+      # ships a portable folder (exe + models/ + bin/) instead.
+      - name: Install tauri-cli
+        shell: pwsh
+        run: cargo install tauri-cli --version '^2' --locked
+      - name: Generate icons
+        shell: pwsh
+        run: cargo tauri icon web/icons/icon-512.png
+      - name: Build Tauri app (no bundle)
+        shell: pwsh
+        run: cargo tauri build --no-bundle
+      - name: Assemble portable folder
         shell: pwsh
         run: |
-          cargo install tauri-cli --version '^2' --locked
-          cargo tauri icon web/icons/icon-512.png
-          cargo tauri build
+          New-Item -ItemType Directory -Force portable | Out-Null
+          Copy-Item src-tauri/target/release/text-based-rpg.exe portable/
+          Copy-Item src-tauri/models portable/models -Recurse
+          Copy-Item src-tauri/bin portable/bin -Recurse
+          Get-ChildItem portable -Recurse | Measure-Object Length -Sum
       - uses: actions/upload-artifact@v4
         with:
-          name: text-based-rpg-windows
-          path: src-tauri/target/release/bundle/
+          name: text-based-rpg-windows-portable
+          path: portable/
+          compression-level: 0
