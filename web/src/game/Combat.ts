@@ -15,6 +15,8 @@ import type { ContextChoice, GameIO } from "../util/GameIO.js";
 import { printsActionOptions } from "../util/GameIO.js";
 import { Style } from "../util/Style.js";
 import { Rng } from "../util/Rng.js";
+import { playerRoll } from "../util/DiceRoll.js";
+import { Settings } from "../util/Settings.js";
 import { Typewriter } from "../util/Typewriter.js";
 import { Save } from "../util/savegame/Save.js";
 
@@ -235,7 +237,9 @@ export class Combat
 	private async InitiativePhase(): Promise<boolean>
 	{
 		await Typewriter.Type("\nRolling for " + this.character.name + "'s initiative.");
-		this.character.stats.core.initiative = this.character.stats.core.GetInitiative();
+		this.character.stats.core.initiative = Settings.dicePopup
+			? await playerRoll(this.io, "Initiative", "d20") + this.character.stats.core.GetDexterityMod()
+			: this.character.stats.core.GetInitiative();
 		await Typewriter.Type("Got: " + this.character.stats.core.initiative + "\n");
 		await Typewriter.Type("Rolling for " + this.enemy.name + "'s initiative.");
 		this.enemy.stats.initiative = this.enemy.stats.GetInitiative();
@@ -624,7 +628,7 @@ export class Combat
 			const foe = this.enemy.name.toLowerCase();
 			const undead = foe.includes("ghost") || foe.includes("skeleton")
 				|| foe.includes("zombie");
-			const damage = Rng.roll("2d6") + this.character.castingMod();
+			const damage = await playerRoll(this.io, "Channel Divinity", "2d6") + this.character.castingMod();
 			if (undead)
 			{
 				this.enemy.hp -= damage;
@@ -873,7 +877,7 @@ export class Combat
 		{
 		case Spells.Kind.HEAL:
 		{
-			const heal = Math.max(1, Rng.roll(spellDice) + mod + mpBonus
+			const heal = Math.max(1, await playerRoll(this.io, spellName + " healing", spellDice) + mod + mpBonus
 				+ (spellName === "Mass Healing Word" ? this.character.level : 0));
 			this.character.health.Restore(heal);
 			await Typewriter.Type("\nYou cast " + spellName + " and recover " + heal + " HP.",
@@ -915,7 +919,7 @@ export class Combat
 		default:
 		{
 			const autoHit = spellName === "Magic Missile";
-			const attack = Rng.roll("d20") + this.character.spellAttackBonus();
+			const attack = await playerRoll(this.io, spellName + " attack", "d20") + this.character.spellAttackBonus();
 			if (!autoHit && !saveForHalf && attack < this.enemy.ac)
 			{
 				await Typewriter.Type("\nYour " + spellName + " misses " + this.enemy.name + ".",
@@ -927,7 +931,7 @@ export class Combat
 			{
 				dice = "2d10";
 			}
-			let damage = Math.max(1, Rng.roll(dice) + mpBonus
+			let damage = Math.max(1, await playerRoll(this.io, spellName + " damage", dice) + mpBonus
 				+ (spellLevel === 0 ? mod : 0) + (empowered ? Math.max(1, mod) : 0));
 			if (saveForHalf)
 			{
@@ -965,11 +969,14 @@ export class Combat
 		}
 
 		await Typewriter.Type("\nRolling for attack.");
-		let roll = this.character.stats.core.GetAttackRoll() + Cooking.attackBonus({version:1 as const,knownRecipes:this.character.knownRecipes,buff:this.character.dishBuff});
+		let roll = (Settings.dicePopup
+			? await playerRoll(this.io, "Attack roll", "d20") + this.character.stats.core.GetStrengthMod() + this.character.CalculateProficiency()
+			: this.character.stats.core.GetAttackRoll())
+			+ Cooking.attackBonus({version:1 as const,knownRecipes:this.character.knownRecipes,buff:this.character.dishBuff});
 		if (this.inspirationPending)
 		{
 			this.inspirationPending = false;
-			const inspiration = Rng.roll("1d6");
+			const inspiration = await playerRoll(this.io, "Bardic Inspiration", "1d6");
 			roll += inspiration;
 			await Typewriter.Type("Bardic Inspiration adds +" + inspiration + ".");
 		}
@@ -978,13 +985,13 @@ export class Combat
 		{
 			await Typewriter.Type("\nAttacking " + this.enemy.name + " with " + weaponName);
 			await Typewriter.Type("Rolling for damage");
-			roll = Math.max(1, Rng.roll(damageDice) + this.character.stats.core.GetStrengthMod());
+			roll = Math.max(1, await playerRoll(this.io, weaponName + " damage", damageDice) + this.character.stats.core.GetStrengthMod());
 			if (this.smiteDeclared || this.greaterSmiteDeclared)
 			{
 				const greater = this.greaterSmiteDeclared;
 				if (this.character.spendSmite(greater))
 				{
-					const smite = Rng.roll(greater ? "3d8" : "2d8");
+					const smite = await playerRoll(this.io, "Divine Smite", greater ? "3d8" : "2d8");
 					roll += smite;
 					const fallen = this.character.isFallenPaladin();
 					await Typewriter.Type("Divine smite! Your blade flares with "
@@ -996,14 +1003,14 @@ export class Combat
 			}
 			if (this.markDice !== null)
 			{
-				const mark = Rng.roll(this.markDice);
+				const mark = await playerRoll(this.io, "Mark damage", this.markDice);
 				roll += mark;
 				await Typewriter.Type("Your mark bites for +" + mark + " damage.", Style.XP);
 			}
 			if (this.character.poisonedWeapon)
 			{
 				this.character.poisonedWeapon = false;
-				const poison = Rng.roll("2d4");
+				const poison = await playerRoll(this.io, "Poison damage", "2d4");
 				roll += poison;
 				await Typewriter.Type("Basic poison bites for +" + poison
 					+ " damage.", Style.XP);
@@ -1015,7 +1022,7 @@ export class Combat
 				? null : Enchantments.of(weapon);
 			if (element !== null)
 			{
-				const elemental = Rng.roll(Enchantments.DAMAGE_DICE);
+				const elemental = await playerRoll(this.io, "Elemental damage", Enchantments.DAMAGE_DICE);
 				roll += elemental;
 				await Typewriter.Type("The " + weaponName + " bites with "
 					+ element.noun + ". +" + elemental + " "
@@ -1171,8 +1178,8 @@ export class Combat
 	{
 		if (this.combatTestMode)
 		{
-			this.character.health.Restore(
-				Rng.roll(Items.LESSER_POTION_OF_HEALING.level.getValue()));
+			this.character.health.Restore(await playerRoll(this.io,
+				"Healing potion", Items.LESSER_POTION_OF_HEALING.level.getValue()));
 			await Typewriter.Type("\nYou have " + this.character.health.current + " HP left.");
 			return true;
 		}
@@ -1208,7 +1215,7 @@ export class Combat
 			this.character.inventory.items.splice(index, 1);
 		}
 		const before = this.character.health.current;
-		potion.onUse(this.character);
+		potion.onUseRolled(this.character, await playerRoll(this.io, potion.name, potion.level.getValue()));
 		await Typewriter.Type("\nYou drink the " + potion.name + " and recover "
 			+ (this.character.health.current - before) + " HP.", Style.HEALING);
 		await Typewriter.Type("You have " + this.character.health.current + " HP left.");
@@ -1301,7 +1308,7 @@ export class Combat
 			{
 				this.removeItem(item);
 			}
-			this.character.health.Restore(Rng.roll("1d4+1"));
+			this.character.health.Restore(await playerRoll(this.io, "Healer's kit", "1d4+1"));
 			await Typewriter.Type("\nYou patch yourself up with the healer's kit "
 				+ "and recover " + (this.character.health.current - before)
 				+ " HP. (" + (item.charges ?? 0) + " charges left)",
@@ -1319,7 +1326,7 @@ export class Combat
 		}
 		const bonus = def.kind === "food"
 			? Gear.foodBonus(this.character.inventory.items) : 0;
-		this.character.health.Restore(Rng.roll(def.heal as string) + bonus);
+		this.character.health.Restore(await playerRoll(this.io, item.name, def.heal as string) + bonus);
 		if (Gear.spendCharge(item) !== "spent")
 		{
 			this.removeItem(item);
@@ -1402,7 +1409,7 @@ export class Combat
 			return true;
 		}
 		// Thrown vial: ranged attack roll.
-		const roll = Rng.roll("d20")
+		const roll = await playerRoll(this.io, "Throw " + item.name, "d20")
 			+ this.character.stats.core.GetDexterityMod()
 			+ this.character.CalculateProficiency();
 		await Typewriter.Type("\nYou throw the " + item.name + " at " + foe
@@ -1418,19 +1425,19 @@ export class Combat
 		{
 			const undead = /ghost|skeleton|zombie|undead|vampire|wight/i
 				.test(foe + " " + this.enemy.baseName);
-			damage = Rng.roll(undead ? "2d6" : "1d4");
+			damage = await playerRoll(this.io, "Holy Water damage", undead ? "2d6" : "1d4");
 			await Typewriter.Type("Holy water bursts over " + foe + " for "
 				+ damage + (undead ? " radiant" : " splash")
 				+ " damage.", Style.DAMAGE_DEALT);
 		} else if (item.name === "Acid Vial")
 		{
-			damage = Rng.roll("2d6");
+			damage = await playerRoll(this.io, "Acid Vial damage", "2d6");
 			await Typewriter.Type("Acid eats into " + foe + " for " + damage
 				+ " damage.", Style.DAMAGE_DEALT);
 		} else
 		{
 			// Alchemist's Fire: sticky flame, burning for 2 turns.
-			damage = Rng.roll("1d4") + (this.enemyOiled ? Rng.roll("1d6") : 0);
+			damage = await playerRoll(this.io, "Alchemist's Fire damage", "1d4") + (this.enemyOiled ? await playerRoll(this.io, "Oil bonus damage", "1d6") : 0);
 			this.enemyOiled = false;
 			this.enemyBurningTurns = 2;
 			await Typewriter.Type("Alchemist's fire clings and burns " + foe
@@ -1473,7 +1480,7 @@ export class Combat
 					+ " steps between them. (save " + save + " vs 12)");
 			} else
 			{
-				const damage = Rng.roll("1d4");
+				const damage = await playerRoll(this.io, "Caltrops damage", "1d4");
 				this.enemyAttackPenalty = Math.max(this.enemyAttackPenalty, 3);
 				this.enemy.hp -= damage;
 				this.damageDealt += damage;
@@ -1498,7 +1505,7 @@ export class Combat
 			break;
 		case "Hunting Trap":
 		{
-			const damage = Rng.roll("1d6");
+			const damage = await playerRoll(this.io, "Hunting Trap damage", "1d6");
 			this.enemyAttackPenalty = Math.max(this.enemyAttackPenalty, 2);
 			this.enemy.hp -= damage;
 			this.damageDealt += damage;
