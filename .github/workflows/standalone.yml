@@ -25,13 +25,18 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force src-tauri/bin | Out-Null
-          $rel = Invoke-RestMethod https://api.github.com/repos/ggml-org/llama.cpp/releases/latest
-          $asset = $rel.assets | Where-Object { $_.name -match 'bin-win-cuda.*x64\.zip$' } | Select-Object -First 1
-          if (-not $asset) { throw 'no llama.cpp CUDA x64 asset in latest release' }
-          Write-Host "llama.cpp asset: $($asset.name)"
-          curl.exe -fL -o llama.zip $asset.browser_download_url
-          Expand-Archive llama.zip -DestinationPath llama-tmp -Force
-          Copy-Item llama-tmp/* src-tauri/bin/ -Recurse -Force
+          # releases/latest is a version tag with no binaries; nightly
+          # b#### prereleases carry them. CUDA 12 build for older cards.
+          $rel = (Invoke-RestMethod 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=1')[0]
+          foreach ($pat in '^llama-.*-bin-win-cuda-12.*-x64\.zip$', '^cudart-llama-bin-win-cuda-12.*-x64\.zip$') {
+            $asset = $rel.assets | Where-Object { $_.name -match $pat } | Select-Object -First 1
+            if (-not $asset) { throw "no llama.cpp asset matching $pat in $($rel.tag_name)" }
+            Write-Host "llama.cpp asset: $($asset.name)"
+            curl.exe -fL -o llama.zip $asset.browser_download_url
+            Expand-Archive llama.zip -DestinationPath llama-tmp -Force
+            Copy-Item llama-tmp/* src-tauri/bin/ -Recurse -Force
+            Remove-Item llama-tmp -Recurse -Force
+          }
       - name: Build Tauri app
         shell: pwsh
         run: |
