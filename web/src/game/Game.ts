@@ -41,7 +41,7 @@ import { characterSnapshot } from "./CharacterSnapshot.js";
 import type { CharacterSnapshot } from "./CharacterSnapshot.js";
 import { Combat } from "./Combat.js";
 import { Descriptions } from "./Descriptions.js";
-import { narrate, narratorStatus, onNarratorStatus, prepareNarrator } from "./narrator/Narrator.js";
+import { narrate, narratorStatus, onNarratorStatus, prepareNarrator, npcFact, NAMED_ANIMALS } from "./narrator/Narrator.js";
 import type { TownDescriptionState } from "./Descriptions.js";
 import { Examine } from "./Examine.js";
 import { SettingsMenu } from "./SettingsMenu.js";
@@ -488,6 +488,7 @@ export class Game {
 				void Typewriter.TypeInstant("AI narrator (experimental): downloading / loading model\n\n"
 					+ bar + "\n\nOne-time download; later visits load from cache.", Style.COMMAND);
 			};
+			last = Math.floor(narratorStatus().progress * 20);
 			drawBar(narratorStatus().progress);
 			const off = onNarratorStatus((st) => {
 				const pct = Math.floor(st.progress * 20);
@@ -1177,6 +1178,32 @@ export class Game {
 		}
 	}
 
+	/** Present people/animals for narrator scene facts: personhood,
+	 *  role, and canonical pronouns explicit (2026-12-25 fencing:
+	 *  Lamp was narrated as furniture, Wickhin misgendered). */
+	private narratorPresent(tile: TownMap.Tile): string[] {
+		const out: string[] = [];
+		if (tile.npc !== null && this.town().alive(tile.npc)) out.push(npcFact(tile.npc.name));
+		if (this.town().lampHere(tile.id)) out.push(npcFact(TownNpc.LAMP.name));
+		if (this.town().skyeHere(tile.id)) out.push(npcFact(TownNpc.SKYE.name));
+		if (this.town().marketDuoHere(tile.id)) {
+			for (const npc of [TownNpc.LAWRENCE, TownNpc.HOLO]) {
+				if (this.town().alive(npc)) out.push(npcFact(npc.name));
+			}
+		}
+		for (const { def } of this.town().animalsHere(tile.id)) {
+			out.push(def.name + " the " + def.species + " (an animal, here on this tile)");
+		}
+		return out;
+	}
+	/** Named regulars NOT here, so the narrator cannot relocate
+	 *  them (Major on square patrol, 2026-12-25 playtest). */
+	private narratorAbsent(tile: TownMap.Tile): string[] {
+		const here = new Set(this.town().animalsHere(tile.id).map(({ def }) => def.name));
+		return Object.entries(NAMED_ANIMALS)
+			.filter(([name]) => !here.has(name))
+			.map(([name, where]) => name + " (" + where + ")");
+	}
 	private async describeTileBody(tile: TownMap.Tile, enteredFrom: Direction | null, full: boolean): Promise<void> {
 		if (tile === TownMap.INN_ROOM)
 		{
@@ -1198,7 +1225,7 @@ export class Game {
 			// back to back doubled every tile (2026-12-25 playtest).
 			const canned = (tile.describe(this.town()) ?? "") + " " + Descriptions.townConcise(descriptionState)
 				+ (showLook ? " " + (tile.describeLook(this.town()) ?? "") + " " + Descriptions.townLook(descriptionState) : "");
-			await Typewriter.Type(await narrate({key:this.town().name+"|town|"+tile.id+(showLook?"|look":"|entry"),place:tile.name+", "+this.town().name,kind:showLook?"town look around":"town tile",canned,exits:[...TownMap.exits(tile).keys()].map(d=>d.label),present:tile.npc&&this.town().alive(tile.npc)?[tile.npc.fullName()]:[],items:[],time:this.town().clock.phase(),full:showLook}));
+			await Typewriter.Type(await narrate({key:this.town().name+"|town|"+tile.id+(showLook?"|look":"|entry"),place:tile.name+", "+this.town().name,kind:showLook?"town look around":"town tile",canned,exits:[...TownMap.exits(tile).keys()].map(d=>d.label),present:this.narratorPresent(tile),absent:this.narratorAbsent(tile),items:[],time:this.town().clock.phase(),full:showLook}));
 		}
 		else
 		{
