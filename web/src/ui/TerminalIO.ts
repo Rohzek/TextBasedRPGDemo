@@ -2,6 +2,8 @@ import { Settings } from "../util/Settings.js";
 import { Style } from "../util/Style.js";
 import type {
 	ClickableItem,
+	DiceRequest,
+	DiceResult,
 	ContextChoice as EngineContextChoice,
 	GameIO,
 	MapCell,
@@ -560,6 +562,88 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 			labelSpan.textContent = label;
 		}
 		icon.hidden = false;
+	}
+
+
+	/**
+	 * Dice popup (util/GameIO.ts rollDice): modal with the
+	 * player's chosen-color die/dice. Click to roll calls the
+	 * engine roll exactly once, tumbles briefly, lands on the
+	 * exact faces/total, and Continue resolves with that result.
+	 * No backdrop/Esc dismissal: a roll in progress must land.
+	 */
+	rollDice(request: DiceRequest): Promise<DiceResult> {
+		return new Promise<DiceResult>((resolve) => {
+			const overlay = document.createElement("div");
+			overlay.className = "dice-overlay";
+			const dialog = document.createElement("div");
+			dialog.className = "dice-dialog";
+			dialog.setAttribute("role", "dialog");
+			dialog.setAttribute("aria-modal", "true");
+			dialog.setAttribute("aria-label", request.label);
+			const title = document.createElement("h2");
+			title.className = "dice-title";
+			title.textContent = request.label + " (" + request.notation + ")";
+			const tray = document.createElement("div");
+			tray.className = "dice-tray";
+			const dice: HTMLElement[] = [];
+			for (let i = 0; i < Math.max(1, request.count); i++) {
+				const die = document.createElement("div");
+				die.className = "dice-die dice-" + request.color;
+				die.dataset.sides = String(request.size);
+				die.textContent = "d" + request.size;
+				tray.appendChild(die);
+				dice.push(die);
+			}
+			const status = document.createElement("p");
+			status.className = "dice-status";
+			status.setAttribute("aria-live", "polite");
+			status.textContent = "Click to roll";
+			const button = document.createElement("button");
+			button.type = "button";
+			button.className = "dice-button";
+			button.textContent = "Click to roll";
+			let result: DiceResult | null = null;
+			button.addEventListener("click", () => {
+				if (result === null) {
+					result = request.roll();
+					button.disabled = true;
+					status.textContent = "Rolling...";
+					dice.forEach((die, i) => {
+						die.classList.add("dice-rolling");
+						let flips = 0;
+						const timer = setInterval(() => {
+							flips++;
+							die.textContent = String(
+								1 + Math.floor(Math.random() * request.size));
+							if (flips >= 9) {
+								clearInterval(timer);
+								die.classList.remove("dice-rolling");
+								die.classList.add("dice-landed");
+								die.textContent = String(result!.faces[i] ?? result!.total);
+							}
+						}, 70);
+					});
+					setTimeout(() => {
+						const faces = result!.faces.join(" + ");
+						status.textContent = result!.faces.length > 1
+							? faces + " = " + result!.total
+							: "Rolled " + result!.total;
+						button.textContent = "Continue";
+						button.disabled = false;
+						button.focus();
+					}, 700);
+				} else {
+					overlay.remove();
+					resolve(result);
+					this.focusInput();
+				}
+			});
+			dialog.append(title, tray, status, button);
+			overlay.appendChild(dialog);
+			this.popupRoot.appendChild(overlay);
+			button.focus();
+		});
 	}
 
 	/**
