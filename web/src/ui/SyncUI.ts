@@ -50,6 +50,8 @@
  *   syncActionsSlot()?.appendChild(mySyncButton);      // optional
  */
 
+import { isStandalone } from "../util/Standalone.js";
+
 export type SyncStatusTone = "idle" | "syncing" | "ok" | "error" | "conflict" | "guest";
 
 export type SyncConflictChoice = "mine" | "account" | "dismissed";
@@ -131,6 +133,20 @@ export function setSyncStatus(
 	tone: SyncStatusTone = "idle",
 ): void {
 	ensureSyncArea();
+	// Standalone (0.7.1): no account, no server, no banner. The
+	// "make an account to sync" prompt is web-only; export/import
+	// files are how saves move there.
+	if (isStandalone() && isGuestSyncStatus(text?.trim() ?? "", tone)) {
+		lastSyncText = "";
+		lastSyncTone = "idle";
+		const status = document.getElementById("sync-status");
+		if (status !== null) {
+			status.hidden = true;
+			status.textContent = "";
+		}
+		refreshSyncVisibility();
+		return;
+	}
 	lastSyncText = text?.trim() ?? "";
 	const guest = lastSyncText !== "" && isGuestSyncStatus(lastSyncText, tone);
 	lastSyncTone = guest ? "guest" : tone;
