@@ -19,8 +19,7 @@
   "bundle": {
     "active": true,
     "targets": [
-      "nsis",
-      "msi"
+      "nsis"
     ],
     "icon": [
       "icons/32x32.png",
@@ -32,6 +31,11 @@
     "resources": {
       "models/": "models/",
       "bin/": "bin/"
+    },
+    "windows": {
+      "nsis": {
+        "compression": "none"
+      }
     }
   }
 }
