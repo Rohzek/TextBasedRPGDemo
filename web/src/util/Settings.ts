@@ -38,7 +38,8 @@ export class Settings
    * character sheet, full-time, until shown again.
 	 */
 	static showMap = true;
-	static aiNarrator = false;
+	/** Standalone (Tauri) bundles the model: narrator on by default there; web opt-in. Saved setting always wins. */
+	static aiNarrator = typeof globalThis !== "undefined" && "__TAURI__" in globalThis;
 	/** Optional click-to-roll dice popup for player rolls. Off by default. */
 	static dicePopup = false;
 	/** Dice popup color; pink first, as Erika asked. */

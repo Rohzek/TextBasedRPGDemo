@@ -101,8 +101,14 @@ export function validateReason(text:string,f:SceneFacts):string|null{const t=tex
  return misgenderReason(t,f)??creatureReason(t,f);}
 export function validate(text:string,f:SceneFacts):boolean{return validateReason(text,f)===null;}
 async function loadWebllm(){const href=globalThis.location?.href??"http://localhost/rpg/";const base=href.endsWith("/")?href:href.replace(/[^/]*$/,"");const count=Number(await (await fetch(new URL("webllm-parts.txt?v=__BUILD__",base))).text());if(!Number.isInteger(count)||count<1)throw new Error("webllm missing");const parts:string[]=[];for(let i=0;i<count;i++){const res=await fetch(new URL(`webllm-part-${i}.txt?v=__BUILD__`,base));if(!res.ok)throw new Error("webllm missing");parts.push(await res.text());}const url=URL.createObjectURL(new Blob(parts,{type:"text/javascript"}));return await import(/* @vite-ignore */ url);}
+export function nativeInvoke():((cmd:string,args?:any)=>Promise<any>)|null{const t=(globalThis as any).__TAURI__;return t?.core?.invoke??t?.invoke??null;}
+let nativeReady=false;
 export function prepareNarrator():Promise<boolean>{
  if(!Settings.aiNarrator)return Promise.resolve(false);
+ const invoke=nativeInvoke();
+ if(invoke){if(nativeReady){setStatus("ready",1,"ready (native)");return Promise.resolve(true);}
+  loading??=(async()=>{setStatus("preparing",0,"starting native narrator (llama.cpp)");const ok=await invoke("narrator_prepare");if(!ok)throw new Error("native narrator unavailable (model or llama-server missing)");nativeReady=true;setStatus("ready",1,"ready (native)");return true;})();
+  return loading.then(()=>true).catch((e:any)=>{console.error("[narrator] native load failed",e);loading=null;setStatus("failed",progress,"native narrator unavailable; authored text will be used");return false;});}
  if(engine){setStatus("ready",1,"ready");return Promise.resolve(true);}
  loading??=(async()=>{
   setStatus("preparing",0,"downloading / loading model");
@@ -115,12 +121,15 @@ export function prepareNarrator():Promise<boolean>{
 export async function narrate(f:SceneFacts):Promise<string>{
  if(!Settings.aiNarrator)return f.canned;
  const hit=cache.get(f.key); if(hit){emitWriting("used",f.place);return hit;}
- if(!engine){console.log("[narrator] fell back on "+f.place+": engine not ready ("+state+")");emitWriting("fallback",f.place);void prepareNarrator();return f.canned;}
+ const invoke=nativeInvoke();
+ if(invoke&&!nativeReady){console.log("[narrator] fell back on "+f.place+": native engine not ready ("+state+")");emitWriting("fallback",f.place);void prepareNarrator();return f.canned;}
+ if(!invoke&&!engine){console.log("[narrator] fell back on "+f.place+": engine not ready ("+state+")");emitWriting("fallback",f.place);void prepareNarrator();return f.canned;}
  emitWriting("writing",f.place);
  try{
   const p=buildPrompt(f);
-  const reply:any=await Promise.race([engine.chat.completions.create({messages:[{role:"system",content:p.system},{role:"user",content:p.user}],temperature:0.8,top_p:0.9,max_tokens:220}),new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),30000))]);
-  const text=String(reply?.choices?.[0]?.message?.content??"").trim();
+  const gen=invoke?invoke("narrator_generate",{system:p.system,user:p.user}).then((t:any)=>String(t??""))
+   :engine.chat.completions.create({messages:[{role:"system",content:p.system},{role:"user",content:p.user}],temperature:0.8,top_p:0.9,max_tokens:220}).then((r:any)=>String(r?.choices?.[0]?.message?.content??""));
+  const text=String(await Promise.race([gen,new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),30000))])).trim();
   const reason=validateReason(text,f);
   if(reason!==null){console.log("[narrator] fell back on "+f.place+": validation rejected ("+reason+")");emitWriting("fallback",f.place);return f.canned;}
   cache.set(f.key,text);emitWriting("used",f.place);return text;
