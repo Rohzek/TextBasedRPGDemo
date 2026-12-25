@@ -51,6 +51,7 @@ import { printsActionOptions, printsCharacterHeader } from "../util/GameIO.js";
 import { Settings } from "../util/Settings.js";
 import { MapView } from "./MapView.js";
 import { Rng } from "../util/Rng.js";
+import { playerRoll, registerPlayerRollIo } from "../util/DiceRoll.js";
 import { Style } from "../util/Style.js";
 import { Typewriter } from "../util/Typewriter.js";
 import { Load } from "../util/savegame/Load.js";
@@ -104,6 +105,7 @@ export class Game {
 
 
 	constructor(io: GameIO, saves: string[], combatTestMode = false) {
+		registerPlayerRollIo(io);
 		this.io = io;
 		this.saves = [...saves];
 		this.combatTestMode = combatTestMode;
@@ -1225,7 +1227,7 @@ export class Game {
 			// back to back doubled every tile (2026-12-25 playtest).
 			const canned = (tile.describe(this.town()) ?? "") + " " + Descriptions.townConcise(descriptionState)
 				+ (showLook ? " " + (tile.describeLook(this.town()) ?? "") + " " + Descriptions.townLook(descriptionState) : "");
-			await Typewriter.Type(await narrate({key:this.town().name+"|town|"+tile.id+(showLook?"|look":"|entry"),place:tile.name+", "+this.town().name,kind:showLook?"town look around":"town tile",canned,exits:[...TownMap.exits(tile).keys()].map(d=>d.label),present:this.narratorPresent(tile),absent:this.narratorAbsent(tile),items:[],time:this.town().clock.phase(),full:showLook}));
+			await Typewriter.Type(await narrate({key:this.town().name+"|town|"+tile.id+(showLook?"|look":"|entry")+"|"+this.town().clock.sceneKey(),place:tile.name+", "+this.town().name,kind:showLook?"town look around":"town tile",canned,exits:[...TownMap.exits(tile).keys()].map(d=>d.label),present:this.narratorPresent(tile),absent:this.narratorAbsent(tile),items:[],time:this.town().clock.phase(),calendar:this.town().clock.dateLabel(),season:this.town().clock.season(),weather:this.town().clock.weather(),full:showLook}));
 		}
 		else
 		{
@@ -1575,7 +1577,7 @@ export class Game {
 		switch (result.kind())
 		{
 		case Examine.Kind.FOUND: {
-			await Typewriter.Type("\n" + await narrate({key:this.town().name+"|examine|"+tile.id+"|"+result.target()!.name(),place:tile.name,kind:"examine",canned:result.target()!.text(),exits:[],present:[],items:[result.target()!.name()]})
+			await Typewriter.Type("\n" + await narrate({key:this.town().name+"|examine|"+tile.id+"|"+result.target()!.name()+"|"+this.town().clock.sceneKey(),place:tile.name,kind:"examine",canned:result.target()!.text(),exits:[],present:[],items:[result.target()!.name()],time:this.town().clock.phase(),calendar:this.town().clock.dateLabel(),season:this.town().clock.season(),weather:this.town().clock.weather()})
 				+ Descriptions.examineDetail(this.town().name + "|" + tile.id,
 					result.target()!.name(), result.target()!.text()));
 			// Examining something makes the tile familiar:
@@ -3411,7 +3413,7 @@ export class Game {
 		await Typewriter.Type("You step past the last fence and the trees close politely behind you. The woods are enchanted: different every visit, and 'leave woods' works from anywhere.", Style.EXIT);
 		while (true) {
 			this.io.clearScreen();
-			await Typewriter.Type(await narrate({key:"woods|"+Woods.currentTile(woods).x+","+Woods.currentTile(woods).y+"|entry",place:"the enchanted woods",kind:"woods tile",canned:Woods.describeTile(woods, undefined, this.character),exits:Woods.exits(woods).map(d=>d.label),present:[],items:[]}), Style.EXIT);
+			await Typewriter.Type(await narrate({key:"woods|"+Woods.currentTile(woods).x+","+Woods.currentTile(woods).y+"|entry|"+this.town().clock.sceneKey(),place:"the enchanted woods",kind:"woods tile",canned:Woods.describeTile(woods, undefined, this.character)+" "+this.town().clock.weatherLine()+" "+this.town().clock.seasonLine(),exits:Woods.exits(woods).map(d=>d.label),present:[],items:[],time:this.town().clock.phase(),calendar:this.town().clock.dateLabel(),season:this.town().clock.season(),weather:this.town().clock.weather()}), Style.EXIT);
 			this.setActions(Woods.actions(woods, this.character));
 			this.emitTimeOfDay(true);
 			this.io.setContextChoices?.(Woods.examinables(woods, this.character).map(t => ({
@@ -3467,7 +3469,7 @@ export class Game {
 					await Typewriter.Type(Woods.takeLoot(woods, this.character).message, Style.ITEM);
 				}
 			} else if (choice === "hunt" || choice.startsWith("hunt ")) {
-				const result = Woods.huntHere(woods, this.character);
+				const result = Woods.huntHere(woods, this.character, Woods.currentTile(woods).animalId != null ? await playerRoll(this.io, "Hunt", "d20") : undefined);
 				await Typewriter.Type(result.message, Style.ITEM);
 				if (result.outcome === "combat" && result.enemy != null) {
 					const outcome = await new Combat(this.io, this.character).Encounter(result.enemy);
@@ -3484,12 +3486,15 @@ export class Game {
 					}
 				}
 			} else if (choice === "look" || choice === "look around" || choice === "l") {
-				await Typewriter.Type(await narrate({key:"woods|"+Woods.currentTile(woods).x+","+Woods.currentTile(woods).y+"|look",place:"the enchanted woods",kind:"woods look",canned:Woods.look(woods, this.character),exits:Woods.exits(woods).map(d=>d.label),present:[],items:[],full:true}), Style.EXIT);
+				await Typewriter.Type(await narrate({key:"woods|"+Woods.currentTile(woods).x+","+Woods.currentTile(woods).y+"|look|"+this.town().clock.sceneKey(),place:"the enchanted woods",kind:"woods look",canned:Woods.look(woods, this.character)+" "+this.town().clock.weatherLine()+" "+this.town().clock.seasonLine(),exits:Woods.exits(woods).map(d=>d.label),present:[],items:[],time:this.town().clock.phase(),calendar:this.town().clock.dateLabel(),season:this.town().clock.season(),weather:this.town().clock.weather(),full:true}), Style.EXIT);
 			} else if (choice === "fish" || choice.startsWith("fish ")
 					|| choice === "use fishing tackle" || choice === "use improvised fishing rod"
 					|| choice.startsWith("use fishing tackle on ")
 					|| choice.startsWith("use improvised fishing rod on ")) {
-				await Typewriter.Type(Woods.fish(woods, this.character).message, Style.ITEM);
+				const fishTile = Woods.currentTile(woods);
+				const fishRoll = (fishTile.kind === "stream" || fishTile.kind === "pond") && fishTile.waterDepth > 0 && fishTile.fishStock > 0
+					? await playerRoll(this.io, "Fishing", "d20") : undefined;
+				await Typewriter.Type(Woods.fish(woods, this.character, fishRoll).message, Style.ITEM);
 				const cs2 = this.cookingState(); const fade2 = Cooking.tickBuff(cs2); this.storeCooking(cs2);
 				if (fade2) await Typewriter.Type(fade2, Style.ITEM);
 			} else if (choice === "recharge" || choice.startsWith("recharge ")) {
@@ -3601,7 +3606,7 @@ export class Game {
 				|| choice === "carry cat" || choice.startsWith("coax "))
 		{
 			await Typewriter.Type(Quests.coaxCat(this.town(), this.character,
-					tile.id, Rng.roll("d20")), Style.NPC);
+					tile.id, await playerRoll(this.io, "Coax the cat", "d20")), Style.NPC);
 			this.town().save();
 			return true;
 		}
@@ -4897,7 +4902,7 @@ export class Game {
 				+ (this.character.character_class!.getName().toLowerCase() === ("rogue").toLowerCase()
 						? this.character.CalculateProficiency() : 0)
 				+ Gear.stealBonus(this.character.inventory.items);
-		let roll: number = Rng.roll("d20") + bonus;
+		let roll: number = await playerRoll(this.io, "Stealth (steal)", "d20") + bonus;
 		await Typewriter.Type("You try to steal from " + npc.fullName() + "... (stealth "
 				+ roll + " vs DC " + dc + ")");
 		if (roll < dc)
@@ -5033,7 +5038,7 @@ export class Game {
 			let dc: number = 12 + Math.max(0, Math.trunc(-this.town().opinion(npc) / 10)) + Math.trunc(fight.damageDealt / 10)
 					+ attempts[0] * 2;
 			attempts[0]++;
-			let roll: number = Rng.roll("d20") + this.character.stats.core.GetCharismaMod()
+			let roll: number = await playerRoll(this.io, "Persuasion (defuse)", "d20") + this.character.stats.core.GetCharismaMod()
 					+ this.character.CalculateProficiency();
 			await Typewriter.Type("\nYou lower your weapon and talk fast. (persuasion " + roll
 					+ " vs DC " + dc + ")");
@@ -5350,7 +5355,7 @@ export class Game {
 		let before: number = this.character.health.current;
 		if (item instanceof ItemPotion) {
 			removeValue(pack, item);
-			item.onUse(this.character);
+			item.onUseRolled(this.character, await playerRoll(this.io, item.name, item.level.getValue()));
 			await Typewriter.Type("You drink the " + item.name + " and recover "
 					+ (this.character.health.current - before) + " HP. ("
 					+ this.character.health.current + "/"
@@ -5366,7 +5371,7 @@ export class Game {
 		switch (def.kind) {
 		case "dish": {
 			const cs = { version: 1 as const, knownRecipes: this.character.knownRecipes, buff: this.character.dishBuff };
-			const eaten = Cooking.eatDish(this.character, cs, item);
+			const eaten = Cooking.eatDish(this.character, cs, item, await playerRoll(this.io, item.name, Gear.def(item.name)?.heal ?? "1d4"));
 			this.character.dishBuff = cs.buff;
 			await Typewriter.Type(eaten?.message ?? "Nothing happens.", Style.HEALING);
 			return;
@@ -5387,7 +5392,7 @@ export class Game {
 				return;
 			}
 			let bonus: number = def.kind === "food" ? Gear.foodBonus(pack) : 0;
-			this.character.health.Restore(Rng.roll(def.heal as string) + bonus);
+			this.character.health.Restore(await playerRoll(this.io, item.name, def.heal as string) + bonus);
 			if (Gear.spendCharge(item) !== "spent") {
 				removeValue(pack, item);
 			}
@@ -5406,7 +5411,7 @@ export class Game {
 			return;
 		}
 		case "healer":
-			this.character.health.Restore(Rng.roll("1d4+1"));
+			this.character.health.Restore(await playerRoll(this.io, "Healer's kit", "1d4+1"));
 			if (Gear.spendCharge(item) === "empty") {
 				removeValue(pack, item);
 			}
@@ -7886,7 +7891,10 @@ export class Game {
 			mode = mode.trim().toLowerCase();
 			if (mode.length === 0 || mode === "1" || mode.startsWith("roll"))
 			{
-				let scores: number[] = StatAssignment.rollArray();
+				let scores: number[] = [];
+				for (let i = 0; i < 6; i++) {
+					scores.push(await playerRoll(this.io, "Ability score " + (i + 1) + " of 6", "d20"));
+				}
 				await Typewriter.Type("\nYou rolled: " + StatAssignment.describeArray(scores));
 				if (await this.assignArray(scores, className)) return true;
 				if (this.lastInputWasEof) return false;
