@@ -510,7 +510,7 @@ export class Town {
   /** House ownership/upgrades/storage/crops (see Home.ts). */
   home: HomeState = new HomeState();
   /** Soft town time (see TownTime.ts). Nothing ever closes. */
-  clock: TownClock = new TownClock();
+  clock: TownClock = new TownClock(0, this.name);
   /** "animal|character" -> serial when feeding last raised affection. */
   readonly animalFeedSerial: Map<string, number> = new Map();
   /** character -> total Mousey opinion gained from feeding (cap). */
@@ -4114,7 +4114,7 @@ export class Town {
     const timeJson = Town.optObject(json, "time");
     town.clock = new TownClock(
       timeJson != null && typeof timeJson["ticks"] === "number"
-        ? timeJson["ticks"] : 0);
+        ? timeJson["ticks"] : 0, town.name);
     // v10 schedules: absent = first restock/charm a few days
     // from the loaded clock, never immediately -- migration
     // must not clear a v9 town's shelves on first load.
