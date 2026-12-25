@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild dist-js/src/main.js --bundle --minify --format=iife --outfile=dist/rpg.js && cp index.html dist/index.html && cp manifest.webmanifest sw.js dist/ && mkdir -p dist/icons && cp icons/*.png dist/icons/ && cp src/ui/rpg.css dist/rpg.css && cp src/ui/ErikasHandwriting.woff2 dist/ErikasHandwriting.woff2 && node tools/stamp-build.mjs",
+    "build": "tsc -p tsconfig.json && esbuild dist-js/src/main.js --bundle --minify --format=iife --outfile=dist/rpg.js && esbuild src/narrator-webllm.ts --bundle --minify --format=esm --outfile=dist/webllm.js && cp index.html dist/index.html && cp manifest.webmanifest sw.js dist/ && mkdir -p dist/icons && cp icons/*.png dist/icons/ && cp src/ui/rpg.css dist/rpg.css && cp src/ui/ErikasHandwriting.woff2 dist/ErikasHandwriting.woff2 && node tools/stamp-build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsc -p tsconfig.json && node --test \"dist-js/tests/*.test.js\""
   },
@@ -12,5 +12,8 @@
     "@types/node": "^26.6.12",
     "esbuild": "^0.24.0",
     "typescript": "^5.6.0"
+  },
+  "dependencies": {
+    "@mlc-ai/web-llm": "0.2.79"
   }
 }

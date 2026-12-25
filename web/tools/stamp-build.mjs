@@ -10,12 +10,12 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const hash = createHash("sha256");
-for (const file of ["dist/rpg.js", "dist/rpg.css", "dist/ErikasHandwriting.woff2"])
+for (const file of ["dist/rpg.js", "dist/rpg.css", "dist/ErikasHandwriting.woff2", "dist/webllm.js"])
 {
 	hash.update(readFileSync(new URL(`../${file}`, import.meta.url)));
 }
 const stamp = hash.digest("hex").slice(0, 12);
-for (const file of ["dist/index.html", "dist/rpg.css"])
+for (const file of ["dist/index.html", "dist/rpg.css", "dist/rpg.js"])
 {
 	const path = new URL(`../${file}`, import.meta.url);
 	const text = readFileSync(path, "utf8");

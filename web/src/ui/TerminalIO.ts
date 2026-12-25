@@ -673,7 +673,7 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	}
 
 	clearScreen(): void {
-		if (Settings.aiNarrator) { /* scene log: keep transcript, just reset controls */ } else this.terminal.textContent = "";
+		this.terminal.textContent = "";
 		this.lastPrinted = "";
 		this.recentLines = [];
 		this.actionContext = null;
