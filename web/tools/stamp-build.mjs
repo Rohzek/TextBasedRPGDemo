@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const hash = createHash("sha256");
-for (const file of ["dist/rpg.js", "dist/rpg.css", "dist/ErikasHandwriting.woff2", "dist/webllm.js"])
+for (const file of ["dist/rpg.js", "dist/rpg.css", "dist/ErikasHandwriting.woff2", "dist/webllm-part-0.txt"])
 {
 	hash.update(readFileSync(new URL(`../${file}`, import.meta.url)));
 }

@@ -12,13 +12,13 @@ function setStatus(s:NarratorState,p=progress,m=message){state=s;progress=p;mess
 export function buildPrompt(f:SceneFacts){return {system:"You are the narrator of a cozy text RPG, like a D&D DM. Second person, present tense, 2-4 vivid sentences. Describe ONLY the listed scene facts. Never invent exits, items, people, doors, or dangers. Never decide the player's actions or feelings. No lists, no meta talk.",user:`Place: ${f.place}\nKind: ${f.kind}\nTime: ${f.time??"unknown"}\nExits (only these): ${f.exits.join(", ")||"none stated"}\nPresent (only these): ${f.present.join(", ")||"no one"}\nVisible items (only these): ${f.items.join(", ")||"none"}\nAuthored description to re-voice faithfully:\n${f.canned}`}}
 const DIRS=["north","south","east","west","northeast","northwest","southeast","southwest","upstairs","downstairs"];
 export function validate(text:string,f:SceneFacts):boolean{const t=text.trim(); if(t.length<20||t.length>900)return false; const low=t.toLowerCase(); if(/secret door|hidden door|trapdoor/.test(low)&&!/secret|hidden|trapdoor/.test(f.canned.toLowerCase()))return false; for(const d of DIRS){if(new RegExp(`\\b${d}\\b`).test(low)&&!f.exits.join(" ").toLowerCase().includes(d)&&!f.canned.toLowerCase().includes(d))return false;} if(/\byou (feel|decide|choose|realize)\b/.test(low))return false; return true;}
-function webllmUrl(){const href=globalThis.location?.href??"http://localhost/rpg/";const base=href.endsWith("/")?href:href.replace(/[^/]*$/,"");return new URL("webllm.js?v=__BUILD__",base).href;}
+async function loadWebllm(){const href=globalThis.location?.href??"http://localhost/rpg/";const base=href.endsWith("/")?href:href.replace(/[^/]*$/,"");const count=Number(await (await fetch(new URL("webllm-parts.txt?v=__BUILD__",base))).text());if(!Number.isInteger(count)||count<1)throw new Error("webllm missing");const parts:string[]=[];for(let i=0;i<count;i++){const res=await fetch(new URL(`webllm-part-${i}.txt?v=__BUILD__`,base));if(!res.ok)throw new Error("webllm missing");parts.push(await res.text());}const url=URL.createObjectURL(new Blob(parts,{type:"text/javascript"}));try{return await import(/* @vite-ignore */ url);}finally{URL.revokeObjectURL(url);}}
 export function prepareNarrator():Promise<boolean>{
  if(!Settings.aiNarrator)return Promise.resolve(false);
  if(engine){setStatus("ready",1,"ready");return Promise.resolve(true);}
  loading??=(async()=>{
   setStatus("preparing",0,"downloading / loading model");
-  const mod:any=await import(/* @vite-ignore */ webllmUrl());
+  const mod:any=await loadWebllm();
   const eng=await mod.CreateMLCEngine(MODEL_ID,{initProgressCallback:(r:any)=>setStatus("preparing",typeof r?.progress==="number"?r.progress:progress,String(r?.text??"downloading / loading model"))});
   engine=eng;setStatus("ready",1,"ready");return eng;
  })();
