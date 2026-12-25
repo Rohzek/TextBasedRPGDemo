@@ -42,10 +42,26 @@ For a quick iterative test without packaging: `cargo tauri dev`.
 
 ## CI
 
-`.github/workflows/standalone.yml` builds the Windows installer on
-GitHub Actions (model/server fetched at build time from Hugging Face
-and llama.cpp releases), so no local Rust setup is needed to get an
-artifact: run the workflow, download the artifact.
+`.github/workflows/standalone.yml` builds the Windows portable folder
+on GitHub Actions (model/server fetched at build time from Hugging
+Face and llama.cpp releases), so no local Rust setup is needed to get
+an artifact: run the workflow, download the artifact.
+
+## Releases
+
+Pushing a version tag (`v*`, e.g. `v0.7.0-alpha`) builds and
+publishes a GitHub Release automatically. A manual workflow run can
+also publish one: tick `publish_release`, optionally set
+`release_tag` (blank = `v<version>` from `web/package.json`) and
+`prerelease`. Re-running for an existing tag replaces its assets and
+notes.
+
+GitHub caps each release asset at 2 GiB and the portable folder is
+~3.5 GB, so a release carries two downloads: the portable zip (exe +
+llama.cpp + empty `models/`) and the GGUF model itself, plus
+`SHA256SUMS.txt`. Players unzip, drop the `.gguf` into `models\`, and
+run `text-based-rpg.exe`. Release notes and the zip's README carry
+the "Built with Llama" attribution and license link.
 
 ## Saves
 
