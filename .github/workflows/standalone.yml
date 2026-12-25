@@ -20,19 +20,22 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force src-tauri/models | Out-Null
-          curl.exe -L -o src-tauri/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf https://huggingface.co/lmstudio-community/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf
+          curl.exe -fL -o src-tauri/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf https://huggingface.co/lmstudio-community/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf
       - name: Fetch llama.cpp CUDA server
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force src-tauri/bin | Out-Null
           $rel = Invoke-RestMethod https://api.github.com/repos/ggml-org/llama.cpp/releases/latest
           $asset = $rel.assets | Where-Object { $_.name -match 'bin-win-cuda.*x64\.zip$' } | Select-Object -First 1
-          curl.exe -L -o llama.zip $asset.browser_download_url
+          if (-not $asset) { throw 'no llama.cpp CUDA x64 asset in latest release' }
+          Write-Host "llama.cpp asset: $($asset.name)"
+          curl.exe -fL -o llama.zip $asset.browser_download_url
           Expand-Archive llama.zip -DestinationPath llama-tmp -Force
           Copy-Item llama-tmp/* src-tauri/bin/ -Recurse -Force
       - name: Build Tauri app
+        shell: pwsh
         run: |
-          cargo install tauri-cli --version "^2" --locked
+          cargo install tauri-cli --version '^2' --locked
           cargo tauri build
       - uses: actions/upload-artifact@v4
         with:
