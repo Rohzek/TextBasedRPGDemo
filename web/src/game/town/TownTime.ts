@@ -28,6 +28,47 @@ export const TICKS_PER_PHASE = 6;
 /** Ticks in a full day (6 phases). */
 export const TICKS_PER_DAY = TICKS_PER_PHASE * TOWN_PHASES.length;
 
+/** Calendar (seasons/weather update): twelve 30-day months. */
+export const DAYS_PER_MONTH = 30;
+export const MONTHS_PER_YEAR = 12;
+export const DAYS_PER_YEAR = DAYS_PER_MONTH * MONTHS_PER_YEAR;
+export const MONTH_NAMES = [
+  "Frostwane", "Thawmere", "Seedfall", "Bloomtide",
+  "Greenrise", "Sunhigh", "Emberfall", "Harvestide",
+  "Goldleaf", "Mistfall", "Hearthwane", "Deepwinter",
+] as const;
+export type Season = "spring" | "summer" | "autumn" | "winter";
+export type Weather =
+  | "clear" | "overcast" | "rain" | "storm" | "fog"
+  | "snow" | "frost" | "heat" | "wind";
+
+const WEATHER_TABLE: Record<Season, Weather[]> = {
+  // Weighted by repetition; deterministic per town + date.
+  spring: ["clear", "clear", "overcast", "rain", "rain", "storm", "fog", "wind"],
+  summer: ["clear", "clear", "clear", "heat", "heat", "overcast", "storm", "wind"],
+  autumn: ["clear", "overcast", "overcast", "rain", "fog", "fog", "wind", "frost"],
+  winter: ["clear", "overcast", "snow", "snow", "frost", "frost", "fog", "wind"],
+};
+
+const WEATHER_LINES: Record<Weather, string[]> = {
+  clear: ["The sky is clear enough to make the rooftops look freshly painted.", "Clean, bright air; every chimney smoke rises straight and unhurried."],
+  overcast: ["A soft grey ceiling of cloud keeps the light gentle and shadowless.", "Overcast and mild, the kind of day that makes lamplight look early."],
+  rain: ["Rain stipples the stones and darkens every roof edge; gutters mutter to themselves.", "A steady rain has polished the cobbles and set every awning dripping."],
+  storm: ["Storm weather: wind worrying at signs, distant thunder, and rain arriving sideways in bursts.", "The sky is putting on a show, all dark bellies of cloud and sudden gusts."],
+  fog: ["Fog has softened every edge in town; familiar corners arrive a step later than expected.", "Mist threads between the buildings, turning lamplight into small held suns."],
+  snow: ["Snow is falling in a hush, rounding every roof and silencing the street.", "Fresh snow squeaks underfoot and caps the fenceposts like tiny hats."],
+  frost: ["Frost silvered the edges of everything overnight; breath comes out in visible puffs.", "A hard, bright cold: puddles skinned with ice, window corners ferned white."],
+  heat: ["Heat shimmers off the stones; shade is a currency and everyone is spending carefully.", "A heavy summer warmth hangs over the roofs, smelling of dust and warm timber."],
+  wind: ["A lively wind is rearranging leaves, laundry, and anybody's dignity it can catch.", "Wind tugs at cloaks and signboards, carrying smells from three streets away."],
+};
+
+const SEASON_LINES: Record<Season, string> = {
+  spring: "Spring is at work in every crack and garden bed.",
+  summer: "Summer has the town by the shoulders, warm and unhurried.",
+  autumn: "Autumn is turning the leaves and shortening the light.",
+  winter: "Winter has settled in, and the town dresses and walks accordingly.",
+};
+
 const PHASE_LINES: Record<TownPhase, string[]> = {
   dawn: [
     "Dawn is just breaking over the rooftops; the town smells of woodsmoke and beginnings.",
@@ -66,9 +107,12 @@ const OUTDOOR_TILES = new Set([
 export class TownClock {
   /** Total ticks since the town's day 1 dawn. Persisted (v8). */
   ticks = 0;
+  /** Weather seed (town name); not persisted, derived on load. */
+  readonly seed: string;
 
-  constructor(ticks = 0) {
+  constructor(ticks = 0, seed = "") {
     this.ticks = Math.max(0, Math.trunc(ticks) || 0);
+    this.seed = seed;
   }
 
   phase(): TownPhase {
@@ -77,9 +121,75 @@ export class TownClock {
     return TOWN_PHASES[index];
   }
 
-  /** 1-based day number. */
+  /** 1-based day number since founding (day 1 = first dawn). */
   day(): number {
     return Math.floor(this.ticks / TICKS_PER_DAY) + 1;
+  }
+
+  /** 1-based year. Year 1 begins on founding day. */
+  year(): number {
+    return Math.floor((this.day() - 1) / DAYS_PER_YEAR) + 1;
+  }
+
+  /** 0-based month index within the year. */
+  monthIndex(): number {
+    return Math.floor(((this.day() - 1) % DAYS_PER_YEAR) / DAYS_PER_MONTH);
+  }
+
+  monthName(): string {
+    return MONTH_NAMES[this.monthIndex()];
+  }
+
+  /** 1-based day within the month. */
+  dayOfMonth(): number {
+    return ((this.day() - 1) % DAYS_PER_MONTH) + 1;
+  }
+
+  season(): Season {
+    const m = this.monthIndex();
+    if (m >= 2 && m <= 4) return "spring";
+    if (m >= 5 && m <= 7) return "summer";
+    if (m >= 8 && m <= 10) return "autumn";
+    return "winter";
+  }
+
+  /**
+   * Today's weather: deterministic from town seed + date, so it
+   * is stable all day, differs between towns, and needs no save
+   * field. Pure flavor; nothing mechanical reads it.
+   */
+  weather(): Weather {
+    const table = WEATHER_TABLE[this.season()];
+    let h = 2166136261;
+    const key = this.seed + "|" + this.year() + "|" + this.monthIndex()
+      + "|" + this.dayOfMonth();
+    for (let i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return table[(h >>> 0) % table.length];
+  }
+
+  /** One authored weather sentence (rotates by day). */
+  weatherLine(): string {
+    const lines = WEATHER_LINES[this.weather()];
+    return lines[(this.day() - 1) % lines.length];
+  }
+
+  seasonLine(): string {
+    return SEASON_LINES[this.season()];
+  }
+
+  /** e.g. "14 Bloomtide, year 2 (spring, rain)". */
+  dateLabel(): string {
+    return this.dayOfMonth() + " " + this.monthName()
+      + ", year " + this.year()
+      + " (" + this.season() + ", " + this.weather() + ")";
+  }
+
+  /** Cache/scene key fragment: changes with phase, date, weather. */
+  sceneKey(): string {
+    return this.phase() + "|" + this.dateLabel();
   }
 
   /** Ticks elapsed inside the current phase, 0..5. */
@@ -125,9 +235,9 @@ export class TownClock {
     return lines[(this.day() - 1) % lines.length];
   }
 
-  /** Short label for menus/headers, e.g. "dusk, day 3". */
+  /** Short label for menus/headers, with calendar + weather. */
   label(): string {
-    return this.phase() + ", day " + this.day();
+    return this.phase() + ", " + this.dateLabel();
   }
 
   /**
@@ -137,38 +247,46 @@ export class TownClock {
    */
   tileFlavor(tileId: string): string {
     if (tileId.endsWith("-roof")) {
+      const sky = this.weatherLine() + " " + this.seasonLine();
       switch (this.phase()) {
-        case "dawn": return "From up here, dawn arrives a minute early.";
-        case "night": return "The stars are doing all the lighting up here.";
-        case "dusk": return "The whole town's lamps come on below, one by one.";
-        default: return "";
+        case "dawn": return "From up here, dawn arrives a minute early. " + sky;
+        case "night": return "The stars are doing all the lighting up here. " + sky;
+        case "dusk": return "The whole town's lamps come on below, one by one. " + sky;
+        default: return sky;
       }
     }
     if (!OUTDOOR_TILES.has(tileId)) {
       return "";
     }
+    let special = "";
     switch (tileId) {
       case "flower-garden":
-        return this.phase() === "night"
+        special = this.phase() === "night"
           ? "The flowers have closed for the night; something small rustles between the beds."
           : this.phase() === "dawn"
             ? "Dew on every petal, and the bees are just clocking in."
             : "";
+        break;
       case "woods-edge":
-        return this.isNight()
+        special = this.isNight()
           ? "The trees are a darker dark than the sky, full of small night noises."
           : "";
+        break;
       case "graveyard":
-        return this.phase() === "night"
+        special = this.phase() === "night"
           ? "The stones are pale in the dark, and entirely unbothered."
           : "";
+        break;
       case "alley":
-        return this.phase() === "night"
+        special = this.phase() === "night"
           ? "The alley at night is Major's whole kingdom, and he knows it."
           : "";
+        break;
       default:
-        return this.flavorLine();
+        special = this.flavorLine();
     }
+    const sky = this.weatherLine() + " " + this.seasonLine();
+    return special === "" ? sky : special + " " + sky;
   }
 
   /** NPC presence hook: how a townsperson reads at this phase. */
