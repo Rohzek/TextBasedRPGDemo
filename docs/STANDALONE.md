@@ -25,12 +25,17 @@ text. The web build is unchanged: narrator opt-in, WebLLM in-browser.
 Prereqs: Node, Rust (rustup, MSVC toolchain), Visual Studio Build
 Tools with C++ workload, WebView2 (preinstalled on Windows 10/11).
 
+From a full repo checkout on the `standalone-tauri` branch (the
+overlay-only zip has no web source and will not build):
+
 ```powershell
-cd web; npm install; npm run build; cd ..
-# place model + llama-server as above
-cargo install tauri-cli --version "^2"
-cargo tauri build
+powershell -ExecutionPolicy Bypass -File build-standalone.ps1
 ```
+
+The script checks Node/Rust, adds `%USERPROFILE%\.cargo\bin` to PATH
+for the session, installs tauri-cli if missing, and builds web +
+installer. Prereqs it cannot install: Node.js LTS, Rust (rustup,
+MSVC), Visual Studio Build Tools C++ workload.
 
 Installer lands in `src-tauri/target/release/bundle/` (NSIS + MSI).
 For a quick iterative test without packaging: `cargo tauri dev`.
