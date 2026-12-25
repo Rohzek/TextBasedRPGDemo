@@ -41,7 +41,7 @@ import { characterSnapshot } from "./CharacterSnapshot.js";
 import type { CharacterSnapshot } from "./CharacterSnapshot.js";
 import { Combat } from "./Combat.js";
 import { Descriptions } from "./Descriptions.js";
-import { narrate } from "./narrator/Narrator.js";
+import { narrate, narratorStatus, onNarratorStatus, prepareNarrator } from "./narrator/Narrator.js";
 import type { TownDescriptionState } from "./Descriptions.js";
 import { Examine } from "./Examine.js";
 import { SettingsMenu } from "./SettingsMenu.js";
@@ -98,6 +98,7 @@ export class Game {
 	private townCache: Town | null = null;
 	/** Whether the town already knew this character's face on arrival. */
 	private knownFace = false;
+	private narratorPlayNow=false;
 	private greetedCharacter: string = "";
 
 
@@ -463,11 +464,50 @@ export class Game {
 	// ------------------------------------------------------------------
 
 	/** True when a character is ready; false to exit. */
+	private async printNarratorStatus(): Promise<void> {
+		if (!Settings.aiNarrator) return;
+		const st = narratorStatus();
+		const pct = st.state === "preparing" ? " (" + Math.round(st.progress * 100) + "%)" : "";
+		await Typewriter.Type("AI narrator (experimental): " + st.state + pct + " -- " + st.message, Style.COMMAND);
+	}
+	/** Only for opted-in players: wait for model or play authored now. */
+	private async narratorGate(): Promise<void> {
+		if (!Settings.aiNarrator || this.narratorPlayNow) return;
+		if (narratorStatus().state === "ready") return;
+		await this.printNarratorStatus();
+		await Typewriter.Type("Wait here until the narrator is ready, or play now with authored descriptions while it prepares in the background? [wait / play now]", Style.WARNING);
+		this.setActions(["wait", "play now"]);
+		let ans = await this.readLine();
+		if (ans !== null && ans.trim().toLowerCase().startsWith("wait")) {
+			let last = -1;
+			const drawBar = (progress: number): void => {
+				const filled = Math.round(Math.min(1, Math.max(0, progress)) * 20);
+				const bar = "[" + "\u2588".repeat(filled) + "\u2591".repeat(20 - filled) + "] "
+					+ Math.round(Math.min(1, Math.max(0, progress)) * 100) + "%";
+				this.io.clearScreen();
+				void Typewriter.TypeInstant("AI narrator (experimental): downloading / loading model\n\n"
+					+ bar + "\n\nOne-time download; later visits load from cache.", Style.COMMAND);
+			};
+			drawBar(narratorStatus().progress);
+			const off = onNarratorStatus((st) => {
+				const pct = Math.floor(st.progress * 20);
+				if (pct !== last) { last = pct; drawBar(st.progress); }
+			});
+			const ok = await prepareNarrator();
+			off();
+			await Typewriter.Type(ok ? "AI narrator ready." : "AI narrator could not load; authored descriptions will be used.", Style.COMMAND);
+			await this.pauseAndClear();
+		} else {
+			this.narratorPlayNow = true;
+			void prepareNarrator();
+		}
+	}
 	private async titleScreen(): Promise<boolean> {
 		this.clearPanels();
 		this.io.clearScreen();
 		this.io.setTitle("RPG " + RPGGame.VERSION);
 		await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
+		await this.printNarratorStatus();
 		if (this.saves.length !== 0)
 		{
 			await Typewriter.Type("Saved characters: " + this.saveNames());
@@ -506,6 +546,7 @@ export class Game {
 			}
 			if (choice === "new" || choice === "new character" || choice === "create")
 			{
+				await this.narratorGate();
 				return await this.GenerateCharacter();
 			}
 			if (SettingsMenu.isSettingsCommand(choice))
@@ -516,6 +557,7 @@ export class Game {
 				}
 				this.io.clearScreen();
 				await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
+		await this.printNarratorStatus();
 				if (this.saves.length !== 0)
 				{
 					await Typewriter.Type("Saved characters: " + this.saveNames());
@@ -533,6 +575,7 @@ export class Game {
 				}
 				this.io.clearScreen();
 				await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
+		await this.printNarratorStatus();
 				if (this.saves.length !== 0)
 				{
 					await Typewriter.Type("Saved characters: " + this.saveNames());
@@ -557,6 +600,7 @@ export class Game {
 				}
 				if (await this.loadByName(name.trim()))
 				{
+					await this.narratorGate();
 					return true;
 				}
 				await Typewriter.Type("No save by that name. [new / load / manage saves / settings / quit]");
@@ -564,6 +608,7 @@ export class Game {
 			}
 			if (await this.loadByName(input.trim()))
 			{
+				await this.narratorGate();
 				return true;
 			}
 			await Typewriter.Type("Type 'new' to create a character, 'load' to load one, "
@@ -1144,10 +1189,27 @@ export class Game {
 				+ this.character.health.max);
 		await Typewriter.Type("\n=== " + tile.name + " -- " + this.town().name + " ===", Style.TITLE);
 		const descriptionState = this.townDescriptionState(tile);
-		await Typewriter.Type(await narrate({key:this.town().name+"|town|"+tile.id+"|entry",place:tile.name+", "+this.town().name,kind:"town tile",canned:(tile.describe(this.town()) ?? "") + " " + Descriptions.townConcise(descriptionState),exits:[...TownMap.exits(tile).keys()].map(d=>d.label),present:tile.npc&&this.town().alive(tile.npc)?[tile.npc.fullName()]:[],items:[],time:this.town().clock.phase()}));
-		if (full || this.character.lookedTiles.includes(tile.id))
+		const showLook = full || this.character.lookedTiles.includes(tile.id);
+		if (Settings.aiNarrator)
 		{
-			await Typewriter.Type(await narrate({key:this.town().name+"|town|"+tile.id+"|look",place:tile.name+", "+this.town().name,kind:"town look around",canned:(tile.describeLook(this.town()) ?? "") + " " + Descriptions.townLook(descriptionState),exits:[...TownMap.exits(tile).keys()].map(d=>d.label),present:[],items:[],time:this.town().clock.phase(),full:true}));
+			// Narrator on: ONE description. Entry+look canned text is
+			// combined into a single scene for the narrator to
+			// re-voice (or fall back to, whole); printing both tiers
+			// back to back doubled every tile (2026-12-25 playtest).
+			const canned = (tile.describe(this.town()) ?? "") + " " + Descriptions.townConcise(descriptionState)
+				+ (showLook ? " " + (tile.describeLook(this.town()) ?? "") + " " + Descriptions.townLook(descriptionState) : "");
+			await Typewriter.Type(await narrate({key:this.town().name+"|town|"+tile.id+(showLook?"|look":"|entry"),place:tile.name+", "+this.town().name,kind:showLook?"town look around":"town tile",canned,exits:[...TownMap.exits(tile).keys()].map(d=>d.label),present:tile.npc&&this.town().alive(tile.npc)?[tile.npc.fullName()]:[],items:[],time:this.town().clock.phase(),full:showLook}));
+		}
+		else
+		{
+			await Typewriter.Type((tile.describe(this.town()) ?? "") + " " + Descriptions.townConcise(descriptionState));
+			if (showLook)
+			{
+				await Typewriter.Type((tile.describeLook(this.town()) ?? "") + " " + Descriptions.townLook(descriptionState));
+			}
+		}
+		if (showLook)
+		{
 			if (tile.id === "graveyard" && this.town().newestMemorial() !== null)
 			{
 				await Typewriter.Type("The newest stone is fresh: "
@@ -1992,6 +2054,7 @@ export class Game {
 				{
 					this.character.visitedTiles.push("blacksmith");
 				}
+				await this.town().save();
 				await Typewriter.Type("Word in town: Ben the Blacksmith has opened his forge. "
 					+ "Iron gear on the rack, fair prices for your metal, and he can "
 					+ "refine weapons, armor, and shields -- for a price. Check the map.",
@@ -2006,6 +2069,7 @@ export class Game {
 				{
 					this.character.visitedTiles.push("retrain-shop");
 				}
+				await this.town().save();
 				await Typewriter.Type("Word in town: Wickhin (they/them) has opened a "
 						+ "retraining shop. Class changed or abilities shuffled for a "
 						+ "couple of gold -- level, XP, gear, purse, and health exactly "
@@ -2017,6 +2081,7 @@ export class Game {
 			if (this.town().pendingMarketNotice)
 			{
 				this.town().pendingMarketNotice = false;
+				await this.town().save();
 				await Typewriter.Type("Word in town: Lawrence and Holo have opened "
 						+ "their market stalls -- cheap goods, foreign coin talk "
 						+ "(Lumione, Limar, Trenni, Trie), and Rose and Ben already "
@@ -2028,6 +2093,7 @@ export class Game {
 			if (this.town().pendingRestockNotice)
 			{
 				this.town().pendingRestockNotice = false;
+				await this.town().save();
 				await Typewriter.Type("Word in town: Rose has turned her "
 						+ "shelves over -- all-new stock, and Erika's inn menu "
 						+ "is fresh too. "
