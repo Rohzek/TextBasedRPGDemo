@@ -399,6 +399,43 @@ export class Items
 		return null;
 	}
 
+	/**
+	 * What an item is actually worth in gold, for pricing (0.7.1).
+	 * Catalog `value` for refined (+1/+2/+3) gear is a token bump
+	 * (Longsword+1 = 20 gp) while Ben charges 150 gp to refine one
+	 * -- so Rose stocked a +1 for 2 pp and refining was a trap.
+	 * Effective value = unrefined base + the cumulative refine
+	 * costs Ben would charge (first step max(100 gp, 10x base),
+	 * tripling per step: Longsword+1 = 15+150 = 165 gp, +2 = 615,
+	 * +3 = 1965), plus Ali's flat 100 gp for an elemental enchant.
+	 * Plain items keep their catalog value exactly. Every shop
+	 * prices off this (Money.priceCopper); Lawrence/Holo stay the
+	 * cheap source at their usual 70% of it.
+	 */
+	static effectiveValueGp(item: Item): number
+	{
+		const enchant = /^(Flaming|Frost|Storm|Acid) /.exec(item.name);
+		const plain = enchant === null ? item.name
+			: item.name.slice(enchant[0].length);
+		const tierMatch = /\+([123])$/.exec(plain);
+		if (tierMatch === null && enchant === null)
+		{
+			return item.value;
+		}
+		const tier = tierMatch === null ? 0 : parseInt(tierMatch[1], 10);
+		const baseName = plain.replace(/\+[123]$/, "");
+		const base = Items.byName(baseName);
+		const baseGp = base !== null && base.name !== ""
+			? base.value : item.value;
+		const firstStepGp = Math.max(100, baseGp * 10);
+		let refineGp = 0;
+		for (let step = 0; step < tier; step++)
+		{
+			refineGp += firstStepGp * Math.pow(3, step);
+		}
+		return baseGp + refineGp + (enchant === null ? 0 : 100);
+	}
+
 	private static readonly SYNONYMS = new Map<string, string>([
 		["plate", "breastplate"],
 		["chestplate", "breastplate"], ["chest", "breastplate"],
