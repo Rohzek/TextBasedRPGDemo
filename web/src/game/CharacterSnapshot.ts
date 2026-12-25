@@ -8,6 +8,7 @@ import { ItemPotion } from "./items/ItemPotion.js";
 import { Shield } from "./items/Shield.js";
 import { Weapon } from "./items/Weapon.js";
 import { groupItems } from "./items/ItemGroups.js";
+import { Items } from "./items/Items.js";
 import { Spells } from "./magic/Spells.js";
 
 /**
@@ -95,8 +96,12 @@ export interface CharacterSnapshot
 		description: string;
 	};
 	carryingWeightPounds: number;
+	/** Capacity in pounds: Strength x 15 (0.7.1). */
+	carryCapacityPounds: number;
 	/** Display carrying weight per units setting, e.g. "12.5 lb". */
 	carryingWeight: string;
+	/** Display capacity, e.g. "150 lb". */
+	carryCapacity: string;
 	equipped: {
 		/** Null = empty hand (fists). */
 		mainHand: ItemSnapshot | null;
@@ -277,7 +282,9 @@ export function characterSnapshot(character: Character): CharacterSnapshot
 			description: purse.describe() + " (" + purse.describeWeight() + ")",
 		},
 		carryingWeightPounds: character.inventory.totalWeightPounds(),
+		carryCapacityPounds: character.carryCapacityPounds(),
 		carryingWeight: Units.weight(character.inventory.totalWeightPounds()),
+		carryCapacity: Units.weight(character.carryCapacityPounds()),
 		equipped: {
 			mainHand: handSnapshot(character.inventory.main_hand),
 			offHand: handSnapshot(character.inventory.off_hand),
@@ -318,7 +325,7 @@ function itemSnapshot(item: Item, count = 1, label?: string): ItemSnapshot
 		displayName: label ?? item.name,
 		kind: "item",
 		slot: null,
-		valueGold: item.value,
+		valueGold: Items.effectiveValueGp(item),
 		weightPounds: item.weight,
 		detail: "",
 		damage: null,
