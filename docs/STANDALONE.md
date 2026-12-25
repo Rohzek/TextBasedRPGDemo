@@ -68,3 +68,23 @@ the "Built with Llama" attribution and license link.
 Standalone uses the same local save format (WebView localStorage) and
 export/import. Account sync to rohzek.com is not wired in standalone
 yet; export from web, import in standalone to carry a character over.
+
+## 0.7.1 standalone polish
+
+- No "make an account to sync" banner in standalone (web-only).
+- `llama-server` starts with no console window on Windows.
+- Model/server discovery is recursive and case-insensitive: beside
+  the exe (even nested a folder deep from unzipping), the working
+  directory, app-data `TextBasedRPG/`, LM Studio's models folder,
+  and Downloads/Documents. A `Llama-3.2-3B` GGUF wins; otherwise
+  the largest GGUF. Env overrides still work.
+- Standalone detection uses Tauri's always-injected internals, so
+  the native narrator is found instead of falling back to the
+  WebLLM downloader; status text says "loading local model".
+- The narrator warms up during prepare and the first generated
+  tile gets a long grace (VRAM load), later tiles 30s.
+- Export/Import use native save/file pickers (anchor downloads do
+  nothing in the Tauri WebView). Same save JSON bundle as web.
+- Narrator descriptions cache in the save itself (all builds), so
+  places re-read in the same words across sessions; changing
+  phase/date/weather/light still re-describes.
