@@ -8,6 +8,7 @@ import { narrate } from "../narrator/Narrator.js";
 import type { DungeonDescriptionState } from "../Descriptions.js";
 import { JavaRandom } from "../../util/JavaRandom.js";
 import { Rng } from "../../util/Rng.js";
+import { playerRoll } from "../../util/DiceRoll.js";
 import { Style } from "../../util/Style.js";
 import { Typewriter } from "../../util/Typewriter.js";
 import { RunSave } from "../../util/savegame/RunSave.js";
@@ -1540,7 +1541,7 @@ export class Exploration {
     const weaponName = weapon === null ? "fists" : weapon.name;
     const damageDice = weapon === null ? "1d2" : weapon.damage;
     const damage = Math.max(1,
-      Rng.roll(damageDice) + this.character.stats.core.GetStrengthMod());
+      await playerRoll(this.io, weaponName + " damage (chest)", damageDice) + this.character.stats.core.GetStrengthMod());
     if (room.mimic && room.hasLiveEnemy()) {
       room.mimic = false;
       room.featureResolved = true;
@@ -2178,7 +2179,7 @@ export class Exploration {
       }
       const hpBefore = this.character.health.current;
       const mpBefore = this.character.mana.current;
-      potion.onUse(this.character);
+      potion.onUseRolled(this.character, await playerRoll(this.io, potion.name, potion.level.getValue()));
       if (potion.type === ItemPotion.PotionType.HEALTH_POTION) {
         await Typewriter.Type(
           "You drink the " +
@@ -2283,7 +2284,7 @@ export class Exploration {
           && room.npcHp < room.npcMaxHp
           && this.character.health.current >= this.character.health.max) {
           const healed = Math.min(room.npcMaxHp - room.npcHp,
-            Rng.roll(def.heal as string));
+            await playerRoll(this.io, item.name, def.heal as string));
           if (Gear.spendCharge(item) !== "spent") {
             this.removeCarried(item);
           }
@@ -2295,7 +2296,7 @@ export class Exploration {
         }
         const before = this.character.health.current;
         const bonus = def.kind === "food" ? Gear.foodBonus(pack) : 0;
-        this.character.health.Restore(Rng.roll(def.heal as string) + bonus);
+        this.character.health.Restore(await playerRoll(this.io, item.name, def.heal as string) + bonus);
         if (Gear.spendCharge(item) !== "spent") {
           this.removeCarried(item);
         }
@@ -2579,7 +2580,7 @@ export class Exploration {
       case "healer": {
         if (room.npcPresent() && room.npcKind === "wounded"
           && room.npcHp < room.npcMaxHp) {
-          const healed = Math.min(room.npcMaxHp - room.npcHp, Rng.roll("1d4+2"));
+          const healed = Math.min(room.npcMaxHp - room.npcHp, await playerRoll(this.io, "Healer's kit", "1d4+2"));
           if (Gear.spendCharge(item) === "empty") {
             this.removeCarried(item);
           }
@@ -2591,7 +2592,7 @@ export class Exploration {
           return null;
         }
         const before = this.character.health.current;
-        this.character.health.Restore(Rng.roll("1d4+1"));
+        this.character.health.Restore(await playerRoll(this.io, "Healing", "1d4+1"));
         if (Gear.spendCharge(item) === "empty") {
           this.removeCarried(item);
         }
@@ -2702,7 +2703,7 @@ export class Exploration {
     }
     const grapple = item.name === "Grappling Hook";
     if (!grapple) {
-      const roll = Rng.roll("d20")
+      const roll = await playerRoll(this.io, "Rope escape (Dexterity)", "d20")
         + this.character.stats.core.GetDexterityMod();
       if (roll < 10) {
         await Typewriter.Type("You scramble for the rope and fumble it. "
@@ -2899,7 +2900,7 @@ export class Exploration {
               return this.wanderingEnemy(room);
             }
           } else {
-            const strength = Rng.roll("d20")
+            const strength = await playerRoll(this.io, "Force the lock (Strength)", "d20")
               + this.character.stats.core.GetStrengthMod();
             if (strength < 13) {
               await Typewriter.Type("Locked. The lid won't budge "
@@ -2995,7 +2996,7 @@ export class Exploration {
           consumeItem();
           room.featureResolved = true;
           const before = this.character.health.current;
-          this.character.health.Restore(Rng.roll("1d4+1"));
+          this.character.health.Restore(await playerRoll(this.io, "Healing", "1d4+1"));
           await Typewriter.Type("Holy water over the statue's feet. "
             + "The stone face seems, briefly, grateful. +"
             + (this.character.health.current - before) + " HP.",
@@ -3074,7 +3075,7 @@ export class Exploration {
           consumeItem();
           room.featureResolved = true;
           const before = this.character.health.current;
-          this.character.health.Restore(Rng.roll("1d6+1"));
+          this.character.health.Restore(await playerRoll(this.io, "Fountain blessing", "1d6+1"));
           await Typewriter.Type("Holy water blesses the fountain; you "
             + "drink deep and recover "
             + (this.character.health.current - before) + " HP.",
@@ -3085,7 +3086,7 @@ export class Exploration {
           consumeItem();
           room.featureResolved = true;
           const before = this.character.health.current;
-          this.character.health.Restore(Rng.roll("1d6+2"));
+          this.character.health.Restore(await playerRoll(this.io, "Purified fountain", "1d6+2"));
           await Typewriter.Type("Antitoxin purifies the fountain water. "
             + "Cold, sweet, safe: +" + (this.character.health.current - before)
             + " HP.", Style.HEALING);
@@ -3094,7 +3095,7 @@ export class Exploration {
         room.featureResolved = true;
         if (roll < 70) {
           const before = this.character.health.current;
-          this.character.health.Restore(Rng.roll("1d6+2"));
+          this.character.health.Restore(await playerRoll(this.io, "Fountain drink", "1d6+2"));
           await Typewriter.Type(
             "You drink from the fountain. The water is cold and sweet; you recover " +
               (this.character.health.current - before) +
@@ -3258,7 +3259,7 @@ export class Exploration {
           await Typewriter.Type("You pour " + mpBonus + " MP into the spell (+"
             + mpBonus + " healing).", Style.XP);
         }
-        const heal = Math.max(1, Rng.roll(spell.dice())
+        const heal = Math.max(1, await playerRoll(this.io, spell.name() + " healing", spell.dice())
           + this.character.castingMod() + mpBonus);
         if (room.npcPresent() && "wounded" === room.npcKind) {
           const applied = Math.min(heal, room.npcMaxHp - room.npcHp);
@@ -3822,7 +3823,7 @@ export class Exploration {
       if (food != null) {
         const def = Gear.def(food.name) as Gear.Def;
         const healedFood = Math.min(room.npcMaxHp - room.npcHp,
-          Rng.roll(def.heal as string));
+          await playerRoll(this.io, food.name, def.heal as string));
         if (Gear.spendCharge(food) !== "spent") {
           this.removeCarried(food);
         }
@@ -3840,7 +3841,7 @@ export class Exploration {
     if (weakestIndex >= 0) {
       this.character.inventory.items.splice(weakestIndex, 1);
     }
-    const healed = Math.min(room.npcMaxHp - room.npcHp, Rng.roll(weakest.level.getValue()));
+    const healed = Math.min(room.npcMaxHp - room.npcHp, await playerRoll(this.io, weakest.name, weakest.level.getValue()));
     await Typewriter.Type(
       "You give " + room.npcPersonalName + " your " + weakest.name + ". +" + healed + " HP.",
       Style.HEALING,
@@ -4146,7 +4147,7 @@ export class Exploration {
       (this.character.className().toLowerCase() === "rogue"
         ? this.character.CalculateProficiency()
         : 0) + Gear.stealBonus(this.character.inventory.items);
-    const roll = Rng.roll("d20") + bonus;
+    const roll = await playerRoll(this.io, "Stealth (steal)", "d20") + bonus;
     await Typewriter.Type(
       "You try to steal from " + room.npcName + "... (stealth " + roll + " vs DC " + dc + ")",
     );
@@ -4235,7 +4236,7 @@ export class Exploration {
         attempts[0] * 2;
       attempts[0]++;
       const roll =
-        Rng.roll("d20") +
+        await playerRoll(this.io, "Persuasion (defuse)", "d20") +
         this.character.stats.core.GetCharismaMod() +
         this.character.CalculateProficiency();
       await Typewriter.Type(
@@ -4683,7 +4684,7 @@ export class Exploration {
       + (this.character.className().toLowerCase() === "rogue"
         ? this.character.CalculateProficiency() : 0)
       + Gear.stealBonus(this.character.inventory.items);
-    const roll = Rng.roll("d20") + bonus;
+    const roll = await playerRoll(this.io, "Stealth (steal)", "d20") + bonus;
     await Typewriter.Type("You try to steal from Skye the Recovery Broker... (stealth "
       + roll + " vs DC " + dc + ")");
     if (roll < dc) {
@@ -4749,7 +4750,7 @@ export class Exploration {
         const dc = 12 + Math.max(0, Math.trunc(-town.opinion(TownNpc.SKYE) / 10))
           + Math.trunc(fight.damageDealt / 10) + attempts[0] * 2;
         attempts[0]++;
-        const roll = Rng.roll("d20") + this.character.stats.core.GetCharismaMod()
+        const roll = await playerRoll(this.io, "Persuasion (defuse)", "d20") + this.character.stats.core.GetCharismaMod()
           + this.character.CalculateProficiency();
         await Typewriter.Type("\nYou lower your weapon and talk fast. (persuasion "
           + roll + " vs DC " + dc + ")");

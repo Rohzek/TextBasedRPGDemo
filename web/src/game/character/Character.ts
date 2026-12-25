@@ -1,4 +1,5 @@
 import { Rng } from "../../util/Rng.js";
+import { playerRoll } from "../../util/DiceRoll.js";
 import { Settings } from "../../util/Settings.js";
 import { Style } from "../../util/Style.js";
 import { Typewriter } from "../../util/Typewriter.js";
@@ -912,7 +913,7 @@ export class Character
 				this.spellSlotsRemaining[i] += slotsAfter[i] - slotsBefore[i];
 			}
 		}
-		const increase = Rng.roll(this.character_class!.getHitDice());
+		const increase = await playerRoll(null, "Level-up hit die", this.character_class!.getHitDice());
 		this.health.max += increase;
 		this.health.Restore(increase);
 		await Typewriter.Type(this.name + " has leveled up!", Style.XP);

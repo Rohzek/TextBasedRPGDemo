@@ -145,6 +145,31 @@ export interface GameIO
 	 * display seam -- it never submits input or displaces layout.
 	 */
 	setTimeOfDay?(info: { phase: string; label: string } | null): void;
+
+	/**
+	 * Optional dice popup (web only): show the die/dice for a
+	 * player roll, wait for the player's click to roll (calling
+	 * request.roll() exactly once at that click), animate, show
+	 * the exact faces/total, then a Continue button resolves
+	 * with that same result. Front ends without it omit this
+	 * and rolls resolve instantly as before.
+	 */
+	rollDice?(request: DiceRequest): Promise<DiceResult>;
+}
+
+/** One rolled die set: individual faces plus modified total. */
+export interface DiceResult {
+	faces: number[]; raw: number; total: number; count: number; size: number;
+}
+
+/** A player roll the front end may present as a popup. */
+export interface DiceRequest {
+	label: string;
+	notation: string;
+	count: number;
+	size: number;
+	color: string;
+	roll: () => DiceResult;
 }
 
 /** One popup choice; kind is examinable/npc/item/spell. */

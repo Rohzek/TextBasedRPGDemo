@@ -55,4 +55,9 @@ export class Rng
 	{
 		return Rng._dice.Roll(notation);
 	}
+
+	static rollDetailed(notation: string)
+	{
+		return Rng._dice.RollDetailed(notation);
+	}
 }
