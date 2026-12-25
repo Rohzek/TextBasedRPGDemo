@@ -263,6 +263,8 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	private snapshot: CharacterSnapshot | null = null;
 	/** True on the equip screen: paper panel replaces the map. */
 	private inventoryPanelActive = false;
+	/** True during combat: sheet replaces the map (0.7.1). */
+	private combatPanelActive = false;
 	/** Sheet modal overlay element while open, else null. */
 	private sheetOverlay: HTMLElement | null = null;
 	/** Element to refocus when the sheet modal closes. */
@@ -518,6 +520,17 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	 */
 	setInventoryPanel(active: boolean): void {
 		this.inventoryPanelActive = active;
+		this.renderMap();
+		this.renderControls();
+	}
+
+	/**
+	 * Combat on/off (0.7.1): while fighting, the character sheet
+	 * deliberately replaces the map panel; the stored map state is
+	 * untouched, so the map returns exactly as it was afterwards.
+	 */
+	setCombatPanel(active: boolean): void {
+		this.combatPanelActive = active;
 		this.renderMap();
 		this.renderControls();
 	}
@@ -1548,7 +1561,8 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		panel.textContent = "";
 		panel.classList.remove("map-collapsed");
 		const sheetInstead = rightPanelMode(Settings.showMap, this.mapPeek,
-			this.inventoryPanelActive, this.snapshot !== null) === "sheet";
+			this.inventoryPanelActive, this.snapshot !== null,
+			this.combatPanelActive) === "sheet";
 		if (sheetInstead && this.snapshot !== null) {
 			// Paper cut-out instead of the map: on the equip screen,
 			// and full-time in the right column while the player
@@ -1558,12 +1572,13 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 			panel.hidden = false;
 			delete panel.dataset.kind;
 			panel.classList.add("inventory-panel");
-			panel.classList.toggle("sheet-panel", !this.inventoryPanelActive);
+			panel.classList.toggle("sheet-panel",
+				!this.inventoryPanelActive || this.combatPanelActive);
 			panel.setAttribute(
 				"aria-label",
 				`Your gear: ${this.snapshot.name}`,
 			);
-			if (!this.inventoryPanelActive) {
+			if (!this.inventoryPanelActive && !this.combatPanelActive) {
 				panel.appendChild(this.mapToggleHeader("Show map", true));
 			}
 			panel.appendChild(buildInventoryPaper(this.snapshot));
@@ -1970,8 +1985,10 @@ function ensurePanel(
  * Exported for tests.
  */
 export function rightPanelMode(showMap: boolean, mapPeek: boolean,
-	inventoryPanelActive: boolean, hasSnapshot: boolean): "map" | "sheet" {
-	return hasSnapshot && (inventoryPanelActive || (!showMap && !mapPeek))
+	inventoryPanelActive: boolean, hasSnapshot: boolean,
+	combatPanelActive = false): "map" | "sheet" {
+	return hasSnapshot && (combatPanelActive || inventoryPanelActive
+		|| (!showMap && !mapPeek))
 		? "sheet" : "map";
 }
 
