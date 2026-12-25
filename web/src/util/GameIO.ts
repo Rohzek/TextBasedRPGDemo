@@ -100,6 +100,15 @@ export interface GameIO
 	setInventoryPanel?(active: boolean): void;
 
 	/**
+	 * Optional combat panel (web only, 0.7.1): true for the whole
+	 * encounter -- including a free pre-combat throw -- so the
+	 * front end deliberately swaps its map panel for the character
+	 * sheet (live HP/AC/gear) and swaps back when combat ends.
+	 * The stored map state is untouched either way.
+	 */
+	setCombatPanel?(active: boolean): void;
+
+	/**
 	 * Optional: drop lines submitted before the engine asked for
 	 * one (type-ahead / an Enter pressed while text was still
 	 * typing). The engine calls this right before a "Press Enter
