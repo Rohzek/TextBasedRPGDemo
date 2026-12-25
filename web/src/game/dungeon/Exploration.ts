@@ -4,6 +4,7 @@ import { DynamicText } from "../../util/DynamicText.js";
 import { GameIO, printsActionOptions } from "../../util/GameIO.js";
 import type { ContextChoice } from "../../util/GameIO.js";
 import { Descriptions } from "../Descriptions.js";
+import { narrate } from "../narrator/Narrator.js";
 import type { DungeonDescriptionState } from "../Descriptions.js";
 import { JavaRandom } from "../../util/JavaRandom.js";
 import { Rng } from "../../util/Rng.js";
@@ -809,12 +810,10 @@ export class Exploration {
       await Typewriter.Type(Descriptions.dungeonDark(descriptionState));
     } else {
       const entry = Descriptions.dungeonEntryOverride(descriptionState);
-      await Typewriter.Type((entry ?? room.description) + " "
-        + Descriptions.dungeonConcise(descriptionState));
+      await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+"|entry",place:"dungeon floor "+this.dungeonField.floor,kind:"dungeon room",canned:(entry ?? room.description) + " " + Descriptions.dungeonConcise(descriptionState),exits:[...room.exits.keys()].map(d=>d.label),present:room.hasLiveEnemy()?[room.enemyName as string]:[],items:[]}));
     }
     if (!room.darkUnlit() && room.lookedAround && room.lookDescription != null && room.lookDescription.trim() !== "") {
-      await Typewriter.Type(room.lookDescription + " "
-        + Descriptions.dungeonLook(descriptionState));
+      await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+"|look",place:"dungeon floor "+this.dungeonField.floor,kind:"dungeon look around",canned:room.lookDescription + " " + Descriptions.dungeonLook(descriptionState),exits:[...room.exits.keys()].map(d=>d.label),present:[],items:[],full:true}));
     }
     if (this.enteredFromField != null && room.exits.has(this.enteredFromField)) {
       await Typewriter.Type(
@@ -978,8 +977,7 @@ export class Exploration {
       // a hint at Light if known. Detail waits until lit.
       await Typewriter.Type(Descriptions.dungeonDark(descriptionState, true));
     } else if (room.lookDescription != null && room.lookDescription.trim() !== "") {
-      await Typewriter.Type(room.lookDescription + " "
-        + Descriptions.dungeonLook(descriptionState));
+      await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+"|look",place:"dungeon floor "+this.dungeonField.floor,kind:"dungeon look around",canned:room.lookDescription + " " + Descriptions.dungeonLook(descriptionState),exits:[...room.exits.keys()].map(d=>d.label),present:[],items:[],full:true}));
     } else {
       // Run saves from before look descriptions existed.
       const entry = Descriptions.dungeonEntryOverride(descriptionState);
