@@ -96,7 +96,9 @@ jobs:
       # zip (exe + llama.cpp + empty models/) and the GGUF model itself.
       # Players download both and drop the model into models/.
       - name: Package release assets
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release
+        # Also runs on PRs that touch this workflow, so packaging bugs
+        # surface before merge; publishing below stays gated.
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release || github.event_name == 'pull_request'
         shell: pwsh
         run: |
           $version = (Get-Content web/package.json | ConvertFrom-Json).version
@@ -138,9 +140,18 @@ jobs:
             Write-Host "$($_.Name): $($_.Length) bytes"
             if ($_.Length -ge 2147483648) { throw "$($_.Name) exceeds GitHub's 2 GiB release asset limit" }
           }
-          Get-ChildItem release-assets | ForEach-Object {
+          # Snapshot the asset list BEFORE writing SHA256SUMS.txt into
+          # the same folder: piping Get-ChildItem straight into
+          # Out-File there makes PowerShell try to hash the sums file
+          # while it is being written, which Windows locks (runs
+          # 20/21 failed exactly there).
+          $assets = @(Get-ChildItem release-assets -File |
+            Where-Object { $_.Name -ne 'SHA256SUMS.txt' })
+          $sums = $assets | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-          } | Out-File release-assets/SHA256SUMS.txt -Encoding utf8
+          }
+          $sums | Out-File release-assets/SHA256SUMS.txt -Encoding utf8
+          Get-Content release-assets/SHA256SUMS.txt
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release
         shell: pwsh
