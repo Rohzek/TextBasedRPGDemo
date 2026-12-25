@@ -1,8 +1,56 @@
 import { Settings } from "../../util/Settings.js";
-export interface SceneFacts { key:string; place:string; kind:string; canned:string; exits:string[]; present:string[]; items:string[]; time?:string; calendar?:string; weather?:string; season?:string; full?:boolean; absent?:string[]; }
+import { Storage } from "../../util/savegame/SaveStorage.js";
+import { nativeInvoke } from "../../util/Standalone.js";
+export { nativeInvoke };
+export type LightMode="pitch-black"|"darkvision-dim"|"lit";
+export interface SceneFacts { key:string; place:string; kind:string; canned:string; exits:string[]; present:string[]; items:string[]; time?:string; calendar?:string; weather?:string; season?:string; full?:boolean; absent?:string[];
+/** Actual light here (0.7.1): stated to the model and fenced in
+ * validation. Absent = lit/ordinary (town, woods, lit rooms). */
+light?:LightMode;
+/** Real interactable features present (e.g. "chest"), so validation
+ * can fence invented ones. Items/canned mentions also count. */
+features?:string[]; }
 export type NarratorState="off"|"not-started"|"preparing"|"ready"|"failed";
 export interface NarratorStatus { state:NarratorState; progress:number; message:string; }
 const cache=new Map<string,string>(); let engine:any=null, loading:Promise<any>|null=null;
+/** Cache persists in the save (0.7.1): same tile+conditions, same
+ * words forever, across sessions. Keys already carry phase/date/
+ * weather (town) and light mode (dungeon), so changed conditions
+ * still get a fresh description. Capped FIFO so the save bundle
+ * stays sane; toggling the narrator off keeps the cache. */
+export const NARRATOR_CACHE_CAP=400;
+let cacheLoaded=false;
+export function loadNarratorCache():void{
+ if(cacheLoaded)return; cacheLoaded=true;
+ try{
+  const text=Storage.current.readNarratorCache();
+  if(!text)return;
+  const parsed=JSON.parse(text);
+  if(parsed&&typeof parsed==="object"&&!Array.isArray(parsed)){
+   for(const [k,v] of Object.entries(parsed)){
+    if(typeof v==="string"&&v.length>0)cache.set(k,v);
+   }
+  }
+ }catch(e){console.error("[narrator] cache load failed",e);}
+}
+function persistNarratorCache():void{
+ try{
+  while(cache.size>NARRATOR_CACHE_CAP){
+   const oldest=cache.keys().next().value as string;
+   cache.delete(oldest);
+  }
+  Storage.current.writeNarratorCache(JSON.stringify(Object.fromEntries(cache)));
+ }catch(e){console.error("[narrator] cache save failed",e);}
+}
+function cacheSet(key:string,text:string):void{
+ loadNarratorCache();
+ cache.delete(key); cache.set(key,text);
+ persistNarratorCache();
+}
+/** Test/debug view of the persisted cache. */
+export function narratorCacheEntries():[string,string][]{
+ loadNarratorCache(); return [...cache.entries()];
+}
 let state:NarratorState="not-started", progress=0, message="not downloaded yet";
 const listeners=new Set<(s:NarratorStatus)=>void>();
 export type NarratorWriting="writing"|"used"|"fallback";
@@ -28,7 +76,14 @@ function expandPresent(present:string[]):string[]{return present.map(s=>{for(con
 export function narratorStatus():NarratorStatus{return {state:Settings.aiNarrator?state:"off",progress,message};}
 export function onNarratorStatus(fn:(s:NarratorStatus)=>void){listeners.add(fn);return()=>{listeners.delete(fn);};}
 function setStatus(s:NarratorState,p=progress,m=message){state=s;progress=p;message=m;const snap=narratorStatus();for(const fn of listeners)fn(snap);}
-export function buildPrompt(f:SceneFacts){return {system:"You are the narrator of a cozy text RPG, like a D&D DM. Second person, present tense, 2-4 vivid sentences. Describe ONLY the listed scene facts. Never invent exits, items, doors, or dangers. Background dressing is welcome (a dawn sweeper, pigeons, laundry, distant sounds), but never invent a pettable animal, a monster, or a named character who is not listed as present, and never move a named animal from where it belongs. Every listed person is a person: use exactly the pronouns given for them, never others, and never describe a person as an object or animal. Never decide the player's actions or feelings. No lists, no meta talk. The player is AT the named place: never relocate them to a different place (a square, street, or other building); nearby places may only be mentioned as nearby, never as where the player stands.",user:`Place (the player is standing here): ${f.place}\nKind: ${f.kind}\nTime: ${f.time??"unknown"}\nCalendar: ${f.calendar??"unknown"}\nSeason: ${f.season??"unknown"}\nWeather (only this weather; never describe different weather): ${f.weather??"unknown"}\nExits (only these): ${f.exits.join(", ")||"none stated"}\nPresent (only these people/animals; pronouns are canonical, use exactly these): ${expandPresent(f.present).join("; ")||"no one"}\nNot here (do not describe as present): ${(f.absent??[]).join("; ")||"no named regulars elsewhere stated"}\nVisible items (only these): ${f.items.join(", ")||"none"}\nAuthored description to re-voice faithfully:\n${f.canned}`}}
+export function lightFact(f:SceneFacts):string{
+ switch(f.light){
+  case "pitch-black":return "pitch black -- no light at all, the player cannot see; describe only sound, smell, and touch, and never invent a light source";
+  case "darkvision-dim":return "dark, seen only by darkvision -- shapes and outlines in shades of grey, no color, no fine detail, and no light source of any kind";
+  default:return "lit";
+ }
+}
+export function buildPrompt(f:SceneFacts){return {system:"You are the narrator of a cozy text RPG, like a D&D DM. Second person, present tense, 2-4 vivid sentences. Describe ONLY the listed scene facts. Never invent exits, items, doors, or dangers. Background dressing is welcome (a dawn sweeper, pigeons, laundry, distant sounds), but never invent a pettable animal, a monster, or a named character who is not listed as present, and never move a named animal from where it belongs. Every listed person is a person: use exactly the pronouns given for them, never others, and never describe a person as an object or animal. Never decide the player's actions or feelings. No lists, no meta talk. The player is AT the named place: never relocate them to a different place (a square, street, or other building); nearby places may only be mentioned as nearby, never as where the player stands. Obey the stated light exactly: in pitch black there is no sight at all (sound, smell, touch only; never invent a light source); in darkvision dim the player sees shapes and outlines only, in shades of grey, with no color and no fine detail and no light source; never invent an interactable-looking object (chest, altar, lever, fountain, and the like) that is not listed.",user:`Place (the player is standing here): ${f.place}\nKind: ${f.kind}\nTime: ${f.time??"unknown"}\nCalendar: ${f.calendar??"unknown"}\nSeason: ${f.season??"unknown"}\nWeather (only this weather; never describe different weather): ${f.weather??"unknown"}\nLight (actual, obey exactly): ${lightFact(f)}\nExits (only these): ${f.exits.join(", ")||"none stated"}\nPresent (only these people/animals; pronouns are canonical, use exactly these): ${expandPresent(f.present).join("; ")||"no one"}\nNot here (do not describe as present): ${(f.absent??[]).join("; ")||"no named regulars elsewhere stated"}\nVisible items (only these): ${f.items.join(", ")||"none"}\nAuthored description to re-voice faithfully:\n${f.canned}`}}
 const DIRS=["north","south","east","west","northeast","northwest","southeast","southwest","upstairs","downstairs"];
 const GENDER_WORDS:Record<string,string[]>={"she/her":["she","her","hers","herself","woman","lady","girl"],"he/him":["he","him","his","himself","man","guy","boy"],"they/them":["they","them","their","theirs","themselves"]};
 function hasWord(s:string,w:string){return new RegExp(`\\b${w}\\b`).test(s);}
@@ -93,21 +148,57 @@ function creatureReason(text:string,f:SceneFacts):string|null{
  }
  return null;
 }
+const LIGHT_SOURCES=/\b(braziers?|sconces?|torches|torch|lanterns?|candles?|glowing moss|glow|glowing|flames?|firelight|sunlight|moonlight|daylight|illuminated|bright|brightness|lit by|light (spills|fills|pools|streams|falls|catches))\b/i;
+const COLOR_WORDS=["red","crimson","scarlet","blue","azure","green","emerald","golden","violet","purple","pink","orange","yellow","turquoise","amber"];
+function lightReason(text:string,f:SceneFacts):string|null{
+ const mode=f.light??"lit";
+ if(mode==="lit")return null;
+ const low=text.toLowerCase(), canned=f.canned.toLowerCase();
+ const src=LIGHT_SOURCES.exec(text);
+ if(src&&!LIGHT_SOURCES.test(f.canned))return `invented light source "${src[1]}" in a ${mode} room`;
+ // A lowercase "lamp" is furniture; Lamp the Drunk is a person.
+ if(/\blamp\b/.test(text)&&!/\blamp\b/.test(f.canned))return `invented light source "lamp" in a ${mode} room`;
+ if(mode==="pitch-black"){
+  if(/\byou (see|spot|notice|make out|glimpse)\b/i.test(text)&&!/\byou (see|spot|notice|make out|glimpse)\b/i.test(f.canned))
+   return "described sight in pitch black";
+  if(/\b(shadow|shadows|silhouette|outline|shape of)\b/i.test(text)&&!/\b(shadow|silhouette|outline)\b/i.test(f.canned))
+   return "described visible shapes in pitch black";
+ }
+ // Darkvision is shades of grey: no color in dim (or pitch) text,
+ // unless the authored text / visible items carry that color.
+ const allowed=(canned+" "+f.items.join(" ")+" "+(f.features??[]).join(" ")).toLowerCase();
+ for(const c of COLOR_WORDS){
+  if(hasWord(low,c)&&!hasWord(allowed,c))return `described color "${c}" with no real light (${mode})`;
+ }
+ return null;
+}
+const INTERACTABLES=["chest","coffer","trunk","sarcophagus","pedestal","lever","altar","throne","cabinet","wardrobe","bookshelf","cauldron","fountain"];
+function interactableReason(text:string,f:SceneFacts):string|null{
+ const low=text.toLowerCase();
+ const allowed=(f.canned+" "+f.place+" "+f.items.join(" ")+" "
+  +(f.features??[]).join(" ")+" "+f.present.join(" ")).toLowerCase();
+ for(const noun of INTERACTABLES){
+  const mentioned=new RegExp(`\\b${noun}(e?s)?\\b`).test(low);
+  if(!mentioned)continue;
+  const real=new RegExp(`\\b${noun}(e?s)?\\b`).test(allowed);
+  if(!real)return `invented interactable "${noun}" (none is here)`;
+ }
+ return null;
+}
 export function validateReason(text:string,f:SceneFacts):string|null{const t=text.trim(); if(t.length<20)return "too short ("+t.length+" chars)"; if(t.length>900)return "too long ("+t.length+" chars)"; const low=t.toLowerCase(); const canned=f.canned.toLowerCase(); if(/secret door|hidden door|trapdoor/.test(low)&&!/secret|hidden|trapdoor/.test(canned))return "invented secret/hidden door"; if(/\btown square\b/.test(low)&&!/square/.test((f.place+" "+canned).toLowerCase()))return "relocated player to the town square"; for(const d of DIRS){if(new RegExp(`\\b${d}\\b`).test(low)&&!f.exits.join(" ").toLowerCase().includes(d)&&!canned.includes(d))return "invented exit/direction: "+d;} if(/\byou (feel|decide|choose|realize)\b/.test(low))return "decided player's feelings/actions"; const w=(f.weather??"").toLowerCase();
  if(w){const bad:Record<string,RegExp>={snow:/\b(snow|snowing|snowfall|blizzard)\b/,rain:/\b(rain|raining|downpour|drizzle)\b/,storm:/\b(thunder|lightning|storm)\b/,heat:/\b(heatwave|sweltering|scorching heat)\b/,frost:/\b(frost|frozen puddles|ice-skinned)\b/};
   for(const [kind,re] of Object.entries(bad)){if(kind!==w&&!(w==="storm"&&kind==="rain")&&re.test(low)&&!re.test(canned))return "contradicted weather: described "+kind+" but weather is "+w;}}
  const season=(f.season??"").toLowerCase();
  if(season){for(const other of ["spring","summer","autumn","winter"]){if(other!==season&&new RegExp("\\b"+other+"\\b").test(low)&&!new RegExp("\\b"+other+"\\b").test(canned))return "contradicted season: described "+other+" but season is "+season;}}
- return misgenderReason(t,f)??creatureReason(t,f);}
+ return misgenderReason(t,f)??creatureReason(t,f)??lightReason(t,f)??interactableReason(t,f);}
 export function validate(text:string,f:SceneFacts):boolean{return validateReason(text,f)===null;}
 async function loadWebllm(){const href=globalThis.location?.href??"http://localhost/rpg/";const base=href.endsWith("/")?href:href.replace(/[^/]*$/,"");const count=Number(await (await fetch(new URL("webllm-parts.txt?v=__BUILD__",base))).text());if(!Number.isInteger(count)||count<1)throw new Error("webllm missing");const parts:string[]=[];for(let i=0;i<count;i++){const res=await fetch(new URL(`webllm-part-${i}.txt?v=__BUILD__`,base));if(!res.ok)throw new Error("webllm missing");parts.push(await res.text());}const url=URL.createObjectURL(new Blob(parts,{type:"text/javascript"}));return await import(/* @vite-ignore */ url);}
-export function nativeInvoke():((cmd:string,args?:any)=>Promise<any>)|null{const t=(globalThis as any).__TAURI__;return t?.core?.invoke??t?.invoke??null;}
 let nativeReady=false;
 export function prepareNarrator():Promise<boolean>{
  if(!Settings.aiNarrator)return Promise.resolve(false);
  const invoke=nativeInvoke();
  if(invoke){if(nativeReady){setStatus("ready",1,"ready (native)");return Promise.resolve(true);}
-  loading??=(async()=>{setStatus("preparing",0,"starting native narrator (llama.cpp)");const ok=await invoke("narrator_prepare");if(!ok)throw new Error("native narrator unavailable (model or llama-server missing)");nativeReady=true;setStatus("ready",1,"ready (native)");return true;})();
+  loading??=(async()=>{setStatus("preparing",0,"loading local model (llama.cpp)");const ok=await invoke("narrator_prepare");if(!ok)throw new Error("native narrator unavailable (model or llama-server missing)");setStatus("preparing",0.9,"loading local model into memory");try{await invoke("narrator_generate",{system:"Reply with one word.",user:"Ready?"});}catch{/* warmup only: first real tile still gets the long grace */}nativeReady=true;setStatus("ready",1,"ready (native)");return true;})();
   return loading.then(()=>true).catch((e:any)=>{console.error("[narrator] native load failed",e);loading=null;setStatus("failed",progress,"native narrator unavailable; authored text will be used");return false;});}
  if(engine){setStatus("ready",1,"ready");return Promise.resolve(true);}
  loading??=(async()=>{
@@ -118,21 +209,26 @@ export function prepareNarrator():Promise<boolean>{
  })();
  return loading.then(()=>true).catch((e:any)=>{console.error("[narrator] load failed",e);loading=null;setStatus("failed",progress,"could not load ("+String(e?.message??e).slice(0,160)+"); authored text will be used");return false;});
 }
+/** Successful generations this session; the first gets a long
+ * grace (VRAM/model load can take a minute, later tiles <2s). */
+let generationsCompleted=0;
 export async function narrate(f:SceneFacts):Promise<string>{
  if(!Settings.aiNarrator)return f.canned;
- const hit=cache.get(f.key); if(hit){emitWriting("used",f.place);return hit;}
+ loadNarratorCache(); const hit=cache.get(f.key); if(hit){emitWriting("used",f.place);return hit;}
  const invoke=nativeInvoke();
  if(invoke&&!nativeReady){console.log("[narrator] fell back on "+f.place+": native engine not ready ("+state+")");emitWriting("fallback",f.place);void prepareNarrator();return f.canned;}
  if(!invoke&&!engine){console.log("[narrator] fell back on "+f.place+": engine not ready ("+state+")");emitWriting("fallback",f.place);void prepareNarrator();return f.canned;}
  emitWriting("writing",f.place);
+ const graceMs=generationsCompleted===0?180000:30000;
  try{
   const p=buildPrompt(f);
   const gen=invoke?invoke("narrator_generate",{system:p.system,user:p.user}).then((t:any)=>String(t??""))
    :engine.chat.completions.create({messages:[{role:"system",content:p.system},{role:"user",content:p.user}],temperature:0.8,top_p:0.9,max_tokens:220}).then((r:any)=>String(r?.choices?.[0]?.message?.content??""));
-  const text=String(await Promise.race([gen,new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),30000))])).trim();
+  const text=String(await Promise.race([gen,new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),graceMs))])).trim();
+  generationsCompleted++;
   const reason=validateReason(text,f);
   if(reason!==null){console.log("[narrator] fell back on "+f.place+": validation rejected ("+reason+")");emitWriting("fallback",f.place);return f.canned;}
-  cache.set(f.key,text);emitWriting("used",f.place);return text;
- }catch(e:any){const msg=String(e?.message??e);console.log("[narrator] fell back on "+f.place+": "+(msg==="timeout"?"timeout after 30s":"engine error ("+msg.slice(0,160)+")"));emitWriting("fallback",f.place);return f.canned;}
+  cacheSet(f.key,text);emitWriting("used",f.place);return text;
+ }catch(e:any){const msg=String(e?.message??e);console.log("[narrator] fell back on "+f.place+": "+(msg==="timeout"?"timeout after "+(graceMs/1000)+"s":"engine error ("+msg.slice(0,160)+")"));emitWriting("fallback",f.place);return f.canned;}
 }
 export const narratorCacheSize=()=>cache.size;
