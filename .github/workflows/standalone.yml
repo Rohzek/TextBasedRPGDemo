@@ -1,8 +1,30 @@
 name: Standalone (Windows)
 on:
+  # Manual run: builds the portable folder as an Actions artifact.
+  # Tick publish_release to also publish a GitHub Release.
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish a GitHub Release from this build
+        type: boolean
+        default: false
+      release_tag:
+        description: Release tag (blank = v<version> from web/package.json)
+        type: string
+        default: ''
+      prerelease:
+        description: Mark the release as a prerelease
+        type: boolean
+        default: true
+  # Pushing a version tag (e.g. v0.7.0-alpha) builds and publishes a
+  # GitHub Release automatically.
   push:
-    branches: [standalone-tauri]
+    tags: ['v*']
+  # Verify workflow changes themselves with a full build (no release).
+  pull_request:
+    paths: ['.github/workflows/standalone.yml']
+permissions:
+  contents: write
 jobs:
   windows:
     runs-on: windows-latest
@@ -67,3 +89,107 @@ jobs:
           name: text-based-rpg-windows-portable
           path: portable/
           compression-level: 0
+      # --- GitHub Release publishing -------------------------------------
+      # Runs on a v* tag push, or a manual run with publish_release ticked.
+      # GitHub caps each release asset at 2 GiB and the whole portable
+      # folder is ~3.5 GB, so the release carries two assets: the portable
+      # zip (exe + llama.cpp + empty models/) and the GGUF model itself.
+      # Players download both and drop the model into models/.
+      - name: Package release assets
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release
+        shell: pwsh
+        run: |
+          $version = (Get-Content web/package.json | ConvertFrom-Json).version
+          $tag = '${{ inputs.release_tag }}'
+          if ($env:GITHUB_REF -like 'refs/tags/*') { $tag = $env:GITHUB_REF_NAME }
+          if (-not $tag) { $tag = "v$version" }
+          "RELEASE_TAG=$tag" | Out-File $env:GITHUB_ENV -Append
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          # Portable zip without the model (it ships as its own asset).
+          New-Item -ItemType Directory -Force release-stage/models | Out-Null
+          'Put Llama-3.2-3B-Instruct-Q4_K_M.gguf (from the same GitHub Release) in this folder.' |
+            Out-File release-stage/models/PUT-MODEL-HERE.txt -Encoding utf8
+          Copy-Item portable/text-based-rpg.exe release-stage/
+          Copy-Item portable/bin release-stage/bin -Recurse
+          @"
+          TextBasedRPGDemo standalone (Windows portable) $tag
+
+          1. Download this zip AND Llama-3.2-3B-Instruct-Q4_K_M.gguf from
+             the same release.
+          2. Unzip anywhere, then put the .gguf file inside the models\
+             folder next to text-based-rpg.exe.
+          3. Run text-based-rpg.exe. No installer, no account needed.
+
+          The AI narrator defaults ON in standalone and runs locally on
+          your NVIDIA GPU via llama.cpp (CUDA). Without the model file
+          the game still runs with authored descriptions.
+
+          Built with Llama. The narrator model is Llama 3.2 3B Instruct,
+          used under the Llama 3.2 Community License:
+          https://www.llama.com/llama3_2/license/
+          llama.cpp is MIT licensed: https://github.com/ggml-org/llama.cpp
+          "@ | Out-File release-stage/README.txt -Encoding utf8
+          $zip = "release-assets/text-based-rpg-$tag-windows-portable.zip"
+          Compress-Archive release-stage/* $zip
+          Copy-Item portable/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf release-assets/
+          # Fail loudly rather than at upload time if an asset ever
+          # outgrows GitHub's 2 GiB per-asset release limit.
+          Get-ChildItem release-assets | ForEach-Object {
+            Write-Host "$($_.Name): $($_.Length) bytes"
+            if ($_.Length -ge 2147483648) { throw "$($_.Name) exceeds GitHub's 2 GiB release asset limit" }
+          }
+          Get-ChildItem release-assets | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Out-File release-assets/SHA256SUMS.txt -Encoding utf8
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          @"
+          ## Standalone Windows build $tag
+
+          Same game as rohzek.com/rpg/, as a portable Windows app. The AI
+          narrator defaults **on** here and runs natively on your NVIDIA
+          GPU via llama.cpp (CUDA), no browser translation layer. If the
+          model is missing or generation fails, descriptions fall back to
+          the authored text.
+
+          ### Download (both files)
+
+          GitHub caps release assets at 2 GiB, so the build ships in two
+          pieces:
+
+          1. ``text-based-rpg-$tag-windows-portable.zip`` - the game and
+             llama.cpp. Unzip anywhere.
+          2. ``Llama-3.2-3B-Instruct-Q4_K_M.gguf`` - the narrator model
+             (~2 GB). Put it in the ``models\`` folder next to
+             ``text-based-rpg.exe``.
+
+          Then run ``text-based-rpg.exe``. No installer. Saves are local;
+          use export/import to carry a character to or from the web
+          version. ``SHA256SUMS.txt`` has checksums for both downloads.
+
+          ### License / attribution
+
+          Built with Llama. The narrator model is Llama 3.2 3B Instruct,
+          redistributed under the Llama 3.2 Community License:
+          https://www.llama.com/llama3_2/license/
+
+          llama.cpp is MIT licensed:
+          https://github.com/ggml-org/llama.cpp
+          "@ | Out-File release-notes.md -Encoding utf8
+          $assets = Get-ChildItem release-assets | ForEach-Object FullName
+          $pre = @()
+          if ('${{ inputs.prerelease }}' -eq 'true' -or $tag -match '-') { $pre = @('--prerelease') }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # Re-run of an existing release: replace assets and notes.
+            gh release upload $tag @assets --clobber
+            gh release edit $tag --notes-file release-notes.md @pre
+          } else {
+            gh release create $tag @assets --title "TextBasedRPGDemo $tag (standalone Windows)" --notes-file release-notes.md @pre
+          }
+          if ($LASTEXITCODE -ne 0) { throw "gh release failed for $tag" }
