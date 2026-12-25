@@ -232,7 +232,7 @@ export class TownMap {
     false, null,
     "North Street, flower boxes and crooked chimneys, off the town square. "
     + "The flower garden blooms nearby.",
-    "Awnings, window boxes, and a dog asleep in the exact middle of the street, "
+    "Awnings, window boxes, and a dog-shaped hollow in the dust in the exact middle of the street, "
     + "traffic be damned. The inn's sign creaks somewhere east, welcoming "
     + "in a way that feels personal.",
     null, null);
