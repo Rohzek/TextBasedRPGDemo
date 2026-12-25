@@ -1701,6 +1701,9 @@ export function wrapSaveStorage(
 		clearNpcRegistry: () => changed(target().clearNpcRegistry()),
 		readSettings: () => target().readSettings(),
 		writeSettings: (json) => changed(target().writeSettings(json)),
+		readNarratorCache: () => target().readNarratorCache(),
+		writeNarratorCache: (json) =>
+			changed(target().writeNarratorCache(json)),
 		readCharacter: (name) => target().readCharacter(name),
 		writeCharacter: (name, json) =>
 			changed(target().writeCharacter(name, json)),
