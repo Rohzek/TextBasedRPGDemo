@@ -33,6 +33,16 @@ export class ItemPotion extends Item
 		}
 	}
 
+	/** Apply an already-rolled total (dice popup path). */
+	onUseRolled(character: Character, total: number): void
+	{
+		if (this.type === ItemPotion.PotionType.HEALTH_POTION) {
+			character.health.Restore(total);
+		} else {
+			character.mana.Restore(total);
+		}
+	}
+
 	private Heal(character: Character, amount: string): void
 	{
 		character.health.Restore(Rng.roll(amount));
