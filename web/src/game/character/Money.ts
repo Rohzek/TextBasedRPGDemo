@@ -1,4 +1,5 @@
 import { Item } from "../items/Item.js";
+import { Items } from "../items/Items.js";
 import { Coins } from "./Coins.js";
 import { Inventory } from "./Inventory.js";
 
@@ -29,10 +30,17 @@ export class Money
 		return inventory.coins().totalCopper();
 	}
 
-	/** Merchant buy price for an item, in copper. */
+	/**
+	 * Merchant buy price for an item, in copper. Refined/enchanted
+	 * gear prices off its effective value (base + cumulative
+	 * refine costs), never the token catalog bump -- see
+	 * Items.effectiveValueGp. Shop multipliers (Rose 100%, Ben
+	 * 125%, Lawrence/Holo 70%, dungeon merchant 125%) apply on top.
+	 */
 	public static priceCopper(item: Item): number
 	{
-		return Math.round(item.value * Money.COPPER_PER_GOLD);
+		return Math.round(Items.effectiveValueGp(item)
+			* Money.COPPER_PER_GOLD);
 	}
 
 	/** Merchant sell-back price: 50% of value, rounded down to the copper. */

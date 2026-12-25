@@ -291,11 +291,14 @@ test("MarketPricing generic: undercut in-stock, gouge rare/quest, cap", () => {
   assert.equal(MarketPricing.secondHandPriceCopper(dagger, "skye", [], false), 300);
   // Quest: 300%.
   assert.equal(MarketPricing.secondHandPriceCopper(dagger, "skye", [], true), 600);
-  // Rare (+3): 250%.
+  // Rare (+3): 250% of effective value (0.7.1: base + cumulative
+  // refine costs = 15 + 150 + 450 + 1350 = 1965 gp, not the
+  // 30 gp catalog token).
   const rare = Items.byName("Longsword+3")!;
   assert.equal(MarketPricing.isRare(rare), true);
+  assert.equal(Items.effectiveValueGp(rare), 1965);
   assert.equal(MarketPricing.secondHandPriceCopper(rare, "skye", [], false),
-    Math.round(rare.value * 100 * 2.5));
+    Math.round(1965 * 100 * 2.5));
   // Cap: never above 3x replacement cost.
   const cheap = [new Quote("rose", "Dagger", 100, 1)];
   assert.ok(MarketPricing.secondHandPriceCopper(dagger, "skye", cheap, true) <= 300);

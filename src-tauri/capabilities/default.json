@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability: core window APIs plus the native file dialogs used for save export/import.",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:default"]
+}

@@ -79,6 +79,16 @@ export interface SaveStorage
 
 	writeTown(json: string): void;
 
+	/**
+	 * Narrator description cache JSON (0.7.1): scene key -> the
+	 * generated text, so a place re-reads in the same words on
+	 * every revisit, across sessions. Part of the save (syncs and
+	 * exports with it); null if nothing cached yet.
+	 */
+	readNarratorCache(): string | null;
+
+	writeNarratorCache(json: string): void;
+
 	/** NPC registry sheet JSON for `id`, or null if none stored. */
 	readNpc(id: string): string | null;
 
@@ -122,6 +132,7 @@ const RUN_PREFIX = "rpg:run:";
 const NPC_PREFIX = "rpg:npc:";
 const TOWN_KEY = "rpg:town";
 const SETTINGS_KEY = "rpg:settings";
+const NARRATOR_CACHE_KEY = "rpg:narrator-cache";
 
 /** The slice of the Web Storage API the localStorage backing needs. */
 export interface KeyValueBacking
@@ -244,6 +255,16 @@ export abstract class KeyValueSaveStorage implements SaveStorage
 	public writeSettings(json: string): void
 	{
 		this.set(SETTINGS_KEY, json);
+	}
+
+	public readNarratorCache(): string | null
+	{
+		return this.get(NARRATOR_CACHE_KEY);
+	}
+
+	public writeNarratorCache(json: string): void
+	{
+		this.set(NARRATOR_CACHE_KEY, json);
 	}
 
 	public readCharacter(name: string): string | null

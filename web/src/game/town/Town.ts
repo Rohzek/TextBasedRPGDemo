@@ -1083,6 +1083,10 @@ export class Town {
       return "\"All out of " + stockItem.name.toLowerCase() + ", "
         + character.name + ". The pot only stretches so far.\"";
     }
+    const innHeavy = character.carryRefusal(stockItem.name, stockItem.weight);
+    if (innHeavy != null) {
+      return "\"" + innHeavy + "\"";
+    }
     const price = this.innFoodPriceCopper(stockItem);
     const purse = character.inventory.coins();
     if (purse.totalCopper() < price) {
@@ -1658,6 +1662,10 @@ export class Town {
     if (this.stockQuantity(stockItem.name) < 1) {
       return "\"Sold out, " + character.name + ". That was the last one there is.\"";
     }
+    const roseHeavy = character.carryRefusal(stockItem.name, stockItem.weight);
+    if (roseHeavy != null) {
+      return "Rose looks at your pack. \"" + roseHeavy + "\"";
+    }
     const price = this.buyPriceCopper(stockItem);
     const purse = character.inventory.coins();
     if (purse.totalCopper() < price) {
@@ -1804,6 +1812,10 @@ export class Town {
       return "\"Not on my rack, " + character.name + ". Iron weapons, "
         + "iron armor, iron shields -- that is the whole shop. "
         + "Anything finer, Rose's shelves or the dungeon.\"";
+    }
+    const benHeavy = character.carryRefusal(stockItem.name, stockItem.weight);
+    if (benHeavy != null) {
+      return "\"" + benHeavy + "\" Lugnut supervises your pack, unimpressed.";
     }
     const price = this.benSellPriceCopper(stockItem);
     const purse = character.inventory.coins();
@@ -2443,6 +2455,10 @@ export class Town {
       return "\"Gone, " + character.name + ",\" Lawrence says. "
         + "\"The road giveth, the road selleth out.\"";
     }
+    const duoHeavy = character.carryRefusal(stockItem.name, stockItem.weight);
+    if (duoHeavy != null) {
+      return "\"" + duoHeavy + "\" Lawrence says. \"The road carries much, but not for you.\"";
+    }
     const price = this.marketPriceCopper(stockItem);
     const purse = character.inventory.coins();
     if (purse.totalCopper() < price) {
@@ -2758,6 +2774,10 @@ export class Town {
     if (index < 0) {
       return "\"Not on the blanket, " + character.name
         + ". What you see is what came back up.\"";
+    }
+    const skyeHeavy = character.carryRefusal(stockItem.name, stockItem.weight);
+    if (skyeHeavy != null) {
+      return "Skye holds it back. \"" + skyeHeavy + "\"";
     }
     const price = this.skyeEffectivePriceCopper(stockItem);
     const purse = character.inventory.coins();

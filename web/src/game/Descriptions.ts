@@ -67,6 +67,8 @@ export interface DungeonDescriptionState {
 	enemyName?: string | null;
 	/** Player knows Light, so the dark text can hint at it. */
 	canLight?: boolean;
+	/** Player has Darkvision: dark rooms read dim, not pitch black. */
+	darkvision?: boolean;
 }
 
 export class Descriptions {
@@ -282,6 +284,20 @@ export class Descriptions {
 		"Dust and damp coat your tongue; the air has been sealed in here a long time.",
 		"Somewhere, grit settles with a sound like a held breath letting go."
 	];
+	// Darkvision dim tier: shapes and outlines in grey, no color,
+	// no fine detail (5e). Seeded per room like the dark tier.
+	private static readonly DIM_SHAPE: string[] = [
+		"Darkvision turns the black to grey: walls, floor, and the room's rough shape, all outline and no detail.",
+		"In darkvision the room is a grey sketch of itself -- edges and masses, nothing fine enough to read by.",
+		"Your darkvision finds the room's shape in shades of grey: where the walls run, where the floor dips, nothing more.",
+		"Grey on grey, the room resolves into outlines. Color and detail stay with whatever light you bring."
+	];
+	private static readonly DIM_SENSE: string[] = [
+		"Stone, damp, and old air smell the same whether you can see their shapes or not.",
+		"Water ticks somewhere in the grey, and the drips agree with the outlines.",
+		"A slow draft crosses the room, carrying cold from somewhere deeper in.",
+		"Dust hangs undisturbed in the dim; nothing here has moved in a long while."
+	];
 	private static readonly EXAMINE_DETAIL: Record<string, string[]> = {
 		"exit": ["The passage beyond breathes a different temperature than this room, which is its own kind of signpost.", "Wear at the threshold is deepest in the middle, where generations of boots agreed on the path."],
 		"door": ["The hinges are older than the door, and the door is older than it admits.", "Scratches at handle height record every hand that hesitated here."],
@@ -390,6 +406,20 @@ export class Descriptions {
 
 	static isDarkUnlit(state: DungeonDescriptionState): boolean {
 		return state.dark === true && state.lit !== true;
+	}
+
+	/**
+	 * The three authored light tiers (0.7.1): "lit" (full detail),
+	 * "dim" (dark room + Darkvision: shapes/outlines, no color or
+	 * fine detail), "pitch" (dark room, no Darkvision: terse
+	 * non-visual only). Search/loot detail needs "lit" either way.
+	 */
+	static lightMode(state: DungeonDescriptionState):
+			"lit" | "dim" | "pitch" {
+		if (!Descriptions.isDarkUnlit(state)) {
+			return "lit";
+		}
+		return state.darkvision === true ? "dim" : "pitch";
 	}
 
 	private static townKey(state: TownDescriptionState): string {
@@ -540,12 +570,55 @@ export class Descriptions {
 	}
 
 	/**
+	 * Darkvision dim text for a dark, unlit room: the room's shape,
+	 * who/what is in it as outlines, and the honest limit -- fine
+	 * detail, searching, and loot identification need real light.
+	 */
+	static dungeonDim(state: DungeonDescriptionState, look = false): string {
+		const key = Descriptions.dungeonKey(state);
+		const parts: string[] = [
+			Descriptions.from(key, "dim-shape", Descriptions.DIM_SHAPE),
+		];
+		if (state.enemyAlive && !state.mimic) {
+			parts.push(state.enemyName != null
+				? "One outline is a " + state.enemyName.toLowerCase()
+					+ ", grey and patient, watching you back."
+				: "One outline in the grey is alive, and watching you back.");
+		} else if (state.mimic && state.enemyAlive) {
+			parts.push("A chest-shaped outline sits in the grey, "
+				+ "very still. Darkvision cannot tell you more than that.");
+		} else if (state.npcPresent) {
+			parts.push("A person's outline waits in the grey, "
+				+ "features lost to the dim.");
+		}
+		if (state.feature != null && !state.featureResolved
+				&& !(state.mimic && state.feature === "chest")) {
+			parts.push("The outline of a " + state.feature
+				+ " breaks the room's grey; its details need real light.");
+		}
+		if (state.lootPresent) {
+			parts.push("Small shapes lie on the floor -- loot, "
+				+ "by their outlines; the dim keeps their fine detail.");
+		}
+		parts.push(Descriptions.from(key, "dim-sense",
+			Descriptions.DIM_SENSE));
+		if (look) {
+			parts.push(state.canLight
+				? "Searching and fine detail still want real light; "
+					+ "your Light cantrip would provide it."
+				: "Searching and fine detail still want real light; "
+					+ "darkvision only keeps you from walking into walls.");
+		}
+		return Descriptions.joinUnique(look ? parts : parts.slice(0, 3));
+	}
+
+	/**
 	 * Replacement entry text when the stored seeded description no
 	 * longer matches the room (boss dead), else null. Dark unlit
 	 * rooms get dungeonDark instead, from the caller.
 	 */
 	static dungeonEntryOverride(state: DungeonDescriptionState): string | null {
-		if (Descriptions.isDarkUnlit(state)) {
+		if (Descriptions.lightMode(state) !== "lit") {
 			return null;
 		}
 		if (state.boss && (state.bossDefeated || !state.enemyAlive)) {
@@ -626,8 +699,11 @@ export class Descriptions {
 	 * unlit rooms stay terse instead.
 	 */
 	static dungeonConcise(state: DungeonDescriptionState): string {
-		if (Descriptions.isDarkUnlit(state)) {
+		if (Descriptions.lightMode(state) === "pitch") {
 			return Descriptions.dungeonDark(state, false);
+		}
+		if (Descriptions.lightMode(state) === "dim") {
+			return Descriptions.dungeonDim(state, false);
 		}
 		const key = Descriptions.dungeonKey(state);
 		const parts: string[] = [];
@@ -648,8 +724,11 @@ export class Descriptions {
 
 	/** Look-around tier: landmark + three senses + all state + closing. */
 	static dungeonLook(state: DungeonDescriptionState): string {
-		if (Descriptions.isDarkUnlit(state)) {
+		if (Descriptions.lightMode(state) === "pitch") {
 			return Descriptions.dungeonDark(state, true);
+		}
+		if (Descriptions.lightMode(state) === "dim") {
+			return Descriptions.dungeonDim(state, true);
 		}
 		const key = Descriptions.dungeonKey(state);
 		const landmark = Descriptions.DUNGEON_LANDMARK[state.kind]

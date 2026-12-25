@@ -5,6 +5,7 @@ import { GameIO, printsActionOptions } from "../../util/GameIO.js";
 import type { ContextChoice } from "../../util/GameIO.js";
 import { Descriptions } from "../Descriptions.js";
 import { narrate } from "../narrator/Narrator.js";
+import type { LightMode } from "../narrator/Narrator.js";
 import type { DungeonDescriptionState } from "../Descriptions.js";
 import { JavaRandom } from "../../util/JavaRandom.js";
 import { Rng } from "../../util/Rng.js";
@@ -666,7 +667,25 @@ export class Exploration {
       enemyName: room.enemyName,
       canLight: this.character.knownSpells.some(
         spell => spell.toLowerCase() === "light"),
+      darkvision: this.character.hasDarkvision(),
     };
+  }
+
+  /** Authored light tier here: lit / dim (darkvision) / pitch. */
+  private lightTier(room: Room): "lit" | "dim" | "pitch" {
+    return Descriptions.lightMode(this.dungeonDescriptionState(room));
+  }
+
+  /** Narrator-facing light mode for this room. */
+  private narratorLight(room: Room): LightMode {
+    const tier = this.lightTier(room);
+    return tier === "pitch" ? "pitch-black"
+      : tier === "dim" ? "darkvision-dim" : "lit";
+  }
+
+  /** Real interactables here, for narrator fencing. */
+  private roomFeatures(room: Room): string[] {
+    return room.feature != null ? [room.feature] : [];
   }
 
   /**
@@ -675,7 +694,14 @@ export class Exploration {
    */
   private emitRoomContext(room: Room): void {
     const choices: ContextChoice[] = [];
+    // Pitch black: clickable rows must not leak names the player
+    // cannot see (loot, enemy, feature). Exits/walls are touchable;
+    // dim (darkvision) sees shapes, so rows stay.
+    const pitch = this.lightTier(room) === "pitch";
     for (const target of this.roomExaminables(room)) {
+      if (pitch && !/exit|walls/i.test(target.name())) {
+        continue;
+      }
       choices.push({ kind: "examinable", label: target.name(),
         command: "examine " + target.name().toLowerCase() });
     }
@@ -699,18 +725,18 @@ export class Exploration {
         }
       }
     }
-    for (const group of groupNames(room.lootItems)) {
+    for (const group of pitch ? [] : groupNames(room.lootItems)) {
       choices.push({ kind: "item", label: group.label,
         command: "take " + group.name.toLowerCase(),
         detail: "lying in the open" });
     }
-    for (const dropped of room.droppedItems) {
+    for (const dropped of pitch ? [] : room.droppedItems) {
       choices.push({ kind: "item", label: DroppedItems.label(dropped),
         command: "take " + dropped.name.toLowerCase(),
         detail: "discarded here"
           + (dropped.source !== "" ? " by " + dropped.source : "") });
     }
-    if (!room.lootCoins.isEmpty()) {
+    if (!pitch && !room.lootCoins.isEmpty()) {
       choices.push({ kind: "item", label: "coins", command: "take coins",
         detail: room.lootCoins.describe() });
     }
@@ -804,11 +830,17 @@ export class Exploration {
     );
     await Typewriter.Type("\n-- Floor " + this.dungeonField.floor + " --", Style.TITLE);
     const descriptionState = this.dungeonDescriptionState(room);
-    if (room.darkUnlit()) {
-      // Dark until lit: terse, non-visual description only. The
-      // enemy/NPC/loot/exit lines below still print, so gameplay
-      // information is never hidden, only the room's detail is.
-      await Typewriter.Type(Descriptions.dungeonDark(descriptionState));
+    const tier = Descriptions.lightMode(descriptionState);
+    if (tier !== "lit") {
+      // Dark until lit, three tiers (0.7.1): pitch black is terse
+      // and non-visual; darkvision dim gives shapes/outlines so
+      // you can navigate and spot enemies, but search/loot detail
+      // still needs real light. The narrator is told the light
+      // mode and fenced against inventing light sources.
+      const canned = tier === "dim"
+        ? Descriptions.dungeonDim(descriptionState)
+        : Descriptions.dungeonDark(descriptionState);
+      await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+"|entry|"+tier,place:"dungeon floor "+this.dungeonField.floor,kind:"dungeon room",canned,exits:[...room.exits.keys()].map(d=>d.label),present:room.hasLiveEnemy()&&!room.mimic?[room.enemyName as string]:[],items:[...room.lootItems],features:this.roomFeatures(room),light:this.narratorLight(room)}));
     } else {
       const entry = Descriptions.dungeonEntryOverride(descriptionState);
       const showLook = room.lookedAround && room.lookDescription != null && room.lookDescription.trim() !== "";
@@ -817,7 +849,7 @@ export class Exploration {
         // back to back doubled every room under the narrator.
         const canned = (entry ?? room.description) + " " + Descriptions.dungeonConcise(descriptionState)
           + (showLook ? " " + room.lookDescription + " " + Descriptions.dungeonLook(descriptionState) : "");
-        await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+(showLook?"|look":"|entry"),place:"dungeon floor "+this.dungeonField.floor,kind:showLook?"dungeon look around":"dungeon room",canned,exits:[...room.exits.keys()].map(d=>d.label),present:room.hasLiveEnemy()?[room.enemyName as string]:[],items:[],full:showLook}));
+        await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+(showLook?"|look":"|entry")+"|lit",place:"dungeon floor "+this.dungeonField.floor,kind:showLook?"dungeon look around":"dungeon room",canned,exits:[...room.exits.keys()].map(d=>d.label),present:room.hasLiveEnemy()?[room.enemyName as string]:[],items:[...room.lootItems],features:this.roomFeatures(room),light:"lit",full:showLook}));
       } else {
         await Typewriter.Type((entry ?? room.description) + " " + Descriptions.dungeonConcise(descriptionState));
         if (showLook) {
@@ -837,13 +869,29 @@ export class Exploration {
           ? ""
           : " It carries a " + room.enemyActions[0].split("|")[0].toLowerCase() + ".";
       await Typewriter.Type(
-        room.boss
-          ? room.enemyName + " rises to meet you!" + weapon
-          : "A " + (room.enemyName as string).toLowerCase() + " lurks here, watching you." + weapon,
+        tier === "pitch"
+          ? "Something breathes in the dark with you, slow and "
+            + "deliberate. It knows you are here. ('fight' to engage, "
+            + "or bring light to see what it is.)"
+          : tier === "dim"
+            ? "Darkvision picks out a " + (room.enemyName as string).toLowerCase()
+              + " in the grey, watching you. Its weapon is only a shape."
+            : room.boss
+              ? room.enemyName + " rises to meet you!" + weapon
+              : "A " + (room.enemyName as string).toLowerCase() + " lurks here, watching you." + weapon,
         Style.ENEMY,
       );
     }
-    if (room.npcPresent()) {
+    if (room.npcPresent() && tier !== "lit") {
+      await Typewriter.Type(
+        tier === "pitch"
+          ? "Someone is here in the black with you; you can hear "
+            + "them shift, waiting. ('talk' to address them.)"
+          : "A person's outline waits in the grey. Darkvision "
+            + "cannot name them; 'talk' can.",
+        Style.NPC,
+      );
+    } else if (room.npcPresent()) {
       await Typewriter.Type(
         "Here you see " +
           room.npcName +
@@ -932,7 +980,17 @@ export class Exploration {
       if (!room.lootCoins.isEmpty()) {
         visible.push(room.lootCoins.describe() + " in loose coins");
       }
-      await Typewriter.Type("You can see: " + visible.join(", ") + ".", Style.ITEM);
+      if (tier === "pitch") {
+        await Typewriter.Type("Your boot nudges something on the "
+          + "floor. In pitch black you cannot tell what it is; "
+          + "bring light, or feel for it with 'take all'.", Style.ITEM);
+      } else if (tier === "dim") {
+        await Typewriter.Type("Darkvision shows shapes on the floor: "
+          + visible.join(", ") + ". (Outlines only -- real light "
+          + "would name them properly.)", Style.ITEM);
+      } else {
+        await Typewriter.Type("You can see: " + visible.join(", ") + ".", Style.ITEM);
+      }
     }
     const exits: string[] = [];
     for (const direction of Direction.values()) {
@@ -982,19 +1040,23 @@ export class Exploration {
       );
     }
     const descriptionState = this.dungeonDescriptionState(room);
-    if (room.darkUnlit()) {
-      // Looking around in the dark: senses other than sight, and
-      // a hint at Light if known. Detail waits until lit.
-      await Typewriter.Type(Descriptions.dungeonDark(descriptionState, true));
+    const tier = Descriptions.lightMode(descriptionState);
+    if (tier !== "lit") {
+      // Looking around unlit: pitch = senses other than sight;
+      // dim = grey shapes. Detail/searching wait for real light.
+      const canned = tier === "dim"
+        ? Descriptions.dungeonDim(descriptionState, true)
+        : Descriptions.dungeonDark(descriptionState, true);
+      await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+"|look|"+tier,place:"dungeon floor "+this.dungeonField.floor,kind:"dungeon look around",canned,exits:[...room.exits.keys()].map(d=>d.label),present:room.hasLiveEnemy()&&!room.mimic?[room.enemyName as string]:[],items:[...room.lootItems],features:this.roomFeatures(room),light:this.narratorLight(room),full:true}));
     } else if (room.lookDescription != null && room.lookDescription.trim() !== "") {
-      await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+"|look",place:"dungeon floor "+this.dungeonField.floor,kind:"dungeon look around",canned:room.lookDescription + " " + Descriptions.dungeonLook(descriptionState),exits:[...room.exits.keys()].map(d=>d.label),present:[],items:[],full:true}));
+      await Typewriter.Type(await narrate({key:"dungeon|"+this.dungeonField.floor+"|"+room.x+","+room.y+"|look|lit",place:"dungeon floor "+this.dungeonField.floor,kind:"dungeon look around",canned:room.lookDescription + " " + Descriptions.dungeonLook(descriptionState),exits:[...room.exits.keys()].map(d=>d.label),present:[],items:[...room.lootItems],features:this.roomFeatures(room),light:"lit",full:true}));
     } else {
       // Run saves from before look descriptions existed.
       const entry = Descriptions.dungeonEntryOverride(descriptionState);
       await Typewriter.Type((entry ?? room.description) + " "
         + Descriptions.dungeonLook(descriptionState));
     }
-    if (!room.darkUnlit() && room.hasLiveEnemy() && !room.mimic) {
+    if (tier === "lit" && room.hasLiveEnemy() && !room.mimic) {
       const weapon =
         room.enemyActions.length === 0
           ? "its claws"
@@ -1010,7 +1072,16 @@ export class Exploration {
         Style.ENEMY,
       );
     }
-    if (room.npcPresent()) {
+    if (room.npcPresent() && tier !== "lit") {
+      await Typewriter.Type(
+        tier === "pitch"
+          ? "By ear: someone breathing, shifting their weight, "
+            + "waiting to see what you'll do."
+          : "Up close, darkvision still only gives you an outline; "
+            + "talk to them for the rest.",
+        Style.NPC,
+      );
+    } else if (room.npcPresent()) {
       await Typewriter.Type(
         "Up close: " +
           room.npcName +
@@ -1020,7 +1091,7 @@ export class Exploration {
       await Typewriter.Type(room.npcSheet().sheet(room.npcHp, room.npcOpinion), Style.NPC);
     }
     const hiddenHere = room.hiddenItems.length > 0 || !room.hiddenCoins.isEmpty();
-    if (!room.darkUnlit() && hiddenHere && !(room.feature != null && room.feature === "chest")) {
+    if (tier === "lit" && hiddenHere && !(room.feature != null && room.feature === "chest")) {
       await Typewriter.Type(
         room.searched
           ? "Something about this room still feels unfinished, as if you missed a spot."
@@ -1034,7 +1105,10 @@ export class Exploration {
     for (const direction of Direction.values()) {
       if (room.exits.has(direction)) {
         const next = this.dungeonField.neighbor(room, direction);
-        const feel = next != null && next.visited ? "a way you've been" : "unexplored dark";
+        const feel = next != null && next.visited ? "a way you've been"
+          : tier === "pitch" ? "a draft in the black"
+          : tier === "dim" ? "a grey opening, unexplored"
+          : "unexplored dark";
         const back = direction === this.enteredFromField ? " (the way back)" : "";
         await Typewriter.Type("To the " + direction.label + ": " + feel + back + ".", Style.EXIT);
       }
@@ -1162,12 +1236,26 @@ export class Exploration {
     const result = Examine.match(targets, q);
     switch (result.kind()) {
       case Examine.Kind.FOUND: {
-        await Typewriter.Type("\n" + (result.target() as Examine.Target).text()
-          // No close-look visual detail in a dark, unlit room.
-          + (room.darkUnlit() ? "" : Descriptions.examineDetail(
-            this.dungeonField.floor + "|" + room.id + "|" + room.description,
-            (result.target() as Examine.Target).name(),
-            (result.target() as Examine.Target).text())));
+        const target = result.target() as Examine.Target;
+        const tier = this.lightTier(room);
+        const touchable = /exit|wall/i.test(target.name());
+        if (tier === "pitch" && !touchable) {
+          await Typewriter.Type("\nPitch black: you cannot make out "
+            + "the " + target.name().toLowerCase() + " at all. "
+            + "Sound and touch are all you have here; bring light "
+            + "for detail.", Style.WARNING);
+        } else if (tier === "dim" && !touchable) {
+          await Typewriter.Type("\nDarkvision gives you the outline "
+            + "of the " + target.name().toLowerCase() + " and no "
+            + "more: grey shape, no color, no fine detail. Real "
+            + "light would tell you the rest.");
+        } else {
+          await Typewriter.Type("\n" + target.text()
+            // Close-look detail only with real light.
+            + (tier !== "lit" ? "" : Descriptions.examineDetail(
+              this.dungeonField.floor + "|" + room.id + "|" + room.description,
+              target.name(), target.text())));
+        }
         // Examining something makes the room familiar:
         // its description types fastest from now on.
         room.examined = true;
@@ -1909,6 +1997,25 @@ export class Exploration {
   // ------------------------------------------------------------------
 
   private async search(room: Room): Promise<Exploration.Result | null> {
+    const tier = this.lightTier(room);
+    if (tier !== "lit") {
+      // Searching is fine-detail work (0.7.1): darkvision keeps
+      // you oriented and shows enemies, but hidden things stay
+      // hidden until real light. Not marked searched, so lighting
+      // the room and searching again works at full chance.
+      await Typewriter.Type(
+        tier === "pitch"
+          ? "You grope along the walls and find nothing you can "
+            + "identify. Searching needs real light -- a torch, "
+            + "lantern, candle, or the Light cantrip."
+          : "Darkvision shows you the room's shape, but searching "
+            + "is fine-detail work: cracks, seams, and small things "
+            + "need real light. Bring a torch, lantern, candle, or "
+            + "the Light cantrip, then search again.",
+        Style.WARNING,
+      );
+      return null;
+    }
     if (room.feature != null && room.feature === "chest" && room.mimic && !room.featureResolved) {
       const spotChance = 50
         + (Gear.has(this.character.inventory.items, "Thieves' Tools") ? 25 : 0)
@@ -1980,21 +2087,31 @@ export class Exploration {
       return;
     }
     if (wanted === "" || wanted === "all" || wanted === "everything") {
+      // Encumbrance (0.7.1): take what fits, leave the rest lying
+      // here with a clear reason. No slowdown, just the cap.
+      const takenNames: string[] = [];
+      const leftNames: string[] = [];
       for (const itemName of room.lootItems) {
         const item = Items.byName(itemName);
-        if (item != null && !(Gear.isRevive(item)
+        if (item == null || (Gear.isRevive(item)
           && this.character.carriesRevive())) {
-          this.character.inventory.items.push(item.copy());
+          leftNames.push(itemName);
+          continue;
         }
+        if (!this.character.canCarry(item.weight)) {
+          leftNames.push(itemName);
+          await Typewriter.Type("Left: " + item.name + " -- "
+            + this.character.carryRefusal(item.name, item.weight),
+            Style.WARNING);
+          continue;
+        }
+        this.character.inventory.items.push(item.copy());
+        takenNames.push(itemName);
       }
-      for (const group of groupNames(room.lootItems)) {
+      for (const group of groupNames(takenNames)) {
         await Typewriter.Type("Taken: " + group.label, Style.ITEM);
       }
-      room.lootItems = room.lootItems.filter((name) => {
-        const item = Items.byName(name);
-        return item != null && Gear.isRevive(item)
-          && this.character.carriesRevive();
-      });
+      room.lootItems = leftNames;
       // Discarded floor items, charges intact; a second charm
       // Charm stays on the floor (carry-one).
       const remainingDrops = [];
@@ -2009,14 +2126,27 @@ export class Exploration {
             + " -- one charm to a soul.", Style.WARNING);
           continue;
         }
+        if (!this.character.canCarry(item.weight)) {
+          remainingDrops.push(dropped);
+          await Typewriter.Type("Left: " + dropped.name + " -- "
+            + this.character.carryRefusal(item.name, item.weight),
+            Style.WARNING);
+          continue;
+        }
         this.character.inventory.items.push(item);
         await Typewriter.Type("Taken: " + Gear.displayName(item), Style.ITEM);
       }
       room.droppedItems = remainingDrops;
       if (!room.lootCoins.isEmpty()) {
-        this.character.inventory.addCoins(room.lootCoins);
-        await Typewriter.Type("Taken: " + room.lootCoins.describe() + ".");
-        room.lootCoins.clear();
+        if (this.character.canCarry(room.lootCoins.weightPounds())) {
+          this.character.inventory.addCoins(room.lootCoins);
+          await Typewriter.Type("Taken: " + room.lootCoins.describe() + ".");
+          room.lootCoins.clear();
+        } else {
+          await Typewriter.Type("Left: the coins -- "
+            + this.character.carryRefusal("coins",
+              room.lootCoins.weightPounds()), Style.WARNING);
+        }
       }
       if (this.townField != null) {
         await this.printQuestMessages(Quests.refreshProgress(this.townField, this.character));
@@ -2027,6 +2157,11 @@ export class Exploration {
       (wanted.includes("coin") || wanted.includes("gold") || wanted.includes("money")) &&
       !room.lootCoins.isEmpty()
     ) {
+      if (!this.character.canCarry(room.lootCoins.weightPounds())) {
+        await Typewriter.Type(this.character.carryRefusal("coins",
+          room.lootCoins.weightPounds()) as string, Style.WARNING);
+        return;
+      }
       this.character.inventory.addCoins(room.lootCoins);
       await Typewriter.Type("Taken: " + room.lootCoins.describe() + ".");
       room.lootCoins.clear();
@@ -2044,6 +2179,11 @@ export class Exploration {
       if (Gear.isRevive(item) && this.character.carriesRevive()) {
         await Typewriter.Type("One charm to a soul -- the "
           + item.name + " stays on the floor.", Style.WARNING);
+        return;
+      }
+      if (!this.character.canCarry(item.weight)) {
+        await Typewriter.Type(this.character.carryRefusal(item.name,
+          item.weight) as string, Style.WARNING);
         return;
       }
       room.droppedItems.splice(index, 1);
@@ -2081,6 +2221,11 @@ export class Exploration {
     if (Gear.isRevive(found) && this.character.carriesRevive()) {
       await Typewriter.Type("One charm to a soul -- the "
         + found.name + " stays where it lies.", Style.WARNING);
+      return;
+    }
+    if (!this.character.canCarry(found.weight)) {
+      await Typewriter.Type(this.character.carryRefusal(found.name,
+        found.weight) as string, Style.WARNING);
       return;
     }
     const lootIndex = room.lootItems.indexOf(found.name);
@@ -4037,6 +4182,11 @@ export class Exploration {
           + " says. \"Yours is already spoken for.\"", Style.WARNING);
         return;
       }
+      const heavy = this.character.carryRefusal(item.name, item.weight);
+      if (heavy != null) {
+        await Typewriter.Type("\"" + heavy + "\"", Style.WARNING);
+        return;
+      }
       const price = this.merchantPriceCopper(room, item);
       const purse = this.character.inventory.coins();
       if (purse.totalCopper() < price) {
@@ -4845,7 +4995,8 @@ export class Exploration {
     await Typewriter.Type(
       "Carrying: " +
         Units.weight(character.inventory.totalWeightPounds()) +
-        " total (" +
+        " / " + Units.weight(character.carryCapacityPounds()) +
+        " limit (" +
         Units.coinNote() +
         ")",
       Style.ITEM,

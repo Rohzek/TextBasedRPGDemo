@@ -1,4 +1,5 @@
 import { Storage } from "./savegame/SaveStorage.js";
+import { isStandalone } from "./Standalone.js";
 
 /**
  * Player settings, stored as the same JSON document as the Java
@@ -39,7 +40,7 @@ export class Settings
 	 */
 	static showMap = true;
 	/** Standalone (Tauri) bundles the model: narrator on by default there; web opt-in. Saved setting always wins. */
-	static aiNarrator = typeof globalThis !== "undefined" && "__TAURI__" in globalThis;
+	static aiNarrator = isStandalone();
 	/** Optional click-to-roll dice popup for player rolls. Off by default. */
 	static dicePopup = false;
 	/** Dice popup color; pink first, as Erika asked. */

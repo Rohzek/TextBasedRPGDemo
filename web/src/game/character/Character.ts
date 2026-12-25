@@ -710,6 +710,57 @@ export class Character
 			+ " MP and " + label + " recharges instantly." };
 	}
 
+	/**
+	 * Darkvision trait (dwarf/elf/gnome/half-elf/half-orc/tiefling):
+	 * dark dungeon rooms read as dim shapes/outlines instead of
+	 * pitch black. Search/loot detail still needs real light.
+	 */
+	public hasDarkvision(): boolean
+	{
+		return this.race != null && this.race.traits.some(
+			trait => trait.name.toLowerCase() === "darkvision");
+	}
+
+	/** Carrying capacity in pounds: Strength x 15 (5e). No other
+	 * encumbrance penalties -- no slowdown, ever; pickup/buy past
+	 * the cap is simply refused. */
+	public carryCapacityPounds(): number
+	{
+		return Math.max(0, this.stats.core.strength) * 15;
+	}
+
+	/** Current carried weight (pack + worn + coins), pounds. */
+	public carriedWeightPounds(): number
+	{
+		return this.inventory.totalWeightPounds();
+	}
+
+	/** True when adding `extraPounds` stays within capacity. A
+	 * character already over the cap (old save, auto-loot) can
+	 * still shed weight; they just cannot add more. */
+	public canCarry(extraPounds: number): boolean
+	{
+		return this.carriedWeightPounds() + extraPounds
+			<= this.carryCapacityPounds() + 1e-9;
+	}
+
+	/** Clear refusal for a pickup/buy past capacity, or null when
+	 * it fits. `what` is the item's display name. */
+	public carryRefusal(what: string, extraPounds: number): string | null
+	{
+		if (this.canCarry(extraPounds))
+		{
+			return null;
+		}
+		const fmt = (lb: number): string =>
+			String(Math.round(lb * 10) / 10);
+		return "Too heavy: the " + what + " (" + fmt(extraPounds)
+			+ " lb) would put you at "
+			+ fmt(this.carriedWeightPounds() + extraPounds)
+			+ " lb, past your " + fmt(this.carryCapacityPounds())
+			+ " lb limit (Strength x 15). Drop or sell something first.";
+	}
+
 	/** True when the revive item (Second-Chance Charm) is in the pack. */
 	public carriesRevive(): boolean
 	{

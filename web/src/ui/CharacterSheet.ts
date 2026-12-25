@@ -347,7 +347,7 @@ export function buildSheetPaper(snapshot: CharacterSnapshot): HTMLElement {
 	const purse = section("Purse & pack");
 	purse.appendChild(textLine(`Coins: ${snapshot.coins.description}`));
 	purse.appendChild(
-		textLine(`Carrying: ${snapshot.carryingWeight} total`),
+		textLine(`Carrying: ${snapshot.carryingWeight} / ${snapshot.carryCapacity} limit` + (snapshot.carryingWeightPounds > snapshot.carryCapacityPounds ? " (over -- drop or sell something)" : "")),
 	);
 	purse.appendChild(
 		textLine(
@@ -471,7 +471,7 @@ export function buildInventoryPaper(
 		el("div", "inventory-purse", `Coins: ${snapshot.coins.description}`),
 	);
 	paper.appendChild(
-		el("div", "inventory-purse", `Carrying: ${snapshot.carryingWeight}`),
+		el("div", "inventory-purse", `Carrying: ${snapshot.carryingWeight} / ${snapshot.carryCapacity}`),
 	);
 	return paper;
 }

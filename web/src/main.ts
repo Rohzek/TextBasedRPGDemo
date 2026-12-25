@@ -12,6 +12,7 @@ import {
 } from "./ui/TerminalIO.js";
 import { setSyncStatus, showSyncConflict, syncActionsSlot } from "./ui/SyncUI.js";
 import { initPwaChrome } from "./ui/PwaUI.js";
+import { isStandalone, nativeInvoke } from "./util/Standalone.js";
 import type { SyncStatusTone } from "./ui/SyncUI.js";
 import {
 	AccountSync,
@@ -100,7 +101,11 @@ async function start(): Promise<void> {
 		// (or at least the local backup snapshot) before the
 		// in-memory account save is navigated away from.
 		await sync.flushOnUnload();
-		window.location.assign("../");
+		// Standalone has no site home to return to; stay put.
+		if (!isStandalone())
+		{
+			window.location.assign("../");
+		}
 	}
 }
 
@@ -234,9 +239,11 @@ function wireToolbar(seed: string | null, sync: AccountSync): () => void {
 			say("No local backup snapshot is kept on this browser yet.");
 			return;
 		}
-		downloadBundle(backup.entries, "text-based-rpg-backup.json");
-		say("Local backup exported. Import that file to recover "
-			+ "the last synced save kept on this browser.");
+		void downloadBundle(backup.entries, "text-based-rpg-backup.json")
+			.then((saved) => say(saved
+				? "Local backup exported. Import that file to recover "
+					+ "the last synced save kept on this browser."
+				: "Export cancelled; nothing was written."));
 	});
 	conflictButton.addEventListener("click", () => {
 		const pending = sync.pendingConflictInfo;
@@ -269,7 +276,12 @@ function wireToolbar(seed: string | null, sync: AccountSync): () => void {
 			say("No saves yet; play a little first, then export.");
 			return;
 		}
-		downloadBundle(entries, "text-based-rpg-saves.json");
+		const saved = await downloadBundle(entries,
+			"text-based-rpg-saves.json");
+		if (!saved) {
+			say("Export cancelled; nothing was written.");
+			return;
+		}
 		say(source === "server"
 			? "Account save exported from the server. Import that file anywhere to pick up where you left off."
 			: source === "memory"
@@ -278,7 +290,25 @@ function wireToolbar(seed: string | null, sync: AccountSync): () => void {
 	}
 
 	const fileInput = element("import-file") as HTMLInputElement;
-	element("import-saves").addEventListener("click", () => fileInput.click());
+	element("import-saves").addEventListener("click", () => {
+		const invoke = nativeInvoke();
+		if (invoke === null) {
+			fileInput.click();
+			return;
+		}
+		// Standalone: native file picker, same save JSON format.
+		void invoke("open_file_dialog")
+			.then((json) => {
+				if (typeof json === "string" && json !== "") {
+					return importJson(json);
+				}
+				say("Import cancelled; your current saves are untouched.");
+			})
+			.catch((error: unknown) => {
+				say(error instanceof Error ? error.message
+					: "That file could not be imported as saves.");
+			});
+	});
 	fileInput.addEventListener("change", () => {
 		const file = fileInput.files?.[0];
 		fileInput.value = "";
@@ -287,7 +317,18 @@ function wireToolbar(seed: string | null, sync: AccountSync): () => void {
 		}
 		void file
 			.text()
-			.then(async (json) => {
+			.then((json) => importJson(json))
+			.catch((error: unknown) => {
+				say(
+					error instanceof Error
+						? error.message
+						: "That file could not be imported as saves.",
+				);
+			});
+	});
+
+	async function importJson(json: string): Promise<void> {
+		try {
 				const entries = parseSaveBundle(json);
 				const count = Object.keys(entries).length;
 				const meaningful = isMeaningfulSave(entries);
@@ -327,22 +368,44 @@ function wireToolbar(seed: string | null, sync: AccountSync): () => void {
 					}
 				}
 				window.location.reload();
-			})
-			.catch((error: unknown) => {
-				say(
-					error instanceof Error
-						? error.message
-						: "That file could not be imported as saves.",
-				);
-			});
-	});
+		} catch (error) {
+			say(
+				error instanceof Error
+					? error.message
+					: "That file could not be imported as saves.",
+			);
+		}
+	}
 	return refreshSyncActions;
 }
 
-function downloadBundle(
+/**
+ * Export a save bundle. Web: browser download. Standalone: the
+ * native save picker (Tauri WebView silently ignores anchor
+ * downloads, which made Export do nothing there). Same JSON
+ * bundle format either way, so files move freely between them.
+ */
+async function downloadBundle(
 	entries: Record<string, string>,
 	filename: string,
-): void {
+): Promise<boolean> {
+	const invoke = nativeInvoke();
+	if (invoke !== null)
+	{
+		try
+		{
+			const saved = await invoke("save_file_dialog", {
+				defaultName: filename,
+				contents: buildSaveBundle(entries),
+			});
+			return saved === true;
+		}
+		catch (error)
+		{
+			console.error("native save dialog failed", error);
+			return false;
+		}
+	}
 	const blob = new Blob([buildSaveBundle(entries)], {
 		type: "application/json",
 	});
@@ -352,6 +415,7 @@ function downloadBundle(
 	anchor.download = filename;
 	anchor.click();
 	URL.revokeObjectURL(url);
+	return true;
 }
 
 async function copyText(text: string): Promise<boolean> {

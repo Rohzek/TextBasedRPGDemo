@@ -1,5 +1,6 @@
 import type { Item } from "../items/Item.js";
 import { Enchantments } from "../items/Enchantments.js";
+import { Items } from "../items/Items.js";
 
 /**
  * Market-aware pricing (0.6.0), generic over every shop.
@@ -87,7 +88,7 @@ export class MarketPricing
 	{
 		return /\+[23]$/.test(item.name)
 			|| Enchantments.of(item) !== null
-			|| item.value >= MarketPricing.RARE_VALUE_GP;
+			|| Items.effectiveValueGp(item) >= MarketPricing.RARE_VALUE_GP;
 	}
 
 	/**
@@ -100,7 +101,7 @@ export class MarketPricing
 		quotes: InstanceType<typeof MarketPricing.Quote>[],
 		isQuestItem: boolean): number
 	{
-		const catalogCopper = Math.max(1, Math.round(item.value * 100));
+		const catalogCopper = Math.max(1, Math.round(Items.effectiveValueGp(item) * 100));
 		const replacement = MarketPricing.cheapestReplacement(
 			item.name, quotes, sellerShop);
 		let price: number;

@@ -131,6 +131,24 @@ export class Combat
 
 	public async Encounter(enemy: Enemy): Promise<Combat.Outcome>
 	{
+		// Deliberate panel swap (0.7.1): sheet replaces the map for
+		// the whole fight -- free throw included -- and the map
+		// returns on every exit path (win, flee, defuse, death).
+		this.io.setCombatPanel?.(true);
+		this.io.setCharacterSnapshot?.(characterSnapshot(this.character));
+		try
+		{
+			return await this.encounterBody(enemy);
+		}
+		finally
+		{
+			this.io.setCombatPanel?.(false);
+			this.io.setCharacterSnapshot?.(characterSnapshot(this.character));
+		}
+	}
+
+	private async encounterBody(enemy: Enemy): Promise<Combat.Outcome>
+	{
 		this.enemy = enemy;
 		this.enemyStartHp = Math.max(enemy.hp, enemy.maxHp);
 		this.fled = false;
