@@ -39,6 +39,21 @@ export class Dice
 		return dice;
 	}
 
+	/** Roll once, keeping individual faces for the dice popup. */
+	RollDetailed(input: string): { faces: number[]; raw: number; total: number; count: number; size: number }
+	{
+		const die = Dice.Convert(input);
+		const [raw, total] = die.Roll(this.random);
+		return { faces: [...die.last_faces], raw, total, count: die.count, size: die.size };
+	}
+
+	/** Parse count/size without rolling (popup shows the die first). */
+	static Shape(input: string): { count: number; size: number }
+	{
+		const die = Dice.Convert(input);
+		return { count: die.count, size: die.size };
+	}
+
 	private static Convert(input: string): Die
 	{
 		const count = Dice.findInt(input, /\d+[dD]/g, 1);
