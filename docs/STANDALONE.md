@@ -1,0 +1,49 @@
+# Standalone (Tauri) build
+
+Same TypeScript game as rohzek.com/rpg/, wrapped in Tauri. The AI
+narrator defaults ON here (the download size is the warning) and runs
+natively: the Rust shell starts a local llama.cpp `llama-server`
+(CUDA/Metal/CPU, direct GPU access, no WebGPU layer) serving a GGUF
+model on 127.0.0.1:18080. If the model or server binary is missing,
+or generation fails/times out, descriptions fall back to authored
+text. The web build is unchanged: narrator opt-in, WebLLM in-browser.
+
+## What goes where (not committed, too big for git)
+
+- `src-tauri/models/` — Llama-3.2-3B-Instruct Q4_K_M GGUF (~2.0 GB),
+  e.g. https://huggingface.co/lmstudio-community/Llama-3.2-3B-Instruct-GGUF
+  Built with Llama (Llama 3.2 Community License: ship the license and
+  attribution with any redistributed build).
+- `src-tauri/bin/` — `llama-server` for the target OS. Windows: the
+  CUDA release of llama.cpp (llama-server.exe + DLLs) so the narrator
+  uses the NVIDIA card directly.
+- Overrides: `RPG_NARRATOR_MODEL` / `RPG_LLAMA_SERVER` env vars, or a
+  `models/` folder beside the installed exe.
+
+## Build on Windows
+
+Prereqs: Node, Rust (rustup, MSVC toolchain), Visual Studio Build
+Tools with C++ workload, WebView2 (preinstalled on Windows 10/11).
+
+```powershell
+cd web; npm install; npm run build; cd ..
+# place model + llama-server as above
+cargo install tauri-cli --version "^2"
+cargo tauri build
+```
+
+Installer lands in `src-tauri/target/release/bundle/` (NSIS + MSI).
+For a quick iterative test without packaging: `cargo tauri dev`.
+
+## CI
+
+`.github/workflows/standalone.yml` builds the Windows installer on
+GitHub Actions (model/server fetched at build time from Hugging Face
+and llama.cpp releases), so no local Rust setup is needed to get an
+artifact: run the workflow, download the artifact.
+
+## Saves
+
+Standalone uses the same local save format (WebView localStorage) and
+export/import. Account sync to rohzek.com is not wired in standalone
+yet; export from web, import in standalone to carry a character over.
