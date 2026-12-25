@@ -31,7 +31,9 @@ export class SettingsMenu {
       || choice === "map on" || choice === "map off"
       || choice === "map toggle"
       || choice === "show map" || choice.startsWith("show map ")
-      || choice.startsWith("narrator") || choice.startsWith("ai narrator");
+      || choice.startsWith("narrator") || choice.startsWith("ai narrator")
+      || choice === "dice" || choice.startsWith("dice ")
+      || choice.startsWith("dice popup") || choice.startsWith("dice color");
   }
 
   /**
@@ -56,6 +58,9 @@ export class SettingsMenu {
       await Typewriter.Type("Dynamic text: " + (Settings.dynamicText ? "on" : "off")
         + " (known places describe faster; first visits at base speed)");
       await Typewriter.Type("AI narrator (experimental): " + (Settings.aiNarrator ? "on" : "off") + " (opt-in; downloads ~1.8 GB model to your device once, runs locally; mistakes can happen, authored text is fallback)");
+      await Typewriter.Type("Dice popup: " + (Settings.dicePopup ? "on" : "off")
+        + " (click to roll your own dice; color: " + Settings.diceColor
+        + " -- dice color " + Settings.DICE_COLORS.join("/") + ")");
       await Typewriter.Type("Map: " + (Settings.showMap ? "on" : "off")
         + " (discovered places only; 'map' shows it, 'map off' swaps it for your paper sheet)");
       if (printsActionOptions(io)) {
@@ -67,7 +72,7 @@ export class SettingsMenu {
       io.setClickableItems?.("Settings", null);
       io.setActions?.(["speed instant", "speed fast", "speed normal", "speed slow",
         "dynamic on", "dynamic off", "units imperial", "units metric",
-        "color on", "color off", "map on", "map off", "narrator on", "narrator off", "back"]);
+        "color on", "color off", "map on", "map off", "narrator on", "narrator off", "dice on", "dice off", ...Settings.DICE_COLORS.map((c) => "dice color " + c), "back"]);
       const input = await io.readLine();
       if (input == null) {
         return false;
@@ -89,7 +94,8 @@ export class SettingsMenu {
       if (!await SettingsMenu.apply(choice)) {
         await Typewriter.Type("Try: speed instant, speed fast, speed normal, "
           + "speed slow, speed 10, units metric, units imperial, "
-          + "color on, color off, map on, map off, back.",
+          + "color on, color off, map on, map off, dice on, dice off, "
+          + "dice color pink, back.",
           Style.WARNING);
       }
     }
@@ -165,11 +171,27 @@ export class SettingsMenu {
         Style.COMMAND);
       return true;
     }
-    if (choice === "narrator off" || choice === "ai narrator off") { Settings.aiNarrator=false; Settings.Save(); await Typewriter.Type("AI narrator: off.", Style.COMMAND); return true; }
+    if (choice.startsWith("dice color ")) {
+      const color = choice.substring("dice color ".length).trim();
+      if (!Settings.setDiceColor(color)) {
+        await Typewriter.Type("Dice colors: " + Settings.DICE_COLORS.join(", ") + ".", Style.WARNING);
+        return true;
+      }
+      await Typewriter.Type("Dice color: " + Settings.diceColor + ".", Style.COMMAND);
+      return true;
+    }
+    if (choice === "dice on" || choice === "dice off" || choice === "dice toggle"
+      || choice === "dice popup on" || choice === "dice popup off") {
+      Settings.setDicePopup(choice.endsWith("on") ? "on" : choice.endsWith("off") ? "off" : "toggle");
+      await Typewriter.Type("Dice popup: " + (Settings.dicePopup ? "on" : "off")
+        + " (" + Settings.diceColor + " dice).", Style.COMMAND);
+      return true;
+    }
     if (choice === "narrator off" || choice === "ai narrator off") { Settings.aiNarrator=false; Settings.Save(); await Typewriter.Type("AI narrator: off.", Style.COMMAND); return true; }
     return choice === "settings" || choice === "options"
       || choice === "text speed" || choice === "speed"
       || choice === "units" || choice === "dynamic"
-      || choice === "dynamic text" || choice === "show map";
+      || choice === "dynamic text" || choice === "show map"
+      || choice === "dice";
   }
 }
