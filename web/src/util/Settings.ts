@@ -39,6 +39,13 @@ export class Settings
 	 */
 	static showMap = true;
 	static aiNarrator = false;
+	/** Optional click-to-roll dice popup for player rolls. Off by default. */
+	static dicePopup = false;
+	/** Dice popup color; pink first, as Erika asked. */
+	static diceColor = "pink";
+	static readonly DICE_COLORS = [
+		"pink", "blue", "purple", "green", "red", "gold", "black", "white",
+	] as const;
 
 	private constructor()
 	{
@@ -204,6 +211,29 @@ export class Settings
 		return true;
 	}
 
+	static setDicePopup(value: string | null): boolean {
+		if (value === null) return false;
+		switch (value.trim().toLowerCase()) {
+		case "on": case "true": case "yes": Settings.dicePopup = true; break;
+		case "off": case "false": case "no": Settings.dicePopup = false; break;
+		case "toggle": Settings.dicePopup = !Settings.dicePopup; break;
+		default: return false;
+		}
+		Settings.Save();
+		return true;
+	}
+
+	static setDiceColor(value: string | null): boolean {
+		if (value === null) return false;
+		const color = value.trim().toLowerCase();
+		if (!(Settings.DICE_COLORS as readonly string[]).includes(color)) {
+			return false;
+		}
+		Settings.diceColor = color;
+		Settings.Save();
+		return true;
+	}
+
 	/** Load settings via the storage seam, creating defaults if missing. */
 	static Check(): void
 	{
@@ -227,6 +257,8 @@ export class Settings
 			dynamic_text: Settings.dynamicText,
 			show_map: Settings.showMap,
 			ai_narrator: Settings.aiNarrator,
+			dice_popup: Settings.dicePopup,
+			dice_color: Settings.diceColor,
 		};
 		Settings.writeStored(JSON.stringify(json, null, 2));
 	}
@@ -264,6 +296,15 @@ export class Settings
 			}
 			if ("ai_narrator" in json) {
 				Settings.aiNarrator = Boolean(json["ai_narrator"]);
+			}
+			if ("dice_popup" in json) {
+				Settings.dicePopup = Boolean(json["dice_popup"]);
+			}
+			if ("dice_color" in json) {
+				const color = String(json["dice_color"]).toLowerCase();
+				Settings.diceColor =
+					(Settings.DICE_COLORS as readonly string[]).includes(color)
+						? color : "pink";
 			}
 			Settings.typeSpeed = Math.max(0,
 				Math.min(Settings.SPEED_MAX, Settings.typeSpeed));
