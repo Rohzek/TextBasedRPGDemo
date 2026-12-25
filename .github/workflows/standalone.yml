@@ -1,0 +1,40 @@
+name: Standalone (Windows)
+on:
+  workflow_dispatch:
+  push:
+    branches: [standalone-tauri]
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build web game
+        working-directory: web
+        run: |
+          npm install
+          npm run build
+      - name: Fetch narrator model (GGUF, ~2 GB)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force src-tauri/models | Out-Null
+          curl.exe -L -o src-tauri/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf https://huggingface.co/lmstudio-community/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf
+      - name: Fetch llama.cpp CUDA server
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force src-tauri/bin | Out-Null
+          $rel = Invoke-RestMethod https://api.github.com/repos/ggml-org/llama.cpp/releases/latest
+          $asset = $rel.assets | Where-Object { $_.name -match 'bin-win-cuda.*x64\.zip$' } | Select-Object -First 1
+          curl.exe -L -o llama.zip $asset.browser_download_url
+          Expand-Archive llama.zip -DestinationPath llama-tmp -Force
+          Copy-Item llama-tmp/* src-tauri/bin/ -Recurse -Force
+      - name: Build Tauri app
+        run: |
+          cargo install tauri-cli --version "^2" --locked
+          cargo tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: text-based-rpg-windows
+          path: src-tauri/target/release/bundle/
