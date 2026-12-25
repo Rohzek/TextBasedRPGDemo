@@ -41,6 +41,7 @@ import { characterSnapshot } from "./CharacterSnapshot.js";
 import type { CharacterSnapshot } from "./CharacterSnapshot.js";
 import { Combat } from "./Combat.js";
 import { Descriptions } from "./Descriptions.js";
+import { narrate } from "./narrator/Narrator.js";
 import type { TownDescriptionState } from "./Descriptions.js";
 import { Examine } from "./Examine.js";
 import { SettingsMenu } from "./SettingsMenu.js";
@@ -1143,12 +1144,10 @@ export class Game {
 				+ this.character.health.max);
 		await Typewriter.Type("\n=== " + tile.name + " -- " + this.town().name + " ===", Style.TITLE);
 		const descriptionState = this.townDescriptionState(tile);
-		await Typewriter.Type((tile.describe(this.town()) ?? "") + " "
-			+ Descriptions.townConcise(descriptionState));
+		await Typewriter.Type(await narrate({key:this.town().name+"|town|"+tile.id+"|entry",place:tile.name+", "+this.town().name,kind:"town tile",canned:(tile.describe(this.town()) ?? "") + " " + Descriptions.townConcise(descriptionState),exits:[...TownMap.exits(tile).keys()].map(d=>d.label),present:tile.npc&&this.town().alive(tile.npc)?[tile.npc.fullName()]:[],items:[],time:this.town().clock.phase()}));
 		if (full || this.character.lookedTiles.includes(tile.id))
 		{
-			await Typewriter.Type((tile.describeLook(this.town()) ?? "") + " "
-				+ Descriptions.townLook(descriptionState));
+			await Typewriter.Type(await narrate({key:this.town().name+"|town|"+tile.id+"|look",place:tile.name+", "+this.town().name,kind:"town look around",canned:(tile.describeLook(this.town()) ?? "") + " " + Descriptions.townLook(descriptionState),exits:[...TownMap.exits(tile).keys()].map(d=>d.label),present:[],items:[],time:this.town().clock.phase(),full:true}));
 			if (tile.id === "graveyard" && this.town().newestMemorial() !== null)
 			{
 				await Typewriter.Type("The newest stone is fresh: "
@@ -1487,7 +1486,7 @@ export class Game {
 		switch (result.kind())
 		{
 		case Examine.Kind.FOUND: {
-			await Typewriter.Type("\n" + result.target()!.text()
+			await Typewriter.Type("\n" + await narrate({key:this.town().name+"|examine|"+tile.id+"|"+result.target()!.name(),place:tile.name,kind:"examine",canned:result.target()!.text(),exits:[],present:[],items:[result.target()!.name()]})
 				+ Descriptions.examineDetail(this.town().name + "|" + tile.id,
 					result.target()!.name(), result.target()!.text()));
 			// Examining something makes the tile familiar:
@@ -3319,7 +3318,7 @@ export class Game {
 		await Typewriter.Type("You step past the last fence and the trees close politely behind you. The woods are enchanted: different every visit, and 'leave woods' works from anywhere.", Style.EXIT);
 		while (true) {
 			this.io.clearScreen();
-			await Typewriter.Type(Woods.describeTile(woods, undefined, this.character), Style.EXIT);
+			await Typewriter.Type(await narrate({key:"woods|"+Woods.currentTile(woods).x+","+Woods.currentTile(woods).y+"|entry",place:"the enchanted woods",kind:"woods tile",canned:Woods.describeTile(woods, undefined, this.character),exits:Woods.exits(woods).map(d=>d.label),present:[],items:[]}), Style.EXIT);
 			this.setActions(Woods.actions(woods, this.character));
 			this.emitTimeOfDay(true);
 			this.io.setContextChoices?.(Woods.examinables(woods, this.character).map(t => ({
@@ -3392,7 +3391,7 @@ export class Game {
 					}
 				}
 			} else if (choice === "look" || choice === "look around" || choice === "l") {
-				await Typewriter.Type(Woods.look(woods, this.character), Style.EXIT);
+				await Typewriter.Type(await narrate({key:"woods|"+Woods.currentTile(woods).x+","+Woods.currentTile(woods).y+"|look",place:"the enchanted woods",kind:"woods look",canned:Woods.look(woods, this.character),exits:Woods.exits(woods).map(d=>d.label),present:[],items:[],full:true}), Style.EXIT);
 			} else if (choice === "fish" || choice.startsWith("fish ")
 					|| choice === "use fishing tackle" || choice === "use improvised fishing rod"
 					|| choice.startsWith("use fishing tackle on ")

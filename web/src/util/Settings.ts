@@ -38,6 +38,7 @@ export class Settings
    * character sheet, full-time, until shown again.
 	 */
 	static showMap = true;
+	static aiNarrator = false;
 
 	private constructor()
 	{
@@ -225,6 +226,7 @@ export class Settings
 			color: Settings.color,
 			dynamic_text: Settings.dynamicText,
 			show_map: Settings.showMap,
+			ai_narrator: Settings.aiNarrator,
 		};
 		Settings.writeStored(JSON.stringify(json, null, 2));
 	}
@@ -259,6 +261,9 @@ export class Settings
 			if ("show_map" in json)
 			{
 				Settings.showMap = Boolean(json["show_map"]);
+			}
+			if ("ai_narrator" in json) {
+				Settings.aiNarrator = Boolean(json["ai_narrator"]);
 			}
 			Settings.typeSpeed = Math.max(0,
 				Math.min(Settings.SPEED_MAX, Settings.typeSpeed));

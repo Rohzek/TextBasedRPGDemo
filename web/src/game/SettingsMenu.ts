@@ -30,7 +30,8 @@ export class SettingsMenu {
       || choice.startsWith("dynamic text ")
       || choice === "map on" || choice === "map off"
       || choice === "map toggle"
-      || choice === "show map" || choice.startsWith("show map ");
+      || choice === "show map" || choice.startsWith("show map ")
+      || choice.startsWith("narrator") || choice.startsWith("ai narrator");
   }
 
   /**
@@ -54,6 +55,7 @@ export class SettingsMenu {
         + " (VT terminals only; NO_COLOR still wins)");
       await Typewriter.Type("Dynamic text: " + (Settings.dynamicText ? "on" : "off")
         + " (known places describe faster; first visits at base speed)");
+      await Typewriter.Type("AI narrator (experimental): " + (Settings.aiNarrator ? "on" : "off") + " (opt-in; downloads ~1.8 GB model to your device once, runs locally; mistakes can happen, authored text is fallback)");
       await Typewriter.Type("Map: " + (Settings.showMap ? "on" : "off")
         + " (discovered places only; 'map' shows it, 'map off' swaps it for your paper sheet)");
       if (printsActionOptions(io)) {
@@ -65,7 +67,7 @@ export class SettingsMenu {
       io.setClickableItems?.("Settings", null);
       io.setActions?.(["speed instant", "speed fast", "speed normal", "speed slow",
         "dynamic on", "dynamic off", "units imperial", "units metric",
-        "color on", "color off", "map on", "map off", "back"]);
+        "color on", "color off", "map on", "map off", "narrator on", "narrator off", "back"]);
       const input = await io.readLine();
       if (input == null) {
         return false;
@@ -75,6 +77,14 @@ export class SettingsMenu {
         || choice === "done" || choice === "exit"
         || choice === "quit" || choice === "") {
         return true;
+      }
+      if (choice === "narrator on" || choice === "ai narrator on") {
+        await Typewriter.Type("Experimental AI narrator: this downloads the Llama 3.2 3B model (~1.8 GB) to your device once and runs it locally in your browser. It re-voices room descriptions; the game stays in charge of facts and authored text is the fallback. Mistakes can happen. Download and enable? [yes / no]", Style.WARNING);
+        io.setActions?.(["yes", "no"]);
+        const ans = await io.readLine();
+        if (ans != null && ["yes","y"].includes(ans.trim().toLowerCase())) { Settings.aiNarrator = true; Settings.Save(); await Typewriter.Type("AI narrator on. The model downloads on your next description.", Style.COMMAND); }
+        else await Typewriter.Type("AI narrator stays off. Nothing downloaded.", Style.COMMAND);
+        continue;
       }
       if (!await SettingsMenu.apply(choice)) {
         await Typewriter.Type("Try: speed instant, speed fast, speed normal, "
@@ -141,6 +151,7 @@ export class SettingsMenu {
           Style.WARNING);
         return true;
       }
+      await Typewriter.Type("AI narrator (experimental): " + (Settings.aiNarrator ? "on" : "off") + " (opt-in; downloads ~1.8 GB model to your device once, runs locally; mistakes can happen, authored text is fallback)");
       await Typewriter.Type("Map: " + (Settings.showMap ? "on" : "off") + ".",
         Style.COMMAND);
       return true;
@@ -154,6 +165,8 @@ export class SettingsMenu {
         Style.COMMAND);
       return true;
     }
+    if (choice === "narrator off" || choice === "ai narrator off") { Settings.aiNarrator=false; Settings.Save(); await Typewriter.Type("AI narrator: off.", Style.COMMAND); return true; }
+    if (choice === "narrator off" || choice === "ai narrator off") { Settings.aiNarrator=false; Settings.Save(); await Typewriter.Type("AI narrator: off.", Style.COMMAND); return true; }
     return choice === "settings" || choice === "options"
       || choice === "text speed" || choice === "speed"
       || choice === "units" || choice === "dynamic"
