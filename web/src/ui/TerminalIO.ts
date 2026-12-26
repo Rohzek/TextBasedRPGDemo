@@ -6,9 +6,17 @@ import type {
 	DiceResult,
 	ContextChoice as EngineContextChoice,
 	GameIO,
+	MainMenuState,
 	MapCell,
 	MapState,
 } from "../util/GameIO.js";
+import {
+	mainMenuButtons,
+	mainMenuHeading,
+	pickMenuBackground,
+	type MainMenuView,
+	type MenuBackground,
+} from "./MainMenu.js";
 import type { CharacterSnapshot } from "../game/CharacterSnapshot.js";
 import {
 	buildInventoryPaper,
@@ -30,7 +38,7 @@ import {
 import { refreshSyncVisibility } from "./SyncUI.js";
 import { normalizeTimePhase, timeIconSvg } from "./TimeIcon.js";
 import { normalizeSeedInput } from "../util/SeedHash.js";
-import { onNarratorWriting } from "../game/narrator/Narrator.js";
+import { onNarratorStatus, onNarratorWriting } from "../game/narrator/Narrator.js";
 
 export type { ActionContext, ActionContextGameIO } from "./ActionLayout.js";
 
@@ -113,6 +121,7 @@ export interface TerminalIOElements {
 	narratorBadge?: HTMLElement;
 	popupRoot?: HTMLElement;
 	sheetModalRoot?: HTMLElement;
+	mainMenu?: HTMLElement;
 }
 
 /** localStorage key for the player's map collapsed/expanded choice. */
@@ -222,6 +231,12 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	private narratorBadgeTimer: ReturnType<typeof setTimeout> | null = null;
 	private readonly popupRoot: HTMLElement;
 	private readonly sheetModalRoot: HTMLElement;
+	/** Graphical main menu overlay (ui/MainMenu.ts model). */
+	private readonly mainMenuEl: HTMLElement;
+	/** Backdrop picked once at startup, kept for the session. */
+	private readonly menuBackground: MenuBackground = pickMenuBackground();
+	private mainMenuState: MainMenuState | null = null;
+	private mainMenuView: MainMenuView = "main";
 
 	/** Serializes prints so lines never interleave mid-typewriter. */
 	private printChain: Promise<void> = Promise.resolve();
@@ -323,6 +338,23 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		this.popupRoot = elements.popupRoot ?? ensurePopupRoot();
 		this.sheetModalRoot =
 			elements.sheetModalRoot ?? ensureSheetModalRoot();
+		this.mainMenuEl = elements.mainMenu ?? ensureMainMenu();
+		// Narrator status line on the menu stays live while the
+		// model prepares behind it (quiet, bottom of the menu).
+		onNarratorStatus((st) => {
+			if (this.mainMenuState === null
+				|| this.mainMenuState.narratorStatus === null) {
+				return;
+			}
+			const pct = st.state === "preparing"
+				? " (" + Math.round(st.progress * 100) + "%)" : "";
+			this.mainMenuState = {
+				...this.mainMenuState,
+				narratorStatus: "AI narrator (experimental): "
+					+ st.state + pct + " -- " + st.message,
+			};
+			this.renderMainMenu(false);
+		});
 		this.sheetButton.addEventListener("click", () => this.openSheet());
 		this.questsButton.addEventListener("click", () => {
 			if (this.currentPlan().top.quests.enabled) {
@@ -808,6 +840,117 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		} else if (!event.shiftKey && document.activeElement === last) {
 			event.preventDefault();
 			first.focus();
+		}
+	}
+
+	/**
+	 * Graphical main menu (GameIO.setMainMenu): a real menu
+	 * screen over a Velior backdrop picked at random on startup.
+	 * Buttons submit the same typed commands as the old text
+	 * title; Continue/Multiplayer open in-menu sub-views. Null
+	 * hides it (submenu, creation, or the game itself).
+	 */
+	setMainMenu(state: MainMenuState | null): void {
+		this.mainMenuState = state;
+		this.mainMenuView = "main";
+		this.renderMainMenu(true);
+	}
+
+	private renderMainMenu(focus: boolean): void {
+		const state = this.mainMenuState;
+		const el = this.mainMenuEl;
+		if (state === null) {
+			el.hidden = true;
+			el.textContent = "";
+			el.className = "";
+			return;
+		}
+		el.hidden = false;
+		el.className = "main-menu " + this.menuBackground.className;
+		el.setAttribute("aria-label",
+			"Main menu. " + this.menuBackground.label);
+		el.textContent = "";
+
+		const panel = document.createElement("div");
+		panel.className = "menu-panel";
+
+		const title = document.createElement("h1");
+		title.className = "menu-title";
+		title.textContent = "Text Based RPG";
+		const version = document.createElement("div");
+		version.className = "menu-version";
+		version.textContent = state.version;
+		panel.append(title, version);
+
+		const heading = mainMenuHeading(this.mainMenuView);
+		if (heading !== "") {
+			const h = document.createElement("h2");
+			h.className = "menu-heading";
+			h.textContent = heading;
+			panel.appendChild(h);
+		}
+
+		const nav = document.createElement("nav");
+		nav.className = "menu-buttons";
+		nav.setAttribute("aria-label", heading || "Main menu");
+		for (const button of mainMenuButtons(state, this.mainMenuView)) {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.className = "menu-button"
+				+ (button.secondary === true ? " menu-button-secondary" : "");
+			b.disabled = button.disabled === true;
+			const label = document.createElement("span");
+			label.className = "menu-button-label";
+			label.textContent = button.label;
+			b.appendChild(label);
+			if (button.detail !== undefined) {
+				const detail = document.createElement("span");
+				detail.className = "menu-button-detail";
+				detail.textContent = button.detail;
+				b.appendChild(detail);
+			}
+			b.addEventListener("click", () => {
+				if (button.command !== null) {
+					this.submitLine(button.command, "tap");
+				} else if (button.view !== undefined) {
+					this.mainMenuView = button.view;
+					this.renderMainMenu(true);
+				}
+			});
+			nav.appendChild(b);
+		}
+		// Arrow keys walk the menu; Escape backs out of a sub-view.
+		nav.addEventListener("keydown", (event) => {
+			const buttons = Array.from(
+				nav.querySelectorAll<HTMLButtonElement>(
+					".menu-button:not(:disabled)"));
+			const index = buttons.indexOf(
+				document.activeElement as HTMLButtonElement);
+			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+				event.preventDefault();
+				const next = event.key === "ArrowDown"
+					? buttons[(index + 1) % buttons.length]
+					: buttons[(index - 1 + buttons.length) % buttons.length];
+				next?.focus({ preventScroll: true });
+			} else if (event.key === "Escape"
+				&& this.mainMenuView !== "main") {
+				event.preventDefault();
+				this.mainMenuView = "main";
+				this.renderMainMenu(true);
+			}
+		});
+		panel.appendChild(nav);
+
+		if (state.narratorStatus !== null) {
+			const status = document.createElement("div");
+			status.className = "menu-narrator-status";
+			status.setAttribute("role", "status");
+			status.textContent = state.narratorStatus;
+			panel.appendChild(status);
+		}
+		el.appendChild(panel);
+		if (focus) {
+			this.focusInput();
 		}
 	}
 
@@ -1758,6 +1901,17 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	}
 
 	private focusInput(): void {
+		if (this.mainMenuState !== null) {
+			// The menu covers the input row; focus its first
+			// usable button so arrows + Enter work at once.
+			if (window.matchMedia("(pointer: fine)").matches) {
+				this.mainMenuEl
+					.querySelector<HTMLButtonElement>(
+						".menu-button:not(:disabled)")
+					?.focus({ preventScroll: true });
+			}
+			return;
+		}
 		// On touch devices, focusing pops the keyboard over the buttons;
 		// let the player tap the input themselves there.
 		if (window.matchMedia("(pointer: fine)").matches) {
@@ -1940,6 +2094,18 @@ function ensureNarratorBadge(
 }
 
 /** Context-popup mount point: from index.html, or at body end. */
+function ensureMainMenu(): HTMLElement {
+	const existing = document.getElementById("main-menu");
+	if (existing !== null) {
+		return existing;
+	}
+	const el = document.createElement("section");
+	el.id = "main-menu";
+	el.hidden = true;
+	document.body.appendChild(el);
+	return el;
+}
+
 function ensurePopupRoot(): HTMLElement {
 	const existing = document.getElementById("popup-root");
 	if (existing !== null) {
