@@ -20,6 +20,7 @@ import type {
 	GuestCharacter, PartyMessage, PartyPosition, PlayerView,
 } from "./Protocol.js";
 import type { PeerChannel } from "./Transport.js";
+import { Style } from "../util/Style.js";
 
 export interface HostHooks {
 	/** Print a line on the host screen. */
@@ -235,6 +236,11 @@ export class HostPartySession {
 		return this.sendToGuest(guestId, { type: "view", view });
 	}
 
+	/** Fresh map panel for one guest (markers moved, screen untouched). */
+	sendMap(guestId: string, map: unknown): boolean {
+		return this.sendToGuest(guestId, { type: "map", map });
+	}
+
 	/** Return a guest's updated character save for local writeback. */
 	sendWriteback(guestId: string, characterJson: string, note: string): boolean {
 		return this.sendToGuest(guestId, { type: "writeback", characterJson, note });
@@ -356,7 +362,16 @@ export class HostPartySession {
 // ------------------------------------------------------------------
 
 export interface GuestHooks {
-	print(text: string): void;
+	/**
+	 * Print a line on the guest screen. Style is semantic (see
+	 * util/Style): party chat/log lines arrive as Style.NPC
+	 * (magenta), the guest's own narration/private results as
+	 * Style.DEFAULT, votes as Style.WARNING. Rendering every
+	 * guest line magenta was the 2026-12-26 playtest bug.
+	 */
+	print(text: string, style?: Style): void;
+	/** Fresh map panel arrived (party markers moved). */
+	onMap?(map: unknown): void;
 	onParty?(party: PartySnapshot): void;
 	/**
 	 * This guest's own view arrived (protocol v2). When provided,
@@ -395,33 +410,43 @@ export class GuestPartySession {
 					this.townName = message.townName;
 					this.party = message.party;
 					this.hooks.print("Joined the party in " + message.townName
-						+ ". The host's world, the host's dice -- you are visiting.");
+						+ ". The host's world, the host's dice -- you are visiting.",
+						Style.NPC);
 					this.hooks.onParty?.(message.party);
 					break;
 				case "rejected":
-					this.hooks.print("The host turned you away: " + message.reason);
+					this.hooks.print("The host turned you away: " + message.reason,
+						Style.WARNING);
 					break;
 				case "party":
 					this.party = message.party;
 					this.hooks.onParty?.(message.party);
 					break;
 				case "log":
+					// Shared party lines (chat, arrivals, votes) are
+					// magenta; mirrored combat narration (from "")
+					// is ordinary narration in the default color.
 					this.hooks.print(message.from === ""
 						? message.text
 						: (message.from === "Party" ? "[Party] " : message.from + ": ")
-							+ message.text);
+							+ message.text,
+						message.from === "" ? Style.DEFAULT : Style.NPC);
 					break;
 				case "state":
-					this.hooks.print(message.summary);
+					this.hooks.print(message.summary, Style.NPC);
 					break;
 				case "vote-started":
 					this.hooks.print("[Party] VOTE: " + message.proposerName
 						+ " proposes: " + message.action
-						+ ". Type 'vote yes' or 'vote no'.");
+						+ ". Type 'vote yes' or 'vote no'.", Style.WARNING);
 					break;
 				case "vote-result":
 					this.hooks.print("[Party] Vote on '" + message.action + "': "
-						+ (message.passed ? "PASSED" : "FAILED") + ". " + message.reason);
+						+ (message.passed ? "PASSED" : "FAILED") + ". " + message.reason,
+						Style.WARNING);
+					break;
+				case "map":
+					this.hooks.onMap?.(message.map);
 					break;
 				case "view":
 					this.lastView = message.view;
@@ -432,18 +457,18 @@ export class GuestPartySession {
 					}
 					break;
 				case "private":
-					this.hooks.print(message.text);
+					this.hooks.print(message.text, Style.DEFAULT);
 					break;
 				case "your-turn":
 					this.hooks.print(message.prompt
 						+ (message.options.length > 0
 							? "\nOptions: " + message.options.join(", ")
-							: ""));
+							: ""), Style.COMMAND);
 					this.hooks.onYourTurn?.(message.prompt, message.options);
 					break;
 				case "writeback":
 					this.hooks.onWriteback?.(message.characterJson, message.note);
-					if (message.note !== "") this.hooks.print(message.note);
+					if (message.note !== "") this.hooks.print(message.note, Style.NPC);
 					break;
 				case "party-positions":
 					this.positions = message.positions;
@@ -454,7 +479,8 @@ export class GuestPartySession {
 			}
 		};
 		channel.onClose = () => {
-			this.hooks.print("[Party] Connection to the host closed.");
+			this.hooks.print("[Party] Connection to the host closed.",
+				Style.WARNING);
 		};
 	}
 
@@ -472,7 +498,7 @@ export class GuestPartySession {
 			lines.push("Present: " + view.present.join(", "));
 		}
 		lines.push("HP " + view.hp + "/" + view.maxHp);
-		this.hooks.print(lines.join("\n"));
+		this.hooks.print(lines.join("\n"), Style.DEFAULT);
 	}
 
 	hello(character: GuestCharacter): void {
