@@ -21,6 +21,13 @@ export class Typewriter
 {
 	private static readonly DELAY_OVERRIDES: number[] = [];
 
+	/**
+	 * Optional transcript listener (multiplayer prototype): the host
+	 * mirrors every printed line to party guests as the shared log.
+	 * Null in solo play; never set by guests.
+	 */
+	static onPrint: ((message: string) => void) | null = null;
+
 	/** Render the following block at this per-character delay. */
 	static pushDelay(delayMs: number): void
 	{
@@ -39,6 +46,7 @@ export class Typewriter
 	static async Type(message: string, style: Style): Promise<void>;
 	static async Type(message = "", style: Style = Style.DEFAULT): Promise<void>
 	{
+		Typewriter.onPrint?.(message);
 		const io = RPGGame.io();
 		const override = Typewriter.DELAY_OVERRIDES.length > 0
 			? Typewriter.DELAY_OVERRIDES[Typewriter.DELAY_OVERRIDES.length - 1]
@@ -58,6 +66,7 @@ export class Typewriter
 	 */
 	static async TypeAtSpeed(message: string, style: Style, delayMs: number): Promise<void>
 	{
+		Typewriter.onPrint?.(message);
 		const io = RPGGame.io();
 		if (io.printAtSpeed)
 		{
@@ -72,6 +81,7 @@ export class Typewriter
 	/** Print at once, no typewriter delay (lists, stock screens). */
 	static async TypeInstant(message: string, style: Style): Promise<void>
 	{
+		Typewriter.onPrint?.(message);
 		const io = RPGGame.io();
 		if (io.printInstant)
 		{
