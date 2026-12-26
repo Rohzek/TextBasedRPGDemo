@@ -166,6 +166,19 @@ pub fn healthy() -> bool {
         .unwrap_or(false)
 }
 
+/// Kill the llama-server WE spawned (2026-12-26: exiting the
+/// game left it running in the background holding GPU memory).
+/// A server that was already running before us is not ours and
+/// is left alone -- SERVER is only set when we spawn it.
+pub fn shutdown() {
+    if let Ok(mut guard) = SERVER.lock() {
+        if let Some(mut child) = guard.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// Start llama-server if needed. True when it answers /health.
 pub fn prepare() -> bool {
     if healthy() { return true; }
