@@ -20,6 +20,37 @@ import { Settings } from "../util/Settings.js";
 import { Typewriter } from "../util/Typewriter.js";
 import { Save } from "../util/savegame/Save.js";
 
+/**
+ * A party guest fighting alongside the host (multiplayer).
+ * The host glue owns transport: `requestAction` prompts the
+ * guest (and owns any timeout default), `notify` sends them a
+ * private line, and `onHpChange` syncs their HP back out.
+ * Combat mutates `character` in place, exactly like the host's.
+ */
+export interface PartyCombatant
+{
+	id: string;
+	name: string;
+	character: Character;
+	requestAction(prompt: string): Promise<string>;
+	notify?(text: string): void;
+	onHpChange?(hp: number, maxHp: number): void;
+}
+
+/** Death-save tally for one downed party member (host or guest). */
+interface DeathSaveState
+{
+	successes: number;
+	failures: number;
+	stable: boolean;
+	dead: boolean;
+}
+
+/** Someone the party rules can down, save, heal, or revive. */
+type PartyTarget =
+	| { kind: "host" }
+	| { kind: "guest"; guest: PartyCombatant };
+
 /** PotionLevel ordinal (LESSER weakest), Java enum declaration order. */
 function potionLevelOrdinal(level: ItemPotion.PotionLevel): number
 {
@@ -106,6 +137,22 @@ export class Combat
 	 */
 	public ally: Dungeon.Ally | null = null;
 	private allyInitiative = 0;
+	/**
+	 * Party guests for this fight (multiplayer). Set directly,
+	 * via setPartyCombatants, or pulled from the static
+	 * partyProvider at Encounter time -- the provider lets every
+	 * existing combat site join party combat with no changes.
+	 * Empty (or nobody conscious) keeps solo combat untouched.
+	 */
+	public partyCombatants: PartyCombatant[] = [];
+	public static partyProvider: (() => PartyCombatant[]) | null = null;
+	/** True for this Encounter when a conscious guest joined. */
+	private partyActive = false;
+	/** Guests conscious at fight start; withdrawn/dead stay listed. */
+	private activeParty: PartyCombatant[] = [];
+	private guestInitiative = new Map<string, number>();
+	private deathSaves = new Map<string, DeathSaveState>();
+	private withdrawnGuests = new Set<string>();
 	private fled = false;
 	/** HP the enemy started this fight with (lay on hands triggers at half). */
 	private enemyStartHp = 0;
@@ -123,6 +170,26 @@ export class Combat
 		this.ally = ally !== null && !ally.down && ally.hp > 0 ? ally : null;
 	}
 
+	/**
+	 * Party guests for the next Encounter. Duplicates (by id),
+	 * blanks, and the host's own character are dropped.
+	 */
+	public setPartyCombatants(list: PartyCombatant[]): void
+	{
+		const seen = new Set<string>();
+		this.partyCombatants = (list ?? []).filter((guest) =>
+		{
+			if (guest === null || guest === undefined
+				|| guest.character === this.character
+				|| seen.has(guest.id))
+			{
+				return false;
+			}
+			seen.add(guest.id);
+			return true;
+		});
+	}
+
 	/** Town NPC combat: adds the Defuse option to the player's turn. */
 	public setDefuseHandler(handler: Combat.DefuseHandler): void
 	{
@@ -131,6 +198,21 @@ export class Combat
 
 	public async Encounter(enemy: Enemy): Promise<Combat.Outcome>
 	{
+		// Party guests: an explicitly set list wins; otherwise
+		// pull from the static provider so Exploration/Game
+		// combat sites need no party plumbing. A broken provider
+		// degrades to solo rather than breaking the fight.
+		if (this.partyCombatants.length === 0
+			&& Combat.partyProvider !== null)
+		{
+			try
+			{
+				this.setPartyCombatants(Combat.partyProvider() ?? []);
+			} catch
+			{
+				this.partyCombatants = [];
+			}
+		}
 		// Deliberate panel swap (0.7.1): sheet replaces the map for
 		// the whole fight -- free throw included -- and the map
 		// returns on every exit path (win, flee, defuse, death).
@@ -165,9 +247,21 @@ export class Combat
 		this.enemyAttackPenalty = 0;
 		this.enemyBurningTurns = 0;
 		this.enemyOiled = false;
+		// Party mode needs a conscious guest at fight start;
+		// guests already down sit this one out (solo rules).
+		this.activeParty = this.partyCombatants.filter(
+			(guest) => guest.character.health.current > 0);
+		this.partyActive = this.activeParty.length > 0;
+		this.guestInitiative.clear();
+		this.deathSaves.clear();
+		this.withdrawnGuests.clear();
 		if (!this.combatTestMode)
 		{
 			this.character.recalculateAC();
+		}
+		for (const guest of this.activeParty)
+		{
+			guest.character.recalculateAC?.();
 		}
 		// Free pre-combat throw (0.6.0): resolves before
 		// initiative, spends no turn. A kill here ends the
@@ -188,15 +282,21 @@ export class Combat
 		{
 			return Combat.Outcome.INPUT_ENDED;
 		}
-		const outcome = this.ally !== null
-			? await this.AllyStart()
-			: this.character.stats.core.initiative > enemy.stats.initiative
-				? await this.PlayerStart()
-				: await this.EnemyStart();
+		const outcome = this.partyActive
+			? await this.PartyStart()
+			: this.ally !== null
+				? await this.AllyStart()
+				: this.character.stats.core.initiative > enemy.stats.initiative
+					? await this.PlayerStart()
+					: await this.EnemyStart();
 		await this.endWildShape();
 		// Death bug fix: any path that left the player at 0 HP
 		// gets the revive check before defeat is declared.
-		if (this.character.health.current < 1 && this.character.tryRevive())
+		// Party mode skips it: a downed host stays at 0 HP and
+		// the caller's downed sequence owns what happens next
+		// (the charm already fired mid-fight if one was carried).
+		if (!this.partyActive
+			&& this.character.health.current < 1 && this.character.tryRevive())
 		{
 			await Typewriter.Type("\nThe Second-Chance Charm breaks instead of you -- "
 				+ "and you gasp back to life with " + this.character.health.current
@@ -213,6 +313,18 @@ export class Combat
 		if (this.fled)
 		{
 			return Combat.Outcome.FLED;
+		}
+		if (this.partyActive)
+		{
+			// A dead enemy is a win even with the host downed;
+			// defeat is a party wipe or the host truly dead
+			// (three failed death saves).
+			if (enemy.hp < 1)
+			{
+				return Combat.Outcome.VICTORY;
+			}
+			return this.hostDead() || this.consciousPartyCount() < 1
+				? Combat.Outcome.DEFEAT : Combat.Outcome.VICTORY;
 		}
 		return this.character.health.current < 1
 			? Combat.Outcome.DEFEAT : Combat.Outcome.VICTORY;
@@ -269,6 +381,15 @@ export class Combat
 			await Typewriter.Type("Rolling for " + this.ally.name + "'s initiative.");
 			this.allyInitiative = Rng.roll("d20") + this.ally.dexMod;
 			await Typewriter.Type("Got: " + this.allyInitiative + "\n");
+		}
+		for (const guest of this.activeParty)
+		{
+			await Typewriter.Type(guest.name + " stands with you.");
+			await Typewriter.Type("Rolling for " + guest.name + "'s initiative.");
+			const initiative = Rng.roll("d20")
+				+ Combat.abilityMod(guest.character, "dexterity");
+			this.guestInitiative.set(guest.id, initiative);
+			await Typewriter.Type("Got: " + initiative + "\n");
 		}
 		return this.pauseAndClear("\n\nPress Enter to start...");
 	}
@@ -397,6 +518,883 @@ export class Combat
 		await this.CheckEnemyHP();
 	}
 
+	// ----------------------------------------------------------
+	// Party combat (multiplayer guests). Everything below is
+	// inert in solo play: partyActive is false, no guest rolls,
+	// prints, or target picks happen, and the solo loops above
+	// run exactly as before.
+	// ----------------------------------------------------------
+
+	/** Ability modifier, via Core when present, else from the score. */
+	private static abilityMod(character: Character,
+		ability: "strength" | "dexterity"): number
+	{
+		const core = character.stats?.core as unknown as
+			Record<string, unknown> | undefined;
+		const getter = ability === "strength"
+			? core?.GetStrengthMod : core?.GetDexterityMod;
+		if (typeof getter === "function")
+		{
+			return (getter as () => number).call(core);
+		}
+		const score = core?.[ability];
+		return typeof score === "number"
+			? Math.floor((score - 10) / 2) : 0;
+	}
+
+	/** Guest proficiency: 2 + floor((level - 1) / 4). */
+	private static guestProficiency(character: Character): number
+	{
+		return 2 + Math.floor((Math.max(1, character.level) - 1) / 4);
+	}
+
+	/** Double the dice in a notation ("d8+1" -> "2d8+1") for crits. */
+	private static doubleDice(notation: string): string
+	{
+		const match = /^(\d*)d(\d+)([+-]\d+)?$/.exec(notation.trim());
+		if (match === null)
+		{
+			return notation;
+		}
+		const count = match[1] === "" ? 1 : Number(match[1]);
+		return (count * 2) + "d" + match[2] + (match[3] ?? "");
+	}
+
+	private saveKey(target: PartyTarget): string
+	{
+		return target.kind === "host" ? "\0host" : target.guest.id;
+	}
+
+	private targetName(target: PartyTarget): string
+	{
+		return target.kind === "host"
+			? this.character.name : target.guest.name;
+	}
+
+	private targetCharacter(target: PartyTarget): Character
+	{
+		return target.kind === "host"
+			? this.character : target.guest.character;
+	}
+
+	private ensureSaves(target: PartyTarget): DeathSaveState
+	{
+		const key = this.saveKey(target);
+		let state = this.deathSaves.get(key);
+		if (state === undefined)
+		{
+			state = { successes: 0, failures: 0, stable: false, dead: false };
+			this.deathSaves.set(key, state);
+		}
+		return state;
+	}
+
+	private saveState(target: PartyTarget): DeathSaveState | undefined
+	{
+		return this.deathSaves.get(this.saveKey(target));
+	}
+
+	private hostDead(): boolean
+	{
+		return this.deathSaves.get("\0host")?.dead === true;
+	}
+
+	/** Host + guests still on their feet in this fight. */
+	private consciousPartyCount(): number
+	{
+		let count = this.character.health.current > 0 ? 1 : 0;
+		for (const guest of this.activeParty)
+		{
+			if (guest.character.health.current > 0
+				&& !this.withdrawnGuests.has(guest.id))
+			{
+				count++;
+			}
+		}
+		return count;
+	}
+
+	/** Downed (not dead, not withdrawn) party members, host first. */
+	private downedTargets(): PartyTarget[]
+	{
+		const targets: PartyTarget[] = [];
+		if (this.character.health.current < 1 && !this.hostDead())
+		{
+			targets.push({ kind: "host" });
+		}
+		for (const guest of this.activeParty)
+		{
+			if (guest.character.health.current < 1
+				&& !this.withdrawnGuests.has(guest.id)
+				&& this.saveState({ kind: "guest", guest })?.dead !== true)
+			{
+				targets.push({ kind: "guest", guest });
+			}
+		}
+		return targets;
+	}
+
+	/** Find a party member by typed name (exact, then unique prefix). */
+	private findPartyTarget(named: string): PartyTarget | null
+	{
+		const wanted = named.trim().toLowerCase();
+		if (wanted === "")
+		{
+			return null;
+		}
+		const candidates: { target: PartyTarget; names: string[] }[] = [
+			{ target: { kind: "host" },
+				names: [this.character.name.toLowerCase()] },
+			...this.activeParty
+				.filter((guest) => !this.withdrawnGuests.has(guest.id))
+				.map((guest) => ({
+					target: { kind: "guest", guest } as PartyTarget,
+					names: [guest.name.toLowerCase(),
+						guest.character.name.toLowerCase()],
+				})),
+		];
+		for (const candidate of candidates)
+		{
+			if (candidate.names.includes(wanted))
+			{
+				return candidate.target;
+			}
+		}
+		const prefixed = candidates.filter((candidate) =>
+			candidate.names.some((name) => name.startsWith(wanted)
+				|| name.split(/\s+/)[0] === wanted));
+		return prefixed.length === 1 ? prefixed[0].target : null;
+	}
+
+	/** Guest callbacks are glue; a throwing one must not break combat. */
+	private notifyGuest(guest: PartyCombatant, text: string): void
+	{
+		try
+		{
+			guest.notify?.(text);
+		} catch
+		{
+			// Transport trouble is the caller's to surface.
+		}
+	}
+
+	private guestHpChanged(guest: PartyCombatant): void
+	{
+		try
+		{
+			guest.onHpChange?.(Math.max(0, guest.character.health.current),
+				guest.character.health.max);
+		} catch
+		{
+			// See notifyGuest.
+		}
+	}
+
+	/**
+	 * Shared initiative order for host, enemy, ally, and guests.
+	 * Ties keep the old feel (enemy first, host last). The fight
+	 * runs while the enemy lives and somebody in the party is
+	 * conscious; a downed host rolls death saves on their turn
+	 * instead of acting, and guests do the same.
+	 * Returns INPUT_ENDED, or null when the fight resolved.
+	 */
+	private async PartyStart(): Promise<Combat.Outcome | null>
+	{
+		this.UpdateTitleWindow();
+		type Actor = { who: "player" | "ally" | "enemy" | "guest";
+			init: number; guest?: PartyCombatant };
+		const order: Actor[] = [
+			{ who: "enemy", init: this.enemy.stats.initiative },
+			...(this.ally !== null
+				? [{ who: "ally", init: this.allyInitiative } as Actor]
+				: []),
+			...this.activeParty.map((guest) => ({
+				who: "guest", guest,
+				init: this.guestInitiative.get(guest.id) ?? 0,
+			} as Actor)),
+			{ who: "player", init: this.character.stats.core.initiative },
+		];
+		order.sort((a, b) => b.init - a.init);
+		const fightOver = (): boolean => this.enemy.hp < 1
+			|| this.fled || this.defused || this.hostDead()
+			|| this.consciousPartyCount() < 1;
+		while (!fightOver())
+		{
+			for (const actor of order)
+			{
+				if (fightOver())
+				{
+					break;
+				}
+				if (actor.who === "player")
+				{
+					if (this.character.health.current > 0)
+					{
+						if (!await this.PlayerTurn())
+						{
+							return Combat.Outcome.INPUT_ENDED;
+						}
+					} else if (this.saveState({ kind: "host" })?.stable)
+					{
+						await Typewriter.Type("\n" + this.character.name
+							+ " is stable and unconscious.", Style.WARNING);
+					} else if (await this.deathSave({ kind: "host" }))
+					{
+						// Natural 20: back up, and the turn is theirs.
+						if (!await this.PlayerTurn())
+						{
+							return Combat.Outcome.INPUT_ENDED;
+						}
+					}
+				} else if (actor.who === "guest" && actor.guest !== undefined)
+				{
+					const guest = actor.guest;
+					const target: PartyTarget = { kind: "guest", guest };
+					if (this.withdrawnGuests.has(guest.id)
+						|| this.saveState(target)?.dead)
+					{
+						continue;
+					}
+					if (guest.character.health.current > 0)
+					{
+						await this.GuestTurn(guest);
+					} else if (this.saveState(target)?.stable)
+					{
+						await Typewriter.Type("\n" + guest.name
+							+ " is stable and unconscious.", Style.WARNING);
+					} else if (await this.deathSave(target))
+					{
+						await this.GuestTurn(guest);
+					}
+				} else if (actor.who === "ally")
+				{
+					await this.AllyTurn();
+				} else
+				{
+					await this.EnemyTurn();
+					if (!fightOver()
+						&& !await this.pauseAndClear(
+							"\n\nPress Enter to continue..."))
+					{
+						return Combat.Outcome.INPUT_ENDED;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * One death save at the start of a downed member's turn.
+	 * Natural 20 revives at 1 HP (true: they may act), natural 1
+	 * is two failures, 10+ succeeds; three successes stabilise,
+	 * three failures kill for real.
+	 */
+	private async deathSave(target: PartyTarget): Promise<boolean>
+	{
+		const state = this.ensureSaves(target);
+		if (state.stable || state.dead)
+		{
+			return false;
+		}
+		const name = this.targetName(target);
+		const roll = Rng.roll("d20");
+		if (roll === 20)
+		{
+			this.targetCharacter(target).health.current = 1;
+			this.deathSaves.delete(this.saveKey(target));
+			await Typewriter.Type("\n" + name + " rolls a natural 20 on "
+				+ "their death save and gasps back awake with 1 HP!",
+				Style.HEALING);
+			if (target.kind === "guest")
+			{
+				this.guestHpChanged(target.guest);
+				this.notifyGuest(target.guest,
+					"You are back on your feet with 1 HP!");
+			}
+			return true;
+		}
+		if (roll === 1)
+		{
+			state.failures += 2;
+			await Typewriter.Type("\n" + name + " rolls a natural 1 on "
+				+ "their death save -- two failures! (" + state.successes
+				+ " successes / " + state.failures + " failures)",
+				Style.WARNING);
+		} else if (roll >= 10)
+		{
+			state.successes++;
+			await Typewriter.Type("\n" + name + " rolls " + roll
+				+ " on their death save -- success (" + state.successes
+				+ " successes / " + state.failures + " failures).",
+				Style.XP);
+		} else
+		{
+			state.failures++;
+			await Typewriter.Type("\n" + name + " rolls " + roll
+				+ " on their death save -- failure (" + state.successes
+				+ " successes / " + state.failures + " failures).",
+				Style.WARNING);
+		}
+		if (state.failures >= 3)
+		{
+			state.dead = true;
+			await Typewriter.Type(name + " has died. Three failed death "
+				+ "saves -- this death is real.", Style.ENEMY);
+			if (target.kind === "guest")
+			{
+				this.guestHpChanged(target.guest);
+				this.notifyGuest(target.guest, "You have died.");
+			}
+		} else if (state.successes >= 3)
+		{
+			state.stable = true;
+			await Typewriter.Type(name + " is stabilised -- unconscious, "
+				+ "but no longer dying.", Style.HEALING);
+			if (target.kind === "guest")
+			{
+				this.guestHpChanged(target.guest);
+				this.notifyGuest(target.guest,
+					"You are stable and unconscious.");
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Medicine check to help a downed member (shared by host and
+	 * guest turns, same thresholds as out-of-combat revive):
+	 * 15+ gets them up at 1 HP, 10+ stabilises, else no change.
+	 * The turn is spent either way.
+	 */
+	private async attemptRevive(actorName: string,
+		target: PartyTarget): Promise<void>
+	{
+		const name = this.targetName(target);
+		if (this.saveState(target)?.dead
+			|| this.targetCharacter(target).health.current > 0)
+		{
+			await Typewriter.Type("\n" + name + " is beyond "
+				+ "medicine now.", Style.WARNING);
+			return;
+		}
+		const roll = Rng.roll("d20");
+		if (roll >= 15)
+		{
+			this.targetCharacter(target).health.current = 1;
+			this.deathSaves.delete(this.saveKey(target));
+			await Typewriter.Type("\n" + actorName + " tends to " + name
+				+ " (medicine " + roll + ") and gets them back up "
+				+ "with 1 HP!", Style.HEALING);
+			if (target.kind === "guest")
+			{
+				this.guestHpChanged(target.guest);
+				this.notifyGuest(target.guest,
+					actorName + " revived you -- you are up with 1 HP!");
+			}
+		} else if (roll >= 10)
+		{
+			this.ensureSaves(target).stable = true;
+			await Typewriter.Type("\n" + actorName + " tends to " + name
+				+ " (medicine " + roll + ") and stabilises them -- "
+				+ "unconscious, but no longer dying.", Style.HEALING);
+			if (target.kind === "guest")
+			{
+				this.guestHpChanged(target.guest);
+				this.notifyGuest(target.guest,
+					"You are stable and unconscious.");
+			}
+		} else
+		{
+			await Typewriter.Type("\n" + actorName + " tries to help "
+				+ name + " (medicine " + roll
+				+ ") but cannot stabilise them yet.", Style.WARNING);
+		}
+	}
+
+	/** A guest's turn: prompt them, parse, allow one re-prompt. */
+	private async GuestTurn(guest: PartyCombatant): Promise<void>
+	{
+		await Typewriter.Type("\n" + guest.name + "'s turn.");
+		for (let attempt = 0; attempt < 2; attempt++)
+		{
+			const downed = this.downedTargets()
+				.map((target) => this.targetName(target));
+			const potions = guest.character.inventory.items.filter(
+				(item) => item instanceof ItemPotion
+					&& item.type === ItemPotion.PotionType.HEALTH_POTION)
+				.length;
+			let prompt = guest.name + "'s turn. You have "
+				+ guest.character.health.current + "/"
+				+ guest.character.health.max + " HP; " + this.enemy.name
+				+ " has " + this.enemy.hp + " HP.\n"
+				+ "What would you like to do? [attack, heal"
+				+ (potions > 0 ? " (" + potions + " potion"
+					+ (potions === 1 ? "" : "s") + ")" : " (no potions)")
+				+ ", revive <name>, run]";
+			if (downed.length > 0)
+			{
+				prompt += "\nDowned: " + downed.join(", ")
+					+ " -- 'revive " + downed[0] + "' to help them.";
+			}
+			if (attempt > 0)
+			{
+				prompt += "\n(One more try -- anything unclear and "
+					+ "you attack.)";
+			}
+			let raw: string;
+			try
+			{
+				raw = await guest.requestAction(prompt);
+			} catch
+			{
+				// Unreachable guest (disconnect): they withdraw
+				// rather than stalling the whole fight.
+				await this.guestWithdraw(guest, true);
+				return;
+			}
+			const input = String(raw ?? "").trim().toLowerCase()
+				.replace(/\s+/g, " ");
+			if (input === "" || input === "attack" || input === "a"
+				|| input === "hit" || input === "fight")
+			{
+				await this.guestAttack(guest);
+				return;
+			}
+			if (input === "run" || input === "r" || input === "flee"
+				|| input === "withdraw" || input === "leave")
+			{
+				await this.guestWithdraw(guest, false);
+				return;
+			}
+			if (input === "wait" || input === "pass" || input === "defend")
+			{
+				await Typewriter.Type("\n" + guest.name
+					+ " holds their ground and waits.");
+				return;
+			}
+			if (input === "heal" || input === "h"
+				|| input.startsWith("heal ") || input.startsWith("drink ")
+				|| input.startsWith("use "))
+			{
+				const named = input.replace(/^(heal|drink|use)\s+/, "")
+					.trim();
+				let target: PartyTarget = { kind: "guest", guest };
+				if (named !== "" && named !== "heal" && named !== "h"
+					&& named !== "me" && named !== "self"
+					&& !named.includes("potion"))
+				{
+					const found = this.findPartyTarget(named);
+					if (found === null)
+					{
+						await Typewriter.Type("\n" + guest.name
+							+ " looks around -- no party member named "
+							+ named + ".", Style.WARNING);
+						continue;
+					}
+					target = found;
+				}
+				if (await this.guestHeal(guest, target))
+				{
+					return;
+				}
+				continue;
+			}
+			if (input === "revive" || input === "stabilize"
+				|| input === "stabilise"
+				|| input.startsWith("revive ")
+				|| input.startsWith("stabilize ")
+				|| input.startsWith("stabilise "))
+			{
+				const named = input
+					.replace(/^(revive|stabilize|stabilise)\s*/, "").trim();
+				const downedNow = this.downedTargets();
+				const target = named === ""
+					? (downedNow.length === 1 ? downedNow[0] : null)
+					: this.findPartyTarget(named);
+				if (target === null
+					|| this.targetCharacter(target).health.current > 0)
+				{
+					await Typewriter.Type("\n" + guest.name + " -- "
+						+ (downedNow.length === 0
+							? "nobody is downed to revive."
+							: "revive who? Downed: " + downedNow.map(
+								(t) => this.targetName(t)).join(", ") + "."),
+						Style.WARNING);
+					continue;
+				}
+				await this.attemptRevive(guest.name, target);
+				return;
+			}
+			await Typewriter.Type("\n" + guest.name + " hesitates -- "
+				+ "'attack', 'heal', 'revive <name>', or 'run'?",
+				Style.WARNING);
+		}
+		// Re-prompt spent: default to attacking, turn not wasted.
+		await Typewriter.Type("\n" + guest.name + " shakes it off "
+			+ "and attacks!");
+		await this.guestAttack(guest);
+	}
+
+	/** Guest weapon attack on the enemy (rage halving included). */
+	private async guestAttack(guest: PartyCombatant): Promise<void>
+	{
+		const character = guest.character;
+		const mainHand = character.inventory.main_hand as Weapon | null;
+		const weapon = mainHand !== null && mainHand !== undefined
+			&& mainHand.name.length > 0 && mainHand.damage
+			? mainHand : null;
+		const weaponName = weapon === null ? "fists" : weapon.name;
+		const damageDice = weapon === null ? "1d4" : weapon.damage;
+		// No finesse/ranged flags on Weapon; go by name. Ranged
+		// uses Dexterity, finesse the better of the two.
+		const lower = weaponName.toLowerCase();
+		const ranged = /bow|crossbow|sling|dart/.test(lower);
+		const finesse = /dagger|shortsword|rapier|scimitar|whip/
+			.test(lower);
+		const strMod = Combat.abilityMod(character, "strength");
+		const dexMod = Combat.abilityMod(character, "dexterity");
+		const mod = ranged ? dexMod : finesse
+			? Math.max(strMod, dexMod) : strMod;
+		const natural = Rng.roll("d20");
+		const roll = natural + Combat.guestProficiency(character) + mod;
+		await Typewriter.Type("\n" + guest.name + " attacks "
+			+ this.enemy.name + " with " + weaponName + ". (roll "
+			+ roll + " vs AC " + this.enemy.ac + ")");
+		if (natural === 1 || (natural !== 20 && roll < this.enemy.ac))
+		{
+			await Typewriter.Type(guest.name + " misses with "
+				+ weaponName + ".", Style.WARNING);
+			return;
+		}
+		const crit = natural === 20;
+		let damage = Math.max(1, Rng.roll(crit
+			? Combat.doubleDice(damageDice) : damageDice) + mod);
+		const element = weapon === null ? null : Enchantments.of(weapon);
+		if (element !== null)
+		{
+			const elemental = Rng.roll(Enchantments.DAMAGE_DICE);
+			damage += elemental;
+			await Typewriter.Type("The " + weaponName + " bites with "
+				+ element.noun + ". +" + elemental + " "
+				+ element.damageType + " damage.", Style.XP);
+		}
+		if (this.enemy.rageActive && damage > 1)
+		{
+			damage = Math.max(1, Math.trunc(damage / 2));
+			await Typewriter.Type(this.enemy.name
+				+ "'s rage shrugs off half of it.", Style.ENEMY);
+		}
+		this.enemy.hp -= damage;
+		this.damageDealt += damage;
+		await Typewriter.Type(guest.name + (crit ? " crits " : " hits ")
+			+ this.enemy.name + " for " + damage + " damage!",
+			Style.DAMAGE_DEALT);
+		await this.CheckEnemyHP();
+	}
+
+	/**
+	 * Guest drinks (or administers) their weakest healing potion.
+	 * False = nothing drunk, so the caller re-prompts once.
+	 */
+	private async guestHeal(guest: PartyCombatant,
+		target: PartyTarget): Promise<boolean>
+	{
+		let potion: ItemPotion | null = null;
+		for (const item of guest.character.inventory.items)
+		{
+			if (item instanceof ItemPotion
+				&& item.type === ItemPotion.PotionType.HEALTH_POTION
+				&& (potion === null
+					|| potionLevelOrdinal(item.level)
+						< potionLevelOrdinal(potion.level)))
+			{
+				potion = item;
+			}
+		}
+		if (potion === null)
+		{
+			await Typewriter.Type("\n" + guest.name
+				+ " has no healing potion to use!", Style.WARNING);
+			return false;
+		}
+		const targetCharacter = this.targetCharacter(target);
+		if (this.saveState(target)?.dead)
+		{
+			await Typewriter.Type("\n" + this.targetName(target)
+				+ " is beyond potions now.", Style.WARNING);
+			return false;
+		}
+		if (targetCharacter.health.current >= targetCharacter.health.max)
+		{
+			await Typewriter.Type("\n" + this.targetName(target)
+				+ " is already at full health.", Style.WARNING);
+			return false;
+		}
+		const index = guest.character.inventory.items.indexOf(potion);
+		if (index >= 0)
+		{
+			guest.character.inventory.items.splice(index, 1);
+		}
+		const wasDown = targetCharacter.health.current < 1;
+		const before = Math.max(0, targetCharacter.health.current);
+		targetCharacter.health.current = Math.min(
+			targetCharacter.health.max,
+			before + Rng.roll(potion.level.getValue()));
+		if (wasDown)
+		{
+			this.deathSaves.delete(this.saveKey(target));
+		}
+		const recovered = targetCharacter.health.current - before;
+		await Typewriter.Type("\n" + (target.kind === "guest"
+				&& target.guest === guest
+			? guest.name + " drinks the " + potion.name
+			: guest.name + " pours the " + potion.name + " down "
+				+ this.targetName(target) + "'s throat")
+			+ " and " + (wasDown ? "brings them back up, recovering "
+				: "recovers ") + recovered + " HP. ("
+			+ this.targetName(target) + ": "
+			+ targetCharacter.health.current + "/"
+			+ targetCharacter.health.max + " HP)", Style.HEALING);
+		if (target.kind === "guest")
+		{
+			this.guestHpChanged(target.guest);
+			if (target.guest !== guest)
+			{
+				this.notifyGuest(target.guest, guest.name
+					+ " healed you for " + recovered + " HP.");
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Guest run: they withdraw from this fight only -- the party
+	 * fights on without them (unlike the host fleeing, which
+	 * ends the encounter).
+	 */
+	private async guestWithdraw(guest: PartyCombatant,
+		unreachable: boolean): Promise<void>
+	{
+		this.withdrawnGuests.add(guest.id);
+		this.partyCombatants = this.partyCombatants.filter(
+			(other) => other.id !== guest.id);
+		const downed = this.downedTargets()
+			.map((target) => this.targetName(target));
+		await Typewriter.Type("\n" + guest.name + (unreachable
+			? " can't be reached and withdraws from the fight."
+			: " withdraws from the fight!")
+			+ (downed.length > 0
+				? " " + downed.join(", ") + " is still downed..."
+				: ""), Style.WARNING);
+		this.notifyGuest(guest, "You withdrew from the fight.");
+	}
+
+	/** Enemy picks a random conscious party member to attack. */
+	private pickEnemyTarget(): PartyTarget
+	{
+		const conscious: PartyTarget[] = [];
+		if (this.character.health.current > 0)
+		{
+			conscious.push({ kind: "host" });
+		}
+		for (const guest of this.activeParty)
+		{
+			if (guest.character.health.current > 0
+				&& !this.withdrawnGuests.has(guest.id))
+			{
+				conscious.push({ kind: "guest", guest });
+			}
+		}
+		if (conscious.length === 0)
+		{
+			return { kind: "host" };
+		}
+		return conscious.length === 1 ? conscious[0]
+			: conscious[Rng.nextInt(conscious.length)];
+	}
+
+	/** Apply damage to a guest without announcing it yet. */
+	private applyGuestDamage(guest: PartyCombatant, amount: number): void
+	{
+		guest.character.health.current = Math.max(0,
+			guest.character.health.current - amount);
+	}
+
+	/**
+	 * Announce a guest's HP after damage: charm revive, downed,
+	 * or HP left -- and sync the guest either way.
+	 */
+	private async announceGuestHp(guest: PartyCombatant): Promise<void>
+	{
+		const character = guest.character;
+		if (character.health.current < 1
+			&& typeof character.tryRevive === "function"
+			&& character.tryRevive())
+		{
+			this.deathSaves.delete(guest.id);
+			await Typewriter.Type("\nThe Second-Chance Charm breaks "
+				+ "instead of " + guest.name + " -- and they gasp back "
+				+ "to life with " + character.health.current + " HP!",
+				Style.HEALING);
+			this.guestHpChanged(guest);
+			this.notifyGuest(guest, "Your Second-Chance Charm broke "
+				+ "-- you are back up with " + character.health.current
+				+ " HP!");
+		} else if (character.health.current < 1)
+		{
+			this.ensureSaves({ kind: "guest", guest });
+			await Typewriter.Type("\n" + guest.name + " is DOWNED -- "
+				+ "not dead yet. Death saves begin; revive them!",
+				Style.WARNING);
+			this.guestHpChanged(guest);
+			this.notifyGuest(guest, "You are DOWNED! Death saves "
+				+ "begin on your turns; a party member can revive you.");
+		} else
+		{
+			await Typewriter.Type("\n" + guest.name + " has "
+				+ character.health.current + " HP left.");
+			this.guestHpChanged(guest);
+		}
+	}
+
+	private async damageGuest(guest: PartyCombatant,
+		amount: number): Promise<void>
+	{
+		this.applyGuestDamage(guest, amount);
+		await this.announceGuestHp(guest);
+	}
+
+	/**
+	 * The enemy's attack when it picks a guest: same cantrip
+	 * chance, attack/damage bonuses, sneak/smite/flurry, venom,
+	 * and meal absorption as the host path in EnemyTurn, rolled
+	 * against the guest's AC and HP instead.
+	 */
+	private async enemyAttackGuest(guest: PartyCombatant): Promise<void>
+	{
+		const character = guest.character;
+		const ac = typeof character.recalculateAC === "function"
+			? character.recalculateAC() : character.ac;
+		const cooking = { version: 1 as const,
+			knownRecipes: character.knownRecipes,
+			buff: character.dishBuff };
+		const absorb = async (damage: number): Promise<number> =>
+		{
+			const result = Cooking.absorbDamage(cooking, damage);
+			character.dishBuff = cooking.buff;
+			if (result.absorbed > 0)
+			{
+				await Typewriter.Type(guest.name + "'s meal's warmth "
+					+ "absorbs " + result.absorbed + " damage.",
+					Style.HEALING);
+			}
+			return result.remaining;
+		};
+		if (this.enemy.cantripDice !== null && Rng.nextInt(100) < 45)
+		{
+			await Typewriter.Type("\n" + this.enemy.name + " casts "
+				+ this.enemy.cantripName + " at " + guest.name + ".",
+				Style.ENEMY);
+			const attack = Rng.roll("d20") + this.enemy.spellAttackBonus;
+			if (attack >= ac + Cooking.acBonus(cooking))
+			{
+				const damage = Math.max(1,
+					Rng.roll(this.enemy.cantripDice) + 2);
+				this.applyGuestDamage(guest, await absorb(damage));
+				await Typewriter.Type("It hits " + guest.name + " for "
+					+ damage + ".", Style.DAMAGE_TAKEN);
+			} else
+			{
+				await Typewriter.Type("It misses " + guest.name + ".");
+			}
+			this.shieldBonus = 0;
+			await this.announceGuestHp(guest);
+			return;
+		}
+		const act = this.enemy.actions[Rng.nextInt(this.enemy.actions.length)];
+		await Typewriter.Type("\n" + this.enemy.name + " readies to use "
+			+ act.name + " on " + guest.name, Style.ENEMY);
+		await Typewriter.Type("\nRolling for attack.");
+		const penalty = this.enemyAttackPenalty;
+		this.enemyAttackPenalty = 0;
+		const roll = Rng.roll("d20") + this.enemy.attackBonus - penalty;
+		await Typewriter.Type("Got: " + roll
+			+ (penalty > 0 ? " (hindered -" + penalty + ")" : ""));
+		if (roll < ac + Cooking.acBonus(cooking))
+		{
+			await Typewriter.Type("\n" + this.enemy.name + " misses "
+				+ guest.name + " with " + act.name);
+			this.shieldBonus = 0;
+			return;
+		}
+		await Typewriter.Type("\n" + this.enemy.name + " attacks "
+			+ guest.name + " with " + act.name, Style.ENEMY);
+		let damage = Math.max(1, Rng.roll(act.hit) + this.enemy.damageBonus);
+		if (this.enemy.sneakAttackDice !== null)
+		{
+			const sneak = Rng.roll(this.enemy.sneakAttackDice);
+			damage += sneak;
+			this.enemy.sneakAttackDice = null;
+			await Typewriter.Type("Sneak attack! +" + sneak + " damage.",
+				Style.ENEMY);
+		}
+		if (this.enemy.smiteDice !== null && this.enemy.smitesLeft > 0
+			&& !this.enemy.smiteUsedThisFight)
+		{
+			const smite = Rng.roll(this.enemy.smiteDice);
+			damage += smite;
+			this.enemy.smitesLeft--;
+			this.enemy.smiteUsedThisFight = true;
+			await Typewriter.Type("Divine smite! " + this.enemy.name
+				+ "'s blade flares with " + (this.enemy.smiteNecrotic
+					? "dark, necrotic" : "radiant") + " light. +" + smite
+				+ " damage.", Style.ENEMY);
+		}
+		this.applyGuestDamage(guest, await absorb(damage));
+		await Typewriter.Type("Hits " + guest.name + " for " + damage,
+			Style.DAMAGE_TAKEN);
+		if (!character.poisoned && /bite/i.test(act.name)
+			&& /gnoll|treasure chest|mimic/i.test(
+				this.enemy.baseName + " " + this.enemy.name)
+			&& Rng.nextInt(100) < 25)
+		{
+			if (character.poisonGuard)
+			{
+				character.poisonGuard = false;
+				await Typewriter.Type("Venom slicks the wound -- and "
+					+ "slides off. The antitoxin holds.", Style.HEALING);
+			} else
+			{
+				character.poisoned = true;
+				await Typewriter.Type("The bite burns wrong. " + guest.name
+					+ " is POISONED -- antitoxin, rest, or Mousey can "
+					+ "cure it.", Style.WARNING);
+			}
+		}
+		if (this.enemy.canFlurry && !this.enemy.flurryUsed
+			&& character.health.current > 0)
+		{
+			this.enemy.flurryUsed = true;
+			const flurryRoll = Rng.roll("d20") + this.enemy.attackBonus;
+			if (flurryRoll >= ac)
+			{
+				const flurry = Math.max(1,
+					Rng.roll("1d4") + this.enemy.damageBonus);
+				this.applyGuestDamage(guest, flurry);
+				await Typewriter.Type("Flurry of Blows! An extra strike "
+					+ "hits " + guest.name + " for " + flurry + ".",
+					Style.ENEMY);
+			} else
+			{
+				await Typewriter.Type("Flurry of Blows! The extra strike "
+					+ "whistles past " + guest.name + ".", Style.ENEMY);
+			}
+		}
+		this.shieldBonus = 0;
+		await this.announceGuestHp(guest);
+	}
+
 	/** Returns false only when input ended. */
 	private async PlayerTurn(): Promise<boolean>
 	{
@@ -453,6 +1451,22 @@ export class Combat
 			{
 				options += ", Throw <item>";
 				actions.push("throw");
+			}
+			if (this.partyActive)
+			{
+				const downedGuests = this.downedTargets()
+					.filter((target) => target.kind === "guest");
+				if (downedGuests.length > 0)
+				{
+					options += ", Revive <name> (" + downedGuests.map(
+						(target) => this.targetName(target)).join(", ")
+						+ ")";
+					for (const target of downedGuests)
+					{
+						actions.push("revive "
+							+ this.targetName(target).toLowerCase());
+					}
+				}
 			}
 			options += ", Run]";
 			actions.push("run");
@@ -594,6 +1608,33 @@ export class Combat
 					return true;
 				}
 				continue;
+			}
+			if (this.partyActive && (playerInput === "revive"
+				|| playerInput === "stabilize"
+				|| playerInput === "stabilise"
+				|| playerInput.startsWith("revive ")
+				|| playerInput.startsWith("stabilize ")
+				|| playerInput.startsWith("stabilise ")))
+			{
+				const named = playerInput
+					.replace(/^(revive|stabilize|stabilise)\s*/, "").trim();
+				const downedNow = this.downedTargets()
+					.filter((target) => target.kind === "guest");
+				const target = named === ""
+					? (downedNow.length === 1 ? downedNow[0] : null)
+					: this.findPartyTarget(named);
+				if (target === null || target.kind !== "guest"
+					|| target.guest.character.health.current > 0)
+				{
+					await Typewriter.Type("\n" + (downedNow.length === 0
+						? "Nobody is downed to revive."
+						: "Revive who? Downed: " + downedNow.map(
+							(t) => this.targetName(t)).join(", ") + "."),
+						Style.WARNING);
+					continue;
+				}
+				await this.attemptRevive(this.character.name, target);
+				return true;
 			}
 			if (playerInput === "run" || playerInput === "r" || playerInput === "flee")
 			{
@@ -1709,7 +2750,29 @@ export class Combat
 			await Typewriter.Type("\nPoison burns through you for " + tick
 				+ " damage.", Style.DAMAGE_TAKEN);
 			await this.CheckPlayerHP();
-			if (this.character.health.current < 1)
+			if (this.character.health.current < 1
+				&& (!this.partyActive || this.consciousPartyCount() < 1))
+			{
+				return;
+			}
+		}
+		// Guests' poison ticks on the same beat as the host's.
+		if (this.partyActive)
+		{
+			for (const guest of this.activeParty)
+			{
+				if (guest.character.poisoned
+					&& guest.character.health.current > 0
+					&& !this.withdrawnGuests.has(guest.id))
+				{
+					const tick = Rng.roll("1d4");
+					await Typewriter.Type("\nPoison burns through "
+						+ guest.name + " for " + tick + " damage.",
+						Style.DAMAGE_TAKEN);
+					await this.damageGuest(guest, tick);
+				}
+			}
+			if (this.consciousPartyCount() < 1)
 			{
 				return;
 			}
@@ -1808,6 +2871,18 @@ export class Combat
 			}
 			this.shieldBonus = 0;
 			return;
+		}
+		// Party targeting: a random conscious member (host or
+		// guest) takes the attack. Picking the host falls
+		// through to the original path below untouched.
+		if (this.partyActive)
+		{
+			const target = this.pickEnemyTarget();
+			if (target.kind === "guest")
+			{
+				await this.enemyAttackGuest(target.guest);
+				return;
+			}
 		}
 		if (this.enemy.cantripDice !== null && Rng.nextInt(100) < 45)
 		{
@@ -1913,9 +2988,22 @@ export class Combat
 			await Typewriter.Type("\nThe Second-Chance Charm breaks instead of you -- "
 				+ "and you gasp back to life with " + this.character.health.current
 				+ " HP!", Style.HEALING);
+			if (this.partyActive)
+			{
+				this.deathSaves.delete("\0host");
+			}
 		} else if (this.character.health.current < 1)
 		{
-			await Typewriter.Type("\nYou have died.", Style.ENEMY);
+			if (this.partyActive)
+			{
+				this.ensureSaves({ kind: "host" });
+				await Typewriter.Type("\n" + this.character.name
+					+ " is DOWNED -- not dead yet. Death saves begin; "
+					+ "revive them!", Style.WARNING);
+			} else
+			{
+				await Typewriter.Type("\nYou have died.", Style.ENEMY);
+			}
 		} else
 		{
 			await Typewriter.Type("\nYou have " + this.character.health.current + " HP left.");
