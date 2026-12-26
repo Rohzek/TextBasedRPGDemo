@@ -80,9 +80,11 @@ export class SignalingClient {
 		try { data = await response.json(); } catch { /* non-JSON */ }
 		if (!response.ok) {
 			const description = data?.Description ?? data?.description;
-			throw new Error(typeof description === "string" && description !== ""
+			const error = new Error(typeof description === "string" && description !== ""
 				? description
 				: "Signaling failed (HTTP " + response.status + ").");
+			(error as Error & { status?: number }).status = response.status;
+			throw error;
 		}
 		return data;
 	}
