@@ -58,6 +58,11 @@ import { Load } from "../util/savegame/Load.js";
 import { RunSave } from "../util/savegame/RunSave.js";
 import { Save } from "../util/savegame/Save.js";
 import { Storage } from "../util/savegame/SaveStorage.js";
+import { hostPartyFlow, joinPartyFlow } from "../multiplayer/PartyUI.js";
+import type { PartyUIHost } from "../multiplayer/PartyUI.js";
+import type { HostPartySession } from "../multiplayer/PartySession.js";
+import { isMajorAction } from "../multiplayer/Protocol.js";
+import type { GuestCharacter } from "../multiplayer/Protocol.js";
 import type { SaveStorage } from "../util/savegame/SaveStorage.js";
 
 /** Java Integer.parseInt: the whole string must be an integer. */
@@ -101,6 +106,13 @@ export class Game {
 	private knownFace = false;
 	private narratorPlayNow=false;
 	private greetedCharacter: string = "";
+	/** Multiplayer prototype (0.8.0): live host session, if hosting. */
+	private partySession: HostPartySession | null = null;
+	private stopPartyTransport: (() => void) | null = null;
+	/** Guest commands queued as party input for the host engine. */
+	private injectedInputs: string[] = [];
+	/** Suppresses transcript mirroring for party's own host prints. */
+	private partyPrintDepth = 0;
 
 
 
@@ -390,8 +402,142 @@ export class Game {
 		this.io.setContextChoices?.(null);
 	}
 
-	private async readLine(): Promise<string | null> {
+	private async readLine(allowInjected = true): Promise<string | null> {
+		if (allowInjected && this.injectedInputs.length > 0) {
+			return this.injectedInputs.shift() as string;
+		}
 		return this.io.readLine();
+	}
+
+	// ------------------------------------------------------------------
+	// Multiplayer party (prototype): host session glue. The party
+	// layer lives in src/multiplayer/; the engine only supplies
+	// character snapshots, a guest-command queue, vote gating for
+	// major actions, and downed-instead-of-death (see permadeath).
+	// ------------------------------------------------------------------
+
+	private guestCharacterOf(character: Character): GuestCharacter {
+		const snap = characterSnapshot(character);
+		return {
+			name: snap.name,
+			level: snap.level,
+			className: snap.className === "" ? "Adventurer" : snap.className,
+			race: snap.race,
+			gender: snap.gender,
+			hp: snap.hp.current,
+			maxHp: snap.hp.max,
+			armorClass: snap.armorClass,
+		};
+	}
+
+	private partyUIHost(): PartyUIHost {
+		return {
+			print: async (text) => {
+				this.partyPrintDepth++;
+				try { await Typewriter.Type(text, Style.NPC); }
+				finally { this.partyPrintDepth--; }
+			},
+			readLine: () => this.io.readLine(),
+			setActions: (actions) => this.setActions(actions),
+			saves: () => [...this.saves],
+			loadCharacter: (name) => this.loadByName(name),
+			hostCharacter: () => this.character == null
+				? null : this.guestCharacterOf(this.character),
+			guestCharacter: async (name) => {
+				const loaded = await Load.read(name);
+				return loaded === null ? null : this.guestCharacterOf(loaded);
+			},
+			townName: () => this.town().name,
+			onHostSession: (session, stopTransport) => {
+				this.partySession = session;
+				this.stopPartyTransport = stopTransport;
+				// Shared transcript: mirror host output to guests.
+				Typewriter.onPrint = (message) => {
+					if (this.partyPrintDepth === 0) {
+						session.broadcastTranscript(message);
+					}
+				};
+			},
+			queueGuestCommand: (command) => {
+				this.injectedInputs.push(command);
+			},
+			queueGuestMajorCommand: (guestName, command) => {
+				const session = this.partySession;
+				if (session === null) return;
+				const proposer = session.party.memberByName(guestName);
+				void session.runVote(command, proposer?.id ?? "host")
+					.then(passed => {
+						if (passed) this.injectedInputs.push(command);
+					});
+			},
+		};
+	}
+
+	/**
+	 * Town party commands + major-action vote gate. Returns true
+	 * when the command was handled here (town loop continues).
+	 */
+	private async handlePartyCommand(choice: string): Promise<boolean> {
+		const session = this.partySession;
+		if (session === null) return false;
+		if (choice === "party" || choice === "party list") {
+			session.broadcastLog("Party", "\n" + session.party.partyListText());
+			session.broadcastState(this.character.name + " is in "
+				+ this.town().name + " (" + this.currentTile().id + "), "
+				+ this.character.health.current + "/" + this.character.health.max + " HP.");
+			return true;
+		}
+		if (choice.startsWith("say ")) {
+			session.broadcastLog(this.character.name, choice.slice(4));
+			return true;
+		}
+		if (choice === "vote yes" || choice === "vote no") {
+			if (session.party.activeVote === null
+					|| session.party.activeVote.resolved) {
+				await Typewriter.Type("No vote is running.", Style.WARNING);
+			} else {
+				session.hostVote(choice === "vote yes");
+			}
+			return true;
+		}
+		if (choice.startsWith("revive ") || choice.startsWith("stabilize ")) {
+			const targetName = choice.replace(/^(revive|stabilize) /, "");
+			const target = session.party.memberByName(targetName);
+			if (target === null) {
+				await Typewriter.Type("No party member named " + targetName + ".", Style.WARNING);
+			} else if (target.status !== "downed") {
+				await Typewriter.Type(target.name + " is not downed.", Style.WARNING);
+			} else {
+				// Medicine check, host-rolled: 10+ stabilises, and a
+				// strong roll (15+) gets them up at 1 HP.
+				const roll = Rng.roll("d20");
+				if (roll >= 15) {
+					for (const line of session.party.applyHealing(target.id, 1)) {
+						session.broadcastLog("Party", this.character.name
+							+ " tends to " + target.name + " (medicine " + roll + "). " + line);
+					}
+					if (target.isHost) this.character.health.current = Math.max(1, target.hp);
+				} else if (roll >= 10) {
+					for (const line of session.party.stabilize(target.id)) {
+						session.broadcastLog("Party", this.character.name
+							+ " tends to " + target.name + " (medicine " + roll + "). " + line);
+					}
+				} else {
+					session.broadcastLog("Party", this.character.name
+						+ " tries to help " + target.name + " (medicine " + roll
+						+ ") but cannot stabilise them yet.");
+				}
+				session.broadcastParty();
+			}
+			return true;
+		}
+		if (isMajorAction(choice) && session.guestCount() > 0
+				&& !session.consumeApproval(choice)) {
+			const passed = await session.runVote(choice, "host");
+			if (!passed) return true; // voted down: do not run it
+			session.consumeApproval(choice);
+		}
+		return false;
 	}
 
 	/**
@@ -417,7 +563,7 @@ export class Game {
 		while (true)
 		{
 			let started = Date.now();
-			let line = await this.readLine();
+			let line = await this.readLine(false);
 			if (line === null)
 			{
 				return false;
@@ -515,11 +661,11 @@ export class Game {
 		{
 			await Typewriter.Type("Saved characters: " + this.saveNames());
 		}
-		await this.printActionOptions("[new / load / manage saves / settings / quit]");
+		await this.printActionOptions("[new / load / host party / join party / manage saves / settings / quit]");
 		while (true)
 		{
 			this.clearPanels();
-			const titleActions = ["new", "load", "manage saves", "settings", "quit"];
+			const titleActions = ["new", "load", "host party", "join party", "manage saves", "settings", "quit"];
 			if (this.town().needsFeatureUpdate()) titleActions.splice(2, 0, "update town features");
 			this.setActions(titleActions);
 			let input: string | null = await this.readLine();
@@ -565,8 +711,8 @@ export class Game {
 				{
 					await Typewriter.Type("Saved characters: " + this.saveNames());
 				}
-				await this.printActionOptions("[new / load / manage saves / settings / quit]");
-		this.setActions(["new", "load", "manage saves", "settings", "quit"]);
+				await this.printActionOptions("[new / load / host party / join party / manage saves / settings / quit]");
+		this.setActions(["new", "load", "host party", "join party", "manage saves", "settings", "quit"]);
 				continue;
 			}
 			if (choice === "manage saves" || choice === "manage"
@@ -583,8 +729,29 @@ export class Game {
 				{
 					await Typewriter.Type("Saved characters: " + this.saveNames());
 				}
-				await this.printActionOptions("[new / load / manage saves / settings / quit]");
-		this.setActions(["new", "load", "manage saves", "settings", "quit"]);
+				await this.printActionOptions("[new / load / host party / join party / manage saves / settings / quit]");
+		this.setActions(["new", "load", "host party", "join party", "manage saves", "settings", "quit"]);
+				continue;
+			}
+			if (choice === "host party" || choice === "host")
+			{
+				if (await hostPartyFlow(this.partyUIHost()))
+				{
+					return true;
+				}
+				this.io.clearScreen();
+				await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
+				continue;
+			}
+			if (choice === "join party" || choice === "join")
+			{
+				await joinPartyFlow(this.partyUIHost());
+				this.io.clearScreen();
+				await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
+				if (this.saves.length !== 0)
+				{
+					await Typewriter.Type("Saved characters: " + this.saveNames());
+				}
 				continue;
 			}
 			if (choice === "load")
@@ -606,7 +773,7 @@ export class Game {
 					await this.narratorGate();
 					return true;
 				}
-				await Typewriter.Type("No save by that name. [new / load / manage saves / settings / quit]");
+				await Typewriter.Type("No save by that name. [new / load / host party / join party / manage saves / settings / quit]");
 				continue;
 			}
 			if (await this.loadByName(input.trim()))
@@ -615,6 +782,7 @@ export class Game {
 				return true;
 			}
 			await Typewriter.Type("Type 'new' to create a character, 'load' to load one, "
+					+ "'host party' / 'join party' for multiplayer (experimental), "
 					+ "'manage saves' to delete saves, 'settings', or 'quit'.");
 		}
 	}
@@ -1078,6 +1246,104 @@ export class Game {
 	}
 
 	/**
+	 * Downed instead of dead (multiplayer): death saves, ally
+	 * medicine checks, and guest 'revive <name>' commands queued
+	 * while the host is down. True = back on their feet (or stable
+	 * and carried out at 1 HP); false = really dead, permadeath
+	 * proceeds. Host rolls all dice.
+	 */
+	private async partyDownedSequence(): Promise<boolean> {
+		const session = this.partySession as HostPartySession;
+		const me = session.party.host();
+		me.hp = 0;
+		if (me.status === "conscious") {
+			me.status = "downed";
+			me.saveSuccesses = 0;
+			me.saveFailures = 0;
+		}
+		session.broadcastLog("Party", me.name + " is DOWNED -- not dead. "
+			+ "Death saves begin. Party: 'revive " + me.name + "' to help.");
+		session.broadcastParty();
+		if (!session.party.hasConsciousAlly(me.id)) {
+			session.broadcastLog("Party", "Nobody is left standing. Party wipe -- "
+				+ "this death is real.");
+			return false;
+		}
+		for (let round = 0; round < 12 && me.status === "downed"; round++) {
+			const queued = this.injectedInputs.splice(0);
+			for (const command of queued) {
+				const lower = command.trim().toLowerCase();
+				if (lower.startsWith("revive ") || lower.startsWith("stabilize ")
+						|| lower.startsWith("heal ")) {
+					const roll = Rng.roll("d20");
+					if (roll >= 15) {
+						for (const line of session.party.applyHealing(me.id, 1)) {
+							session.broadcastLog("Party", "A party member tends to "
+								+ me.name + " (medicine " + roll + "). " + line);
+						}
+					} else if (roll >= 10) {
+						for (const line of session.party.stabilize(me.id)) {
+							session.broadcastLog("Party", "A party member tends to "
+								+ me.name + " (medicine " + roll + "). " + line);
+						}
+					} else {
+						session.broadcastLog("Party", "A party member tries to help "
+							+ me.name + " (medicine " + roll + ") -- not yet.");
+					}
+				} else {
+					this.injectedInputs.push(command);
+				}
+			}
+			if (me.status !== "downed") break;
+			await Typewriter.Type(me.name + " is downed (saves "
+				+ me.saveSuccesses + " ok / " + me.saveFailures + " failed). "
+				+ "Press Enter to roll a death save, or type 'help' for a "
+				+ "conscious ally to attempt medicine first.", Style.WARNING);
+			this.setActions(["", "help"]);
+			const answer = await this.readLine(false);
+			if (answer !== null && answer.trim().toLowerCase() === "help") {
+				const roll = Rng.roll("d20");
+				if (roll >= 15) {
+					for (const line of session.party.applyHealing(me.id, 1)) {
+						session.broadcastLog("Party", "An ally tends to " + me.name
+							+ " (medicine " + roll + "). " + line);
+					}
+				} else if (roll >= 10) {
+					for (const line of session.party.stabilize(me.id)) {
+						session.broadcastLog("Party", "An ally tends to " + me.name
+							+ " (medicine " + roll + "). " + line);
+					}
+				} else {
+					session.broadcastLog("Party", "An ally tries to help " + me.name
+						+ " (medicine " + roll + ") -- not yet.");
+				}
+				session.broadcastParty();
+				if (me.status !== "downed") break;
+				continue;
+			}
+			const roll = Rng.roll("d20");
+			for (const line of session.party.deathSave(me.id, roll)) {
+				session.broadcastLog("Party", line);
+			}
+			session.broadcastParty();
+		}
+		if ((me.status as string) === "conscious") {
+			this.character.health.current = Math.max(1, me.hp);
+			session.broadcastParty();
+			return true;
+		}
+		if (me.status === "stable") {
+			this.character.health.current = 1;
+			me.hp = 1;
+			me.status = "conscious";
+			session.broadcastLog("Party", me.name + " is carried back to safety "
+				+ "and wakes at 1 HP. The party saved them.");
+			session.broadcastParty();
+			return true;
+		}
+		return false;
+	}
+	/**
 	 * Permadeath. Always returns false (to title): the
 	 * Second-Chance Charm never fires here. Every real death
 	 * path (combat, poison, statue, fountain, resuming or
@@ -1089,6 +1355,18 @@ export class Game {
 	 */
 	private async permadeath(fate: string,
 		voluntaryAbandon = false): Promise<boolean> {
+		// Multiplayer downed rules: with a party present, dropping
+		// to 0 HP downs you instead of killing you. True death only
+		// on failed death saves or a party wipe. Voluntary abandon
+		// is never rescued (no free escape).
+		if (!voluntaryAbandon && this.partySession !== null
+				&& this.partySession.guestCount() > 0) {
+			const revived = await this.partyDownedSequence();
+			if (revived) {
+				await this.saveCharacter();
+				return true;
+			}
+		}
 		void voluntaryAbandon; // documented above; no revive here
 		let name: string = this.character.name;
 		// Active quests return to the board uncompleted; what the
@@ -2199,6 +2477,12 @@ export class Game {
 					await this.saveCharacter();
 					return;
 				}
+				continue;
+			}
+
+			// Party commands + major-action vote gate (multiplayer).
+			if (await this.handlePartyCommand(choice))
+			{
 				continue;
 			}
 
