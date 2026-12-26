@@ -146,6 +146,13 @@ export class Combat
 	 */
 	public partyCombatants: PartyCombatant[] = [];
 	public static partyProvider: (() => PartyCombatant[]) | null = null;
+	/**
+	 * True while a party fight is running. The host glue mirrors
+	 * combat narration to guests only then; mirroring every host
+	 * line all the time flooded guests with the host's tile
+	 * descriptions on top of their own view (2026-12-26).
+	 */
+	public static partyNarrationActive = false;
 	/** True for this Encounter when a conscious guest joined. */
 	private partyActive = false;
 	/** Guests conscious at fight start; withdrawn/dead stay listed. */
@@ -224,6 +231,7 @@ export class Combat
 		}
 		finally
 		{
+			Combat.partyNarrationActive = false;
 			this.io.setCombatPanel?.(false);
 			this.io.setCharacterSnapshot?.(characterSnapshot(this.character));
 		}
@@ -252,6 +260,7 @@ export class Combat
 		this.activeParty = this.partyCombatants.filter(
 			(guest) => guest.character.health.current > 0);
 		this.partyActive = this.activeParty.length > 0;
+		Combat.partyNarrationActive = this.partyActive;
 		this.guestInitiative.clear();
 		this.deathSaves.clear();
 		this.withdrawnGuests.clear();
