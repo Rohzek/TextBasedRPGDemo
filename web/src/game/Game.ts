@@ -397,6 +397,16 @@ export class Game {
 				if (id === "host" || pos.zone !== "town") continue;
 				const member = this.partySession?.party.member(id);
 				const tile = TownMap.byId(pos.tileId);
+				const existing = map.cells.find(
+					cell => cell.x === tile.x && cell.y === tile.y);
+				if (existing) {
+					// Merge into the tile's label; a stacked marker
+					// cell buried the current-tile highlight.
+					const note = (member?.name ?? id) + " is here";
+					existing.label = existing.label
+						? existing.label + " -- " + note : note;
+					continue;
+				}
 				map.cells.push({ x: tile.x, y: tile.y,
 					label: (member?.name ?? id) + " (" + tile.name + ")",
 					icon: (member?.name ?? "?").charAt(0).toUpperCase(),
@@ -447,11 +457,12 @@ export class Game {
 
 	private partyUIHost(): PartyUIHost {
 		return {
-			print: async (text) => {
+			print: async (text, style) => {
 				this.partyPrintDepth++;
-				try { await Typewriter.Type(text, Style.NPC); }
+				try { await Typewriter.Type(text, style ?? Style.NPC); }
 				finally { this.partyPrintDepth--; }
 			},
+			clearScreen: () => { this.io.clearScreen(); },
 			readLine: () => this.io.readLine(),
 			setActions: (actions) => this.setActions(actions),
 			copyText: async (text) => {
@@ -485,9 +496,15 @@ export class Game {
 				});
 				Combat.partyProvider = () =>
 					this.partyWorld?.combatants() ?? [];
-				// Shared transcript: mirror host output to guests.
+				// Shared narration only while a party fight runs:
+				// guests standing in the fight hear it. Mirroring
+				// every host line flooded guests with the host's
+				// tile descriptions under their own view, all
+				// queued at typewriter speed (2026-12-26). Town
+				// events reach guests via broadcastLog instead.
 				Typewriter.onPrint = (message) => {
-					if (this.partyPrintDepth === 0) {
+					if (this.partyPrintDepth === 0
+							&& Combat.partyNarrationActive) {
 						session.broadcastTranscript(message);
 					}
 				};
