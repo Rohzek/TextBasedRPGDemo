@@ -37,6 +37,9 @@ export interface PartyMember {
 	status: MemberStatus;
 	saveSuccesses: number;
 	saveFailures: number;
+	/** Where they are standing (independent movement); unset = unknown. */
+	zone?: string;
+	tileId?: string;
 }
 
 export interface Vote {
@@ -99,6 +102,15 @@ export class Party {
 	setConnected(id: string, connected: boolean): void {
 		const m = this.member(id);
 		if (m !== null) m.connected = connected;
+	}
+
+	/** Record where a member is standing (independent movement). */
+	setPosition(id: string, zone: string, tileId: string): void {
+		const m = this.member(id);
+		if (m !== null) {
+			m.zone = zone;
+			m.tileId = tileId;
+		}
 	}
 
 	connectedMembers(): PartyMember[] {
@@ -330,9 +342,14 @@ export class Party {
 				m.connected ? "" : "disconnected",
 				m.status === "conscious" ? "" : m.status.toUpperCase(),
 			].filter(t => t !== "").join(", ");
+			const location = m.zone !== undefined || m.tileId !== undefined
+				? ", at " + [m.zone, m.tileId]
+					.filter(part => part !== undefined && part !== "").join("/")
+				: "";
 			lines.push("  " + m.name + " -- level " + m.level + " "
 				+ (m.race === null ? "" : m.race + " ") + m.className
 				+ ", " + m.hp + "/" + m.maxHp + " HP (" + tags + ")"
+				+ location
 				+ (m.status === "downed"
 					? " saves " + m.saveSuccesses + " ok / " + m.saveFailures + " failed"
 					: ""));
