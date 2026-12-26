@@ -4,20 +4,24 @@
  * loading/snapshots and the guest-command queue through PartyUIHost.
  *
  * Hosting tries the rohzek.com signaling backend first (short room
- * code + invite link). If that is unreachable -- standalone build,
- * backend not deployed yet, offline -- it falls back to manual
- * copy-paste invite codes, and says so plainly.
+ * code + invite link; standalone bounces through rohzek.com too).
+ * If that is unreachable -- backend not deployed yet, offline --
+ * it falls back to manual copy-paste invite codes, with a copy
+ * button, and says so plainly.
  */
 
 import { GuestPartySession, HostPartySession } from "./PartySession.js";
 import { formatRoomCode, inviteLink, normalizeRoomCode } from "./Protocol.js";
 import type { GuestCharacter } from "./Protocol.js";
 import { GuestTransport, HostTransport, ManualGuestPeer, ManualHostPeer, webRtcAvailable } from "./Transport.js";
+import { isStandalone } from "../util/Standalone.js";
 
 export interface PartyUIHost {
 	print(text: string): Promise<void>;
 	readLine(): Promise<string | null>;
 	setActions(actions: string[]): void;
+	/** Copy text to clipboard; false if unavailable. */
+	copyText?(text: string): Promise<boolean>;
 	saves(): string[];
 	/** Load a saved character as the host's character. */
 	loadCharacter(name: string): Promise<boolean>;
@@ -28,10 +32,15 @@ export interface PartyUIHost {
 	townName(): string;
 	/** Hand the live host session to the engine. */
 	onHostSession(session: HostPartySession, stopTransport: () => void): void;
-	/** Queue a guest command as party input for the engine. */
-	queueGuestCommand(command: string): void;
-	/** Ask the engine to run a vote, then queue the command if passed. */
-	queueGuestMajorCommand(guestName: string, command: string): void;
+	/** Route a guest command into the party world (0.9.0). */
+	queueGuestCommand(guestId: string, guestName: string,
+		command: string, major: boolean): void;
+	onGuestJoined(guestId: string, character: GuestCharacter): void;
+	onGuestLeft(guestId: string): void;
+	/** Guest side: render the party map panel. */
+	setMap?(map: unknown): void;
+	/** Guest side: write a returned character save home. */
+	writebackCharacter?(characterJson: string): boolean;
 }
 
 function partyCodeFromUrl(): string | null {
@@ -74,11 +83,12 @@ export async function hostPartyFlow(ui: PartyUIHost): Promise<boolean> {
 		return false;
 	}
 	await ui.print("=== Host a party (experimental) ===");
-	await ui.print("Friends join YOUR world with their characters. Your "
-		+ "browser runs the world and rolls the dice. In a party, dropping "
-		+ "to 0 HP downs you instead of killing you, and major actions "
-		+ "(moving the town, attacking someone, entering the dungeon) "
-		+ "need a party vote that only passes if you vote yes.");
+	await ui.print("Friends join YOUR world with their characters and "
+		+ "walk it independently: their own tiles, shops, and combat "
+		+ "turns, in your town. Your browser runs the world and rolls "
+		+ "the dice. Dropping to 0 HP downs you instead of killing you, "
+		+ "major actions need a party vote that only passes if you vote "
+		+ "yes, and guests take their changes home with them.");
 	const name = await pickCharacter(ui, "Which character hosts?");
 	if (name === null) return false;
 	if (!await ui.loadCharacter(name)) {
@@ -90,11 +100,12 @@ export async function hostPartyFlow(ui: PartyUIHost): Promise<boolean> {
 
 	const session = new HostPartySession(hostCharacter, ui.townName(), {
 		print: (text) => { void ui.print(text); },
-		onGuestCommand: (guestName, command, major) => {
-			if (major) ui.queueGuestMajorCommand(guestName, command);
-			else ui.queueGuestCommand(command);
+		onGuestCommand: (guestName, command, major, guestId) => {
+			ui.queueGuestCommand(guestId ?? "", guestName, command, major);
 			return true;
 		},
+		onGuestJoined: (guestId, character) => ui.onGuestJoined(guestId, character),
+		onGuestLeft: (guestId) => ui.onGuestLeft(guestId),
 	});
 
 	const transport = new HostTransport();
@@ -106,7 +117,8 @@ export async function hostPartyFlow(ui: PartyUIHost): Promise<boolean> {
 		await ui.print("Party open! Invite code: " + formatRoomCode(code));
 		try {
 			await ui.print("Invite link: "
-				+ inviteLink(window.location.origin + window.location.pathname, code));
+				+ inviteLink(isStandalone() ? "https://rohzek.com/rpg/"
+					: window.location.origin + window.location.pathname, code));
 		} catch { /* non-browser front end */ }
 		await ui.print("Friends pick 'join party' on the title screen and "
 			+ "enter the code. The room stays open while you play; guests "
@@ -132,8 +144,15 @@ async function manualHostFlow(ui: PartyUIHost,
 		await ui.print(invite);
 		await ui.print("Paste their reply code here, or type 'done' to head "
 			+ "into town with whoever has joined.");
-		ui.setActions(["done"]);
-		const reply = await ui.readLine();
+		let reply: string | null;
+		while (true) {
+			ui.setActions(["copy invite code", "done"]);
+			reply = await ui.readLine();
+			if (reply?.trim().toLowerCase() !== "copy invite code") break;
+			await ui.print(await ui.copyText?.(invite)
+				? "Invite code copied."
+				: "Copy failed -- select the code above manually.");
+		}
 		if (reply === null || reply.trim().toLowerCase() === "done") {
 			return true;
 		}
@@ -164,9 +183,10 @@ export async function joinPartyFlow(ui: PartyUIHost): Promise<boolean> {
 		return false;
 	}
 	await ui.print("=== Join a party (experimental) ===");
-	await ui.print("You visit the host's world with your character. The "
-		+ "host's browser runs everything; what you type here goes to "
-		+ "the party. Your own save is not changed by visiting.");
+	await ui.print("You visit the host's world with your character and "
+		+ "walk it yourself: your own tiles, shops, and combat turns. "
+		+ "The host's browser runs everything, and what happens to your "
+		+ "character there (loot, wounds, purchases) is saved home.");
 	const name = await pickCharacter(ui, "Which character travels?");
 	if (name === null) return false;
 	const character = await ui.guestCharacter(name);
@@ -188,7 +208,26 @@ export async function joinPartyFlow(ui: PartyUIHost): Promise<boolean> {
 	const text = entered.trim() === "" && fromUrl !== null ? fromUrl : entered.trim();
 
 	let session: GuestPartySession;
-	const hooks = { print: (line: string) => { void ui.print(line); } };
+	const hooks = {
+		print: (line: string) => { void ui.print(line); },
+		onView: (view: import("./Protocol.js").PlayerView) => {
+			void ui.print("\n=== " + view.title + " ===");
+			void ui.print(view.description);
+			if (view.exits.length > 0) {
+				void ui.print("Exits: " + view.exits.map(e =>
+					e.direction + " to " + e.to).join(", ") + ".");
+			}
+			ui.setMap?.(view.map);
+			ui.setActions(view.actions);
+		},
+		onWriteback: (characterJson: string, _note: string) => {
+			const ok = ui.writebackCharacter?.(characterJson) ?? false;
+			if (!ok) void ui.print("[Party] Could not save your character home!");
+		},
+		onYourTurn: (_prompt: string, options: string[]) => {
+			ui.setActions(options);
+		},
+	};
 	if (text.startsWith("RPGPARTY1.")) {
 		const peer = new ManualGuestPeer();
 		try {
@@ -196,6 +235,14 @@ export async function joinPartyFlow(ui: PartyUIHost): Promise<boolean> {
 			session = new GuestPartySession(channel, hooks);
 			await ui.print("Send this reply code back to the host:");
 			await ui.print(code);
+			while (true) {
+				ui.setActions(["copy reply code", "continue"]);
+				const choice = await ui.readLine();
+				if (choice?.trim().toLowerCase() !== "copy reply code") break;
+				await ui.print(await ui.copyText?.(code)
+					? "Reply code copied."
+					: "Copy failed -- select the code above manually.");
+			}
 			await ui.print("Connecting... (the host pastes your reply, then "
 				+ "the party opens)");
 		} catch (error) {
@@ -222,10 +269,11 @@ export async function joinPartyFlow(ui: PartyUIHost): Promise<boolean> {
 	// Hello may need the channel open; WebRTC queues sends until
 	// then in practice, but retry briefly to be safe.
 	session.hello(character);
-	await ui.print("In the party. Type commands for the party ('look', "
-		+ "'walk north', 'talk'), 'say ...' to chat, 'vote yes/no' when "
-		+ "asked, 'party' for the list, 'leave' to go home.");
-	ui.setActions(["look", "party", "vote yes", "vote no", "leave"]);
+	await ui.print("In the party. Walk with 'north'/'south'/'east'/"
+		+ "'west', 'look', 'shop', 'buy <item>', 'talk', 'party', "
+		+ "'where', 'help' for everything, 'say ...' to chat, "
+		+ "'vote yes/no' when asked, 'leave' to go home.");
+	ui.setActions(["look", "north", "south", "east", "west", "party", "help"]);
 	while (true) {
 		const line = await ui.readLine();
 		if (line === null) { session.leave(); return false; }
@@ -233,7 +281,7 @@ export async function joinPartyFlow(ui: PartyUIHost): Promise<boolean> {
 		const lower = choice.toLowerCase();
 		if (lower === "leave" || lower === "quit") {
 			session.leave();
-			await ui.print("You head home. Your save is exactly as you left it.");
+			await ui.print("You head home, changes and all.");
 			return false;
 		}
 		if (lower === "party") {

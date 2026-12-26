@@ -18,9 +18,11 @@
  *     -> { Messages: [{ Seq, From, Kind, Payload }], Next }
  *   POST /api/v1/rpg-party/rooms/{code}/close { Token }
  *
- * Any failure (standalone build, backend without the endpoints,
- * offline) surfaces as a thrown Error so the UI can offer the
- * manual copy-paste invite code instead.
+ * Web uses same-origin /api. Standalone (Tauri) has no site
+ * origin, so it bounces signaling through https://rohzek.com/api
+ * (backend CORS allows the Tauri origins on these endpoints only).
+ * Any failure (backend without the endpoints, offline) surfaces
+ * as a thrown Error so the UI can offer manual invite codes.
  */
 
 export interface SignalMessage {
@@ -44,14 +46,23 @@ export interface JoinedRoom {
 
 type FetchFn = typeof fetch;
 
+import { isStandalone } from "../util/Standalone.js";
+
+export const STANDALONE_SIGNALING_API = "https://rohzek.com/api";
+
+/** Same-origin on web; rohzek.com bounce in standalone. */
+export function defaultSignalingApiBase(standalone = isStandalone()): string {
+	return standalone ? STANDALONE_SIGNALING_API : "/api";
+}
+
 export class SignalingClient {
 	private readonly fetchFn: FetchFn;
 	private readonly apiBase: string;
 
-	constructor(deps?: { fetchFn?: FetchFn; apiBase?: string }) {
+	constructor(deps?: { fetchFn?: FetchFn; apiBase?: string; standalone?: boolean }) {
 		this.fetchFn = deps?.fetchFn
 			?? ((...args: Parameters<FetchFn>) => fetch(...args));
-		this.apiBase = (deps?.apiBase ?? "/api").replace(/\/$/, "");
+		this.apiBase = (deps?.apiBase ?? defaultSignalingApiBase(deps?.standalone)).replace(/\/$/, "");
 	}
 
 	private async request(method: string, path: string, body?: unknown): Promise<any> {
