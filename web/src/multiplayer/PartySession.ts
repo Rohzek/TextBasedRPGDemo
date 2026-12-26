@@ -16,20 +16,34 @@
 import { Party } from "./Party.js";
 import type { PartySnapshot } from "./Party.js";
 import { PROTOCOL_VERSION, isMajorAction, parsePartyMessage } from "./Protocol.js";
-import type { GuestCharacter, PartyMessage } from "./Protocol.js";
+import type {
+	GuestCharacter, PartyMessage, PartyPosition, PlayerView,
+} from "./Protocol.js";
 import type { PeerChannel } from "./Transport.js";
 
 export interface HostHooks {
 	/** Print a line on the host screen. */
 	print(text: string): void;
 	/**
-	 * A guest wants the party to do something. The engine runs it
-	 * (queuing it as party input) or starts a vote first when
-	 * `major` is true. Return false to refuse outright.
+	 * A guest wants to do something. The engine runs it (for that
+	 * guest, under independent movement) or starts a vote first
+	 * when `major` is true. Return false to refuse outright.
+	 * `guestId` is the session id ("guest-1", ...) for replying
+	 * with sendView/sendPrivate/etc.; older implementers that
+	 * declare only the first three parameters still satisfy this.
 	 */
-	onGuestCommand(guestName: string, command: string, major: boolean): boolean;
+	onGuestCommand(guestName: string, command: string, major: boolean,
+		guestId: string): boolean;
 	/** A guest voted; the engine may be awaiting the outcome. */
 	onVote?(guestName: string, yes: boolean): void;
+	/**
+	 * A guest finished joining (welcome already sent, so sendView
+	 * from here arrives after it). `character` is the validated
+	 * snapshot, including characterJson when the guest sent one.
+	 */
+	onGuestJoined?(guestId: string, character: GuestCharacter): void;
+	/** A guest left or disconnected (called once per guest). */
+	onGuestLeft?(guestId: string): void;
 }
 
 export class HostPartySession {
@@ -40,6 +54,11 @@ export class HostPartySession {
 	private guestSeq = 0;
 	/** Approved major commands waiting to be recognised by the engine. */
 	private approvedMajor = new Set<string>();
+	/** Guests the engine is awaiting a combat command from. */
+	private readonly pendingActions = new Map<string, {
+		resolve: (command: string) => void;
+		timer: ReturnType<typeof setTimeout>;
+	}>();
 
 	constructor(hostCharacter: GuestCharacter, townName: string, hooks: HostHooks) {
 		this.party = new Party({
@@ -96,6 +115,7 @@ export class HostPartySession {
 					+ message.character.className + ") has joined the party in "
 					+ this.townName + ".");
 				this.broadcastParty();
+				this.hooks.onGuestJoined?.(guestId, message.character);
 				return;
 			}
 			this.handleGuestMessage(guestId, message);
@@ -103,10 +123,14 @@ export class HostPartySession {
 		channel.onClose = () => {
 			const member = this.party.member(guestId);
 			this.channels.delete(guestId);
+			// Only a still-connected member is a fresh departure; a
+			// guest who already sent "leave" was reported then.
 			if (member !== null && member.connected) {
 				this.party.setConnected(guestId, false);
+				this.settlePendingAction(guestId, "attack");
 				this.broadcastLog("Party", member.name + " disconnected.");
 				this.broadcastParty();
+				this.hooks.onGuestLeft?.(guestId);
 			}
 		};
 	}
@@ -119,10 +143,14 @@ export class HostPartySession {
 				this.broadcastLog(member.name, message.text);
 				break;
 			case "command": {
+				// A guest the engine is awaiting a combat action from
+				// answers with a plain command; consume it here instead
+				// of routing it as a fresh party command.
+				if (this.settlePendingAction(guestId, message.text)) break;
 				const major = isMajorAction(message.text);
 				this.broadcastLog(member.name, "> " + message.text
 					+ (major ? "  (major action -- needs a party vote)" : ""));
-				if (!this.hooks.onGuestCommand(member.name, message.text, major)) {
+				if (!this.hooks.onGuestCommand(member.name, message.text, major, guestId)) {
 					this.broadcastLog("Party", "The host declined that command.");
 				}
 				break;
@@ -136,13 +164,17 @@ export class HostPartySession {
 				this.broadcastParty();
 				break;
 			}
-			case "leave":
+			case "leave": {
+				const wasConnected = member.connected;
 				this.party.setConnected(guestId, false);
+				this.settlePendingAction(guestId, "attack");
 				this.broadcastLog("Party", member.name + " left the party.");
 				this.channels.get(guestId)?.close();
 				this.channels.delete(guestId);
 				this.broadcastParty();
+				if (wasConnected) this.hooks.onGuestLeft?.(guestId);
 				break;
+			}
 			default:
 				break;
 		}
@@ -178,6 +210,76 @@ export class HostPartySession {
 
 	broadcastState(summary: string): void {
 		this.broadcast({ type: "state", summary });
+	}
+
+	// --------------------------------------------------------------
+	// Per-guest sends + combat prompts (protocol v2)
+	// --------------------------------------------------------------
+
+	/** Send to one guest; false when that guest is not connected. */
+	private sendToGuest(guestId: string, message: PartyMessage): boolean {
+		const channel = this.channels.get(guestId);
+		if (channel === undefined) return false;
+		this.send(channel, message);
+		return true;
+	}
+
+	/** Text for one guest only (their private narration/results). */
+	sendPrivate(guestId: string, text: string): boolean {
+		return this.sendToGuest(guestId, { type: "private", text });
+	}
+
+	/** One guest's view of where they stand; also records position. */
+	sendView(guestId: string, view: PlayerView): boolean {
+		this.party.setPosition(guestId, view.zone, view.tileId);
+		return this.sendToGuest(guestId, { type: "view", view });
+	}
+
+	/** Return a guest's updated character save for local writeback. */
+	sendWriteback(guestId: string, characterJson: string, note: string): boolean {
+		return this.sendToGuest(guestId, { type: "writeback", characterJson, note });
+	}
+
+	/** Tell every guest where everyone stands; also records positions. */
+	broadcastPositions(positions: PartyPosition[]): void {
+		for (const position of positions) {
+			this.party.setPosition(position.id, position.zone, position.tileId);
+		}
+		this.broadcast({ type: "party-positions", positions });
+	}
+
+	/**
+	 * Prompt one guest for their combat action and await their next
+	 * command (consumed by the session, not routed to
+	 * onGuestCommand). Resolves "attack" on timeout, if the guest
+	 * is not connected, or if they leave/disconnect while awaited,
+	 * so combat never hangs on a silent guest.
+	 */
+	requestGuestAction(guestId: string, prompt: string, options: string[],
+			timeoutMs = 90_000): Promise<string> {
+		if (!this.channels.has(guestId)) return Promise.resolve("attack");
+		// A second prompt supersedes a still-pending one.
+		this.settlePendingAction(guestId, "attack");
+		return new Promise<string>((resolve) => {
+			const timer = setTimeout(() => {
+				this.pendingActions.delete(guestId);
+				resolve("attack");
+			}, timeoutMs);
+			// Do not keep a Node process alive just for this wait.
+			(timer as { unref?: () => void }).unref?.();
+			this.pendingActions.set(guestId, { resolve, timer });
+			this.sendToGuest(guestId, { type: "your-turn", prompt, options });
+		});
+	}
+
+	/** Resolve a pending combat prompt; true when one was pending. */
+	private settlePendingAction(guestId: string, command: string): boolean {
+		const pending = this.pendingActions.get(guestId);
+		if (pending === undefined) return false;
+		this.pendingActions.delete(guestId);
+		clearTimeout(pending.timer);
+		pending.resolve(command);
+		return true;
 	}
 
 	/**
@@ -243,6 +345,9 @@ export class HostPartySession {
 	}
 
 	close(): void {
+		for (const guestId of [...this.pendingActions.keys()]) {
+			this.settlePendingAction(guestId, "attack");
+		}
 		for (const channel of this.channels.values()) channel.close();
 		this.channels.clear();
 	}
@@ -253,6 +358,18 @@ export class HostPartySession {
 export interface GuestHooks {
 	print(text: string): void;
 	onParty?(party: PartySnapshot): void;
+	/**
+	 * This guest's own view arrived (protocol v2). When provided,
+	 * the hook renders it; otherwise the session prints a plain
+	 * title/description/exits/present block.
+	 */
+	onView?(view: PlayerView): void;
+	/** Updated character save to write back locally, with a note. */
+	onWriteback?(characterJson: string, note: string): void;
+	/** Combat prompt; answer with command(...) as usual. */
+	onYourTurn?(prompt: string, options: string[]): void;
+	/** Where everyone in the party is standing. */
+	onPositions?(positions: PartyPosition[]): void;
 }
 
 export class GuestPartySession {
@@ -261,6 +378,10 @@ export class GuestPartySession {
 	guestId = "";
 	townName = "";
 	party: PartySnapshot | null = null;
+	/** Most recent view the host sent this guest (protocol v2). */
+	lastView: PlayerView | null = null;
+	/** Most recent party positions the host broadcast. */
+	positions: PartyPosition[] = [];
 
 	constructor(channel: PeerChannel, hooks: GuestHooks) {
 		this.channel = channel;
@@ -302,6 +423,32 @@ export class GuestPartySession {
 					this.hooks.print("[Party] Vote on '" + message.action + "': "
 						+ (message.passed ? "PASSED" : "FAILED") + ". " + message.reason);
 					break;
+				case "view":
+					this.lastView = message.view;
+					if (this.hooks.onView !== undefined) {
+						this.hooks.onView(message.view);
+					} else {
+						this.printView(message.view);
+					}
+					break;
+				case "private":
+					this.hooks.print(message.text);
+					break;
+				case "your-turn":
+					this.hooks.print(message.prompt
+						+ (message.options.length > 0
+							? "\nOptions: " + message.options.join(", ")
+							: ""));
+					this.hooks.onYourTurn?.(message.prompt, message.options);
+					break;
+				case "writeback":
+					this.hooks.onWriteback?.(message.characterJson, message.note);
+					if (message.note !== "") this.hooks.print(message.note);
+					break;
+				case "party-positions":
+					this.positions = message.positions;
+					this.hooks.onPositions?.(message.positions);
+					break;
 				default:
 					break;
 			}
@@ -309,6 +456,23 @@ export class GuestPartySession {
 		channel.onClose = () => {
 			this.hooks.print("[Party] Connection to the host closed.");
 		};
+	}
+
+	/** Plain-text fallback rendering when no onView hook is set. */
+	private printView(view: PlayerView): void {
+		const lines: string[] = [];
+		if (view.title !== "") lines.push(view.title);
+		if (view.description !== "") lines.push(view.description);
+		if (view.exits.length > 0) {
+			lines.push("Exits: " + view.exits
+				.map(exit => exit.direction + " (to " + exit.to + ")")
+				.join(", "));
+		}
+		if (view.present.length > 0) {
+			lines.push("Present: " + view.present.join(", "));
+		}
+		lines.push("HP " + view.hp + "/" + view.maxHp);
+		this.hooks.print(lines.join("\n"));
 	}
 
 	hello(character: GuestCharacter): void {
