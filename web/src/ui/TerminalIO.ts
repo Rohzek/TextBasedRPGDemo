@@ -225,6 +225,8 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 
 	/** Serializes prints so lines never interleave mid-typewriter. */
 	private printChain: Promise<void> = Promise.resolve();
+	/** Bumped by clearScreen; queued prints from before it are dropped. */
+	private printGeneration = 0;
 	/** Set by tapping the terminal: finish the current line at once. */
 	private skipCurrentLine = false;
 	/** Last line printed; used to spot "Press Enter..." pauses. */
@@ -810,6 +812,11 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	}
 
 	clearScreen(): void {
+		// Drop the typewriter backlog too: lines queued before the
+		// clear belong to the old scene and must not keep printing
+		// into the new one (guest views arrived minutes behind a
+		// mirrored-transcript backlog before this).
+		this.printGeneration++;
 		this.terminal.textContent = "";
 		this.lastPrinted = "";
 		this.recentLines = [];
@@ -844,8 +851,11 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		style: Style,
 		delayMs: number,
 	): Promise<void> {
+		const generation = this.printGeneration;
 		const task = this.printChain.then(() =>
-			this.renderLine(message, style, delayMs),
+			generation === this.printGeneration
+				? this.renderLine(message, style, delayMs)
+				: undefined,
 		);
 		// Keep the chain alive even if one render somehow fails.
 		this.printChain = task.catch(() => undefined);
@@ -2158,7 +2168,13 @@ function buildMapGrid(state: MapState): HTMLElement {
 
 	const byCoord = new Map<string, MapCell>();
 	for (const cell of state.cells) {
-		byCoord.set(`${cell.x},${cell.y}`, cell);
+		const key = `${cell.x},${cell.y}`;
+		const existing = byCoord.get(key);
+		// A party marker sharing the player's tile must not bury
+		// the current cell (its highlight/exits); markers merge
+		// into labels host-side, this is the belt to that brace.
+		if (existing?.current === true && cell.current !== true) continue;
+		byCoord.set(key, cell);
 	}
 	const xs = state.cells.map((cell) => cell.x);
 	const ys = state.cells.map((cell) => cell.y);
