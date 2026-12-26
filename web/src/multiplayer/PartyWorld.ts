@@ -206,6 +206,13 @@ export class PartyWorld {
 			place: this.placeName(pos),
 		}));
 		this.session.broadcastPositions(positions);
+		// Markers move on guest maps even when the guest is
+		// standing still (host walked away): push each guest a
+		// fresh map panel, no screen text, no scene clear.
+		for (const guestId of this.guestCharacters.keys()) {
+			const map = this.mapFor(guestId);
+			if (map !== null) this.session.sendMap(guestId, map);
+		}
 	}
 
 	/** Host moved (town tile or dungeon room): followers come along. */
@@ -352,24 +359,41 @@ export class PartyWorld {
 				kind: "dungeon", exits: room.exits.map(e => e.direction),
 			}));
 			return { kind: "dungeon", title: "Dungeon floor "
-				+ (pos.floor ?? 1), cells: this.withMarkers(cells, pos) };
+				+ (pos.floor ?? 1),
+				cells: this.withMarkers(cells, pos, guestId) };
 		}
 		const map = MapView.town(this.town.name, character.visitedTiles,
 			pos.tileId);
-		return { ...map, cells: this.withMarkers(map.cells, pos) };
+		return { ...map, cells: this.withMarkers(map.cells, pos, guestId) };
 	}
 
 	private withMarkers<T extends { x: number; y: number; label?: string;
 			icon?: string; current?: boolean; kind?: string }>(
-			cells: T[], viewerPos: PartyPosition): T[] {
-		const out = [...cells];
+			cells: T[], viewerPos: PartyPosition,
+			viewerId?: string): T[] {
+		const out = cells.map(cell => ({ ...cell }));
 		for (const [id, pos] of this.positions) {
 			if (pos.zone !== viewerPos.zone) continue;
+			// The viewer's own cell already says "you are here";
+			// a marker for themselves only buried it.
+			if (id === viewerId) continue;
 			const member = this.session.party.member(id);
 			if (!member) continue;
 			const tile = pos.zone === "town" ? TownMap.byId(pos.tileId) : null;
 			const x = tile ? tile.x : Number(pos.tileId) % 10;
 			const y = tile ? tile.y : Math.floor(Number(pos.tileId) / 10);
+			const existing = out.find(cell => cell.x === x && cell.y === y);
+			if (existing) {
+				// Same tile as a discovered place (often the
+				// viewer's own): merge into its label instead of
+				// stacking a second cell on the coordinate, which
+				// overwrote the current-tile highlight/exits in
+				// the guest map grid.
+				const note = member.name + " is here";
+				existing.label = existing.label
+					? existing.label + " -- " + note : note;
+				continue;
+			}
 			out.push({
 				x, y,
 				label: member.name + " (" + this.placeName(pos) + ")",
@@ -504,6 +528,14 @@ export class PartyWorld {
 				+ ", HP " + character.health.current + "/"
 				+ character.health.max + ", AC " + character.recalculateAC()
 				+ ", XP " + character.experience + ".");
+			return true;
+		}
+		if (command === "say" || command.startsWith("say ")) {
+			// Chat normally never reaches the host engine (the
+			// guest client sends it as chat); a bare 'say' from
+			// the action button explains itself instead of
+			// reading as an unknown command.
+			reply("Chat is 'say <message>' -- for example 'say hi'.");
 			return true;
 		}
 		if (command === "help" || command === "?") {
