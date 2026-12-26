@@ -61,6 +61,7 @@ import { Storage } from "../util/savegame/SaveStorage.js";
 import { hostPartyFlow, joinPartyFlow } from "../multiplayer/PartyUI.js";
 import type { PartyUIHost } from "../multiplayer/PartyUI.js";
 import type { HostPartySession } from "../multiplayer/PartySession.js";
+import { PartyWorld } from "../multiplayer/PartyWorld.js";
 import { isMajorAction } from "../multiplayer/Protocol.js";
 import type { GuestCharacter } from "../multiplayer/Protocol.js";
 import type { SaveStorage } from "../util/savegame/SaveStorage.js";
@@ -108,6 +109,7 @@ export class Game {
 	private greetedCharacter: string = "";
 	/** Multiplayer prototype (0.8.0): live host session, if hosting. */
 	private partySession: HostPartySession | null = null;
+	private partyWorld: PartyWorld | null = null;
 	private stopPartyTransport: (() => void) | null = null;
 	/** Guest commands queued as party input for the host engine. */
 	private injectedInputs: string[] = [];
@@ -386,10 +388,22 @@ export class Game {
 
 	private emitTownMap(): void {
 		this.emitTimeOfDay(true);
-		this.io.setMap?.(Settings.showMap
-			? MapView.town(this.town().name, this.character.visitedTiles,
-				this.character.townTile)
-			: null);
+		this.partyWorld?.syncHostPosition(
+			{ zone: "town", tileId: this.character.townTile });
+		const map = MapView.town(this.town().name, this.character.visitedTiles,
+			this.character.townTile);
+		if (this.partyWorld !== null) {
+			for (const [id, pos] of this.partyWorld.positions) {
+				if (id === "host" || pos.zone !== "town") continue;
+				const member = this.partySession?.party.member(id);
+				const tile = TownMap.byId(pos.tileId);
+				map.cells.push({ x: tile.x, y: tile.y,
+					label: (member?.name ?? id) + " (" + tile.name + ")",
+					icon: (member?.name ?? "?").charAt(0).toUpperCase(),
+					current: false, kind: "party", exits: [] });
+			}
+		}
+		this.io.setMap?.(Settings.showMap ? map : null);
 		this.io.setCharacterSnapshot?.(this.characterSnapshot());
 	}
 
@@ -427,6 +441,7 @@ export class Game {
 			hp: snap.hp.current,
 			maxHp: snap.hp.max,
 			armorClass: snap.armorClass,
+			characterJson: Save.toJson(character),
 		};
 	}
 
@@ -451,6 +466,19 @@ export class Game {
 			onHostSession: (session, stopTransport) => {
 				this.partySession = session;
 				this.stopPartyTransport = stopTransport;
+				this.partyWorld = new PartyWorld(this.town(), session, {
+					hostCharacter: () => this.character,
+					hostTileId: () => this.character.townTile,
+					queueHostCommand: (command) => {
+						this.injectedInputs.push(command);
+					},
+					persistHost: () => {
+						void this.town().save();
+						void this.saveCharacter();
+					},
+				});
+				Combat.partyProvider = () =>
+					this.partyWorld?.combatants() ?? [];
 				// Shared transcript: mirror host output to guests.
 				Typewriter.onPrint = (message) => {
 					if (this.partyPrintDepth === 0) {
@@ -458,17 +486,35 @@ export class Game {
 					}
 				};
 			},
-			queueGuestCommand: (command) => {
-				this.injectedInputs.push(command);
+			queueGuestCommand: (guestId, _guestName, command, major) => {
+				if (this.partyWorld !== null) {
+					void this.partyWorld.handleGuestCommand(guestId, command, major);
+				} else {
+					this.injectedInputs.push(command);
+				}
 			},
-			queueGuestMajorCommand: (guestName, command) => {
-				const session = this.partySession;
-				if (session === null) return;
-				const proposer = session.party.memberByName(guestName);
-				void session.runVote(command, proposer?.id ?? "host")
-					.then(passed => {
-						if (passed) this.injectedInputs.push(command);
-					});
+			onGuestJoined: (guestId, character) => {
+				this.partyWorld?.onGuestJoined(guestId, character);
+			},
+			onGuestLeft: (guestId) => {
+				this.partyWorld?.onGuestLeft(guestId);
+			},
+			setMap: (map) => {
+				this.io.setMap?.(map as never);
+			},
+			writebackCharacter: (characterJson) => {
+				let character: Character | null = null;
+				try {
+					character = Load.fromJson(characterJson);
+				} catch {
+					return false;
+				}
+				if (character === null) return false;
+				Save.write(character);
+				if (!this.saves.includes(character.name)) {
+					this.saves.push(character.name);
+				}
+				return true;
 			},
 		};
 	}
@@ -538,6 +584,20 @@ export class Game {
 			session.consumeApproval(choice);
 		}
 		return false;
+	}
+
+	/** Dungeon party sync: room graph + host room to the party world. */
+	private wirePartyExploration(exploration: Exploration): void {
+		if (this.partyWorld === null) return;
+		exploration.onPartySync = (rooms, currentRoomId, floor) => {
+			const world = this.partyWorld;
+			if (world === null) return;
+			world.dungeonRooms = new Map(rooms.map(r => [r.roomId, r]));
+			world.dungeonFloor = floor;
+			world.hostRoomId = currentRoomId;
+			world.syncHostPosition({ zone: "dungeon",
+				tileId: String(currentRoomId), floor });
+		};
 	}
 
 	/**
@@ -1134,6 +1194,7 @@ export class Game {
 						run.currentRoomId, run.previousRoomId, run.bossDefeated, run.enteredFrom,
 						run.committed);
 				exploration.setTown(this.town());
+				this.wirePartyExploration(exploration);
 				let result: Exploration.Result = await exploration.run();
 				return await this.afterRun(result);
 			}
@@ -1164,6 +1225,13 @@ export class Game {
 
 	/** Handle a finished run. True = back to town, false = to title. */
 	private async afterRun(result: Exploration.Result): Promise<boolean> {
+		if (this.partyWorld !== null
+				&& result !== Exploration.Result.DIED) {
+			this.character.townTile = TownMap.GATE.id;
+			this.partyWorld.syncHostPosition({ zone: "town", tileId: "gate" });
+			this.partyWorld.afterCombat();
+			this.partyWorld.writebackAll("Dungeon run saved home.");
+		}
 		switch (result)
 		{
 		case Exploration.Result.LEFT:
@@ -4533,6 +4601,7 @@ export class Game {
 		}
 		const exploration = new Exploration(this.io, this.character, dungeon);
 		exploration.setTown(this.town());
+				this.wirePartyExploration(exploration);
 		let result: Exploration.Result = await exploration.run();
 		// However the run ends, the town gate is where you surface.
 		this.character.townTile = TownMap.GATE.id;
