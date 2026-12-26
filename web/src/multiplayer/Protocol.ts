@@ -82,6 +82,8 @@ export type PartyMessage =
 	// Protocol v2, host -> guest (independent movement):
 	/** This guest's own view of where they are standing. */
 	| { type: "view"; view: PlayerView }
+	/** Fresh map panel only (party markers moved); no screen text. */
+	| { type: "map"; map: unknown }
 	/** Text for this guest only (not broadcast). */
 	| { type: "private"; text: string }
 	/** Combat prompt: reply with a normal "command" message. */
@@ -262,6 +264,9 @@ export function parsePartyMessage(raw: unknown): PartyMessage | null {
 			const view = validatePlayerView(m.view);
 			return view === null ? null : { type: "view", view };
 		}
+		case "map":
+			return { type: "map",
+				map: m.map !== null && typeof m.map === "object" ? m.map : null };
 		case "private": {
 			const text = cleanLongText(m.text, 20_000);
 			return text === null ? null : { type: "private", text };

@@ -49,6 +49,7 @@ import { DynamicText } from "../util/DynamicText.js";
 import type { ClickableItem, ContextChoice, GameIO } from "../util/GameIO.js";
 import { printsActionOptions, printsCharacterHeader } from "../util/GameIO.js";
 import { Settings } from "../util/Settings.js";
+import { isStandalone } from "../util/Standalone.js";
 import { MapView } from "./MapView.js";
 import { Rng } from "../util/Rng.js";
 import { playerRoll, registerPlayerRollIo } from "../util/DiceRoll.js";
@@ -397,6 +398,16 @@ export class Game {
 				if (id === "host" || pos.zone !== "town") continue;
 				const member = this.partySession?.party.member(id);
 				const tile = TownMap.byId(pos.tileId);
+				const existing = map.cells.find(
+					cell => cell.x === tile.x && cell.y === tile.y);
+				if (existing) {
+					// Merge into the tile's label; a stacked marker
+					// cell buried the current-tile highlight.
+					const note = (member?.name ?? id) + " is here";
+					existing.label = existing.label
+						? existing.label + " -- " + note : note;
+					continue;
+				}
 				map.cells.push({ x: tile.x, y: tile.y,
 					label: (member?.name ?? id) + " (" + tile.name + ")",
 					icon: (member?.name ?? "?").charAt(0).toUpperCase(),
@@ -447,11 +458,12 @@ export class Game {
 
 	private partyUIHost(): PartyUIHost {
 		return {
-			print: async (text) => {
+			print: async (text, style) => {
 				this.partyPrintDepth++;
-				try { await Typewriter.Type(text, Style.NPC); }
+				try { await Typewriter.Type(text, style ?? Style.NPC); }
 				finally { this.partyPrintDepth--; }
 			},
+			clearScreen: () => { this.io.clearScreen(); },
 			readLine: () => this.io.readLine(),
 			setActions: (actions) => this.setActions(actions),
 			copyText: async (text) => {
@@ -485,9 +497,15 @@ export class Game {
 				});
 				Combat.partyProvider = () =>
 					this.partyWorld?.combatants() ?? [];
-				// Shared transcript: mirror host output to guests.
+				// Shared narration only while a party fight runs:
+				// guests standing in the fight hear it. Mirroring
+				// every host line flooded guests with the host's
+				// tile descriptions under their own view, all
+				// queued at typewriter speed (2026-12-26). Town
+				// events reach guests via broadcastLog instead.
 				Typewriter.onPrint = (message) => {
-					if (this.partyPrintDepth === 0) {
+					if (this.partyPrintDepth === 0
+							&& Combat.partyNarrationActive) {
 						session.broadcastTranscript(message);
 					}
 				};
@@ -717,6 +735,23 @@ export class Game {
 			void prepareNarrator();
 		}
 	}
+	/**
+	 * Title menu actions. Standalone has no quit: quitting there
+	 * landed on a dead screen (no site home to return to, app
+	 * still open), so the window's close button is the exit and
+	 * the menu does not offer a button that does nothing.
+	 */
+	private titleActions(): string[] {
+		const actions = ["new", "load", "host party", "join party",
+			"manage saves", "settings"];
+		if (!isStandalone()) actions.push("quit");
+		return actions;
+	}
+
+	private titleOptionsText(): string {
+		return "[" + this.titleActions().join(" / ") + "]";
+	}
+
 	private async titleScreen(): Promise<boolean> {
 		this.clearPanels();
 		this.io.clearScreen();
@@ -727,11 +762,11 @@ export class Game {
 		{
 			await Typewriter.Type("Saved characters: " + this.saveNames());
 		}
-		await this.printActionOptions("[new / load / host party / join party / manage saves / settings / quit]");
+		await this.printActionOptions(this.titleOptionsText());
 		while (true)
 		{
 			this.clearPanels();
-			const titleActions = ["new", "load", "host party", "join party", "manage saves", "settings", "quit"];
+			const titleActions = this.titleActions();
 			if (this.town().needsFeatureUpdate()) titleActions.splice(2, 0, "update town features");
 			this.setActions(titleActions);
 			let input: string | null = await this.readLine();
@@ -742,6 +777,12 @@ export class Game {
 			let choice: string = input.trim().toLowerCase();
 			if (choice === "quit" || choice === "exit" || choice === "q")
 			{
+				if (isStandalone())
+				{
+					await Typewriter.Type("Close the window to exit the game.",
+						Style.COMMAND);
+					continue;
+				}
 				return false;
 			}
 			if (choice === "update town features" && this.town().needsFeatureUpdate())
@@ -777,8 +818,8 @@ export class Game {
 				{
 					await Typewriter.Type("Saved characters: " + this.saveNames());
 				}
-				await this.printActionOptions("[new / load / host party / join party / manage saves / settings / quit]");
-		this.setActions(["new", "load", "host party", "join party", "manage saves", "settings", "quit"]);
+				await this.printActionOptions(this.titleOptionsText());
+		this.setActions(this.titleActions());
 				continue;
 			}
 			if (choice === "manage saves" || choice === "manage"
@@ -795,8 +836,8 @@ export class Game {
 				{
 					await Typewriter.Type("Saved characters: " + this.saveNames());
 				}
-				await this.printActionOptions("[new / load / host party / join party / manage saves / settings / quit]");
-		this.setActions(["new", "load", "host party", "join party", "manage saves", "settings", "quit"]);
+				await this.printActionOptions(this.titleOptionsText());
+		this.setActions(this.titleActions());
 				continue;
 			}
 			if (choice === "host party" || choice === "host")
@@ -839,7 +880,7 @@ export class Game {
 					await this.narratorGate();
 					return true;
 				}
-				await Typewriter.Type("No save by that name. [new / load / host party / join party / manage saves / settings / quit]");
+				await Typewriter.Type("No save by that name. " + this.titleOptionsText());
 				continue;
 			}
 			if (await this.loadByName(input.trim()))
@@ -849,7 +890,7 @@ export class Game {
 			}
 			await Typewriter.Type("Type 'new' to create a character, 'load' to load one, "
 					+ "'host party' / 'join party' for multiplayer (experimental), "
-					+ "'manage saves' to delete saves, 'settings', or 'quit'.");
+					+ "'manage saves' to delete saves" + (isStandalone() ? ", or 'settings'." : ", 'settings', or 'quit'."));
 		}
 	}
 

@@ -49,7 +49,7 @@ async fn open_file_dialog(app: tauri::AppHandle) -> Option<String> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             narrator_prepare,
@@ -57,6 +57,18 @@ fn main() {
             save_file_dialog,
             open_file_dialog
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Text Based RPG");
+        .on_window_event(|_window, event| {
+            // Closing the window is the standalone exit (the main
+            // menu offers no quit): take llama-server with us.
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                narrator_native::shutdown();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Text Based RPG");
+    app.run(|_app, event| {
+        if let tauri::RunEvent::Exit = event {
+            narrator_native::shutdown();
+        }
+    });
 }
