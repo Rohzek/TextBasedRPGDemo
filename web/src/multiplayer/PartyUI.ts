@@ -1,0 +1,262 @@
+/**
+ * Title-screen party flows (0.8.0-alpha): "host party" and
+ * "join party". Kept out of Game.ts; the engine supplies character
+ * loading/snapshots and the guest-command queue through PartyUIHost.
+ *
+ * Hosting tries the rohzek.com signaling backend first (short room
+ * code + invite link). If that is unreachable -- standalone build,
+ * backend not deployed yet, offline -- it falls back to manual
+ * copy-paste invite codes, and says so plainly.
+ */
+
+import { GuestPartySession, HostPartySession } from "./PartySession.js";
+import { formatRoomCode, inviteLink, normalizeRoomCode } from "./Protocol.js";
+import type { GuestCharacter } from "./Protocol.js";
+import { GuestTransport, HostTransport, ManualGuestPeer, ManualHostPeer, webRtcAvailable } from "./Transport.js";
+
+export interface PartyUIHost {
+	print(text: string): Promise<void>;
+	readLine(): Promise<string | null>;
+	setActions(actions: string[]): void;
+	saves(): string[];
+	/** Load a saved character as the host's character. */
+	loadCharacter(name: string): Promise<boolean>;
+	/** Snapshot of the loaded host character. */
+	hostCharacter(): GuestCharacter | null;
+	/** Snapshot of a saved character to bring as a guest (not loaded). */
+	guestCharacter(name: string): Promise<GuestCharacter | null>;
+	townName(): string;
+	/** Hand the live host session to the engine. */
+	onHostSession(session: HostPartySession, stopTransport: () => void): void;
+	/** Queue a guest command as party input for the engine. */
+	queueGuestCommand(command: string): void;
+	/** Ask the engine to run a vote, then queue the command if passed. */
+	queueGuestMajorCommand(guestName: string, command: string): void;
+}
+
+function partyCodeFromUrl(): string | null {
+	try {
+		const params = new URLSearchParams(window.location.search);
+		const raw = params.get("party");
+		return raw === null ? null : normalizeRoomCode(raw);
+	} catch {
+		return null;
+	}
+}
+
+async function pickCharacter(ui: PartyUIHost, prompt: string): Promise<string | null> {
+	const saves = ui.saves();
+	if (saves.length === 0) {
+		await ui.print("No saved characters yet. Create one first ('new'), "
+			+ "then host or join a party with them.");
+		return null;
+	}
+	await ui.print(prompt + " " + saves.join(", "));
+	ui.setActions([...saves, "cancel"]);
+	const name = await ui.readLine();
+	if (name === null || name.trim().toLowerCase() === "cancel") return null;
+	const match = saves.find(s => s.toLowerCase() === name.trim().toLowerCase());
+	if (match === undefined) {
+		await ui.print("No save by that name.");
+		return null;
+	}
+	return match;
+}
+
+/**
+ * Host flow. Returns true when a character is loaded and the party
+ * is open (engine proceeds into town); false to stay on the title.
+ */
+export async function hostPartyFlow(ui: PartyUIHost): Promise<boolean> {
+	if (!webRtcAvailable()) {
+		await ui.print("This browser has no WebRTC, so party play is not "
+			+ "available here. Solo play is unaffected.");
+		return false;
+	}
+	await ui.print("=== Host a party (experimental) ===");
+	await ui.print("Friends join YOUR world with their characters. Your "
+		+ "browser runs the world and rolls the dice. In a party, dropping "
+		+ "to 0 HP downs you instead of killing you, and major actions "
+		+ "(moving the town, attacking someone, entering the dungeon) "
+		+ "need a party vote that only passes if you vote yes.");
+	const name = await pickCharacter(ui, "Which character hosts?");
+	if (name === null) return false;
+	if (!await ui.loadCharacter(name)) {
+		await ui.print("Could not load " + name + ".");
+		return false;
+	}
+	const hostCharacter = ui.hostCharacter();
+	if (hostCharacter === null) return false;
+
+	const session = new HostPartySession(hostCharacter, ui.townName(), {
+		print: (text) => { void ui.print(text); },
+		onGuestCommand: (guestName, command, major) => {
+			if (major) ui.queueGuestMajorCommand(guestName, command);
+			else ui.queueGuestCommand(command);
+			return true;
+		},
+	});
+
+	const transport = new HostTransport();
+	transport.onGuestChannel = (_guestId, channel) => session.acceptGuest(channel);
+	transport.onError = (message) => { void ui.print("[Party] " + message); };
+	try {
+		const code = await transport.start(hostCharacter.name);
+		ui.onHostSession(session, () => transport.stop());
+		await ui.print("Party open! Invite code: " + formatRoomCode(code));
+		try {
+			await ui.print("Invite link: "
+				+ inviteLink(window.location.origin + window.location.pathname, code));
+		} catch { /* non-browser front end */ }
+		await ui.print("Friends pick 'join party' on the title screen and "
+			+ "enter the code. The room stays open while you play; guests "
+			+ "can join in town. Heading into " + ui.townName() + "...");
+		return true;
+	} catch (error) {
+		await ui.print("Signaling backend unreachable ("
+			+ (error instanceof Error ? error.message : String(error))
+			+ "). Falling back to manual invite codes.");
+		return manualHostFlow(ui, session);
+	}
+}
+
+async function manualHostFlow(ui: PartyUIHost,
+		session: HostPartySession): Promise<boolean> {
+	const peers: ManualHostPeer[] = [];
+	ui.onHostSession(session, () => { for (const p of peers) p.close(); });
+	while (true) {
+		const peer = new ManualHostPeer();
+		peers.push(peer);
+		const invite = await peer.inviteCode();
+		await ui.print("Send this invite code to ONE friend (it works once):");
+		await ui.print(invite);
+		await ui.print("Paste their reply code here, or type 'done' to head "
+			+ "into town with whoever has joined.");
+		ui.setActions(["done"]);
+		const reply = await ui.readLine();
+		if (reply === null || reply.trim().toLowerCase() === "done") {
+			return true;
+		}
+		try {
+			const channel = await peer.acceptReply(reply.trim());
+			// Manual channels may still be connecting; hello arrives
+			// once the data channel opens.
+			session.acceptGuest(channel);
+			await ui.print("Reply accepted -- connecting. Add another friend, "
+				+ "or type 'done' at the next prompt.");
+		} catch (error) {
+			await ui.print(error instanceof Error ? error.message : String(error));
+			return true;
+		}
+	}
+}
+
+/**
+ * Guest flow: connect, then a shared-transcript loop. Typed lines
+ * are party commands for the host engine, except 'say ...' (chat),
+ * 'vote yes/no', 'party' (list), and 'leave'. Always returns false
+ * (back to title) when the visit ends.
+ */
+export async function joinPartyFlow(ui: PartyUIHost): Promise<boolean> {
+	if (!webRtcAvailable()) {
+		await ui.print("This browser has no WebRTC, so party play is not "
+			+ "available here. Solo play is unaffected.");
+		return false;
+	}
+	await ui.print("=== Join a party (experimental) ===");
+	await ui.print("You visit the host's world with your character. The "
+		+ "host's browser runs everything; what you type here goes to "
+		+ "the party. Your own save is not changed by visiting.");
+	const name = await pickCharacter(ui, "Which character travels?");
+	if (name === null) return false;
+	const character = await ui.guestCharacter(name);
+	if (character === null) {
+		await ui.print("Could not read " + name + "'s save.");
+		return false;
+	}
+
+	const fromUrl = partyCodeFromUrl();
+	await ui.print(fromUrl !== null
+		? "Invite code from the link: " + formatRoomCode(fromUrl)
+			+ ". Press Enter to use it, paste a different code, or paste "
+			+ "a manual invite code."
+		: "Enter the host's invite code (like ABCD-EFGH), or paste a "
+			+ "manual invite code.");
+	ui.setActions(fromUrl !== null ? ["", "cancel"] : ["cancel"]);
+	const entered = await ui.readLine();
+	if (entered === null || entered.trim().toLowerCase() === "cancel") return false;
+	const text = entered.trim() === "" && fromUrl !== null ? fromUrl : entered.trim();
+
+	let session: GuestPartySession;
+	const hooks = { print: (line: string) => { void ui.print(line); } };
+	if (text.startsWith("RPGPARTY1.")) {
+		const peer = new ManualGuestPeer();
+		try {
+			const { code, channel } = await peer.replyCode(text);
+			session = new GuestPartySession(channel, hooks);
+			await ui.print("Send this reply code back to the host:");
+			await ui.print(code);
+			await ui.print("Connecting... (the host pastes your reply, then "
+				+ "the party opens)");
+		} catch (error) {
+			await ui.print(error instanceof Error ? error.message : String(error));
+			return false;
+		}
+	} else {
+		const code = normalizeRoomCode(text);
+		if (code === null) {
+			await ui.print("That is not a valid invite code.");
+			return false;
+		}
+		const transport = new GuestTransport();
+		try {
+			await ui.print("Joining party " + formatRoomCode(code) + "...");
+			const channel = await transport.join(code, character.name);
+			session = new GuestPartySession(channel, hooks);
+		} catch (error) {
+			await ui.print(error instanceof Error ? error.message : String(error));
+			return false;
+		}
+	}
+
+	// Hello may need the channel open; WebRTC queues sends until
+	// then in practice, but retry briefly to be safe.
+	session.hello(character);
+	await ui.print("In the party. Type commands for the party ('look', "
+		+ "'walk north', 'talk'), 'say ...' to chat, 'vote yes/no' when "
+		+ "asked, 'party' for the list, 'leave' to go home.");
+	ui.setActions(["look", "party", "vote yes", "vote no", "leave"]);
+	while (true) {
+		const line = await ui.readLine();
+		if (line === null) { session.leave(); return false; }
+		const choice = line.trim();
+		const lower = choice.toLowerCase();
+		if (lower === "leave" || lower === "quit") {
+			session.leave();
+			await ui.print("You head home. Your save is exactly as you left it.");
+			return false;
+		}
+		if (lower === "party") {
+			if (session.party === null) {
+				await ui.print("Still connecting...");
+			} else {
+				for (const m of session.party.members) {
+					await ui.print("  " + m.name + " -- level " + m.level + " "
+						+ m.className + ", " + m.hp + "/" + m.maxHp + " HP"
+						+ (m.isHost ? " (host)" : "")
+						+ (m.status !== "conscious" ? " " + m.status.toUpperCase() : ""));
+				}
+			}
+			continue;
+		}
+		if (lower === "vote yes" || lower === "vote no") {
+			session.vote(lower === "vote yes");
+			continue;
+		}
+		if (lower.startsWith("say ")) {
+			session.chat(choice.slice(4));
+			continue;
+		}
+		if (choice !== "") session.command(choice);
+	}
+}
