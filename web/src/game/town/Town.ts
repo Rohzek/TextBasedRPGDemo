@@ -126,6 +126,9 @@ export class NpcState {
    */
   dialogueVisits = 0;
   dialogueVisitsBy: Map<string, number> = new Map();
+  /** Multiplayer (0.9.0): opinion per visiting character name.
+   *  The legacy `opinion` field remains the host character's. */
+  opinionBy: Map<string, number> = new Map();
   dialogueTopicsDone: string[] = [];
   dialogueOpinionSeen: string[] = [];
 
@@ -666,6 +669,36 @@ export class Town {
   adjustOpinion(npc: TownNpc, delta: number): void {
     const state = this.state(npc);
     state.opinion = Math.max(-100, Math.min(100, state.opinion + delta));
+  }
+
+  /** Opinion of a named (visiting) character; new faces start neutral. */
+  opinionFor(npc: TownNpc, characterName: string): number {
+    return this.state(npc).opinionBy.get(characterName) ?? 0;
+  }
+
+  adjustOpinionFor(npc: TownNpc, characterName: string, delta: number): void {
+    const state = this.state(npc);
+    const next = Math.max(-100, Math.min(100,
+      (state.opinionBy.get(characterName) ?? 0) + delta));
+    state.opinionBy.set(characterName, next);
+  }
+
+  /**
+   * Run a synchronous shop/service call with this NPC's opinion
+   * swapped to the visiting character's, then store it back.
+   * Host-serialized party commands make the swap race-free; the
+   * host character's opinion is restored exactly.
+   */
+  withOpinionFor<T>(npc: TownNpc, characterName: string, fn: () => T): T {
+    const state = this.state(npc);
+    const hostOpinion = state.opinion;
+    state.opinion = state.opinionBy.get(characterName) ?? 0;
+    try {
+      return fn();
+    } finally {
+      state.opinionBy.set(characterName, state.opinion);
+      state.opinion = hostOpinion;
+    }
   }
 
   static opinionLabel(opinion: number): string {
@@ -3607,6 +3640,11 @@ export class Town {
         visitsBy[name] = count;
       }
       npcJson["dialogue_visits_by"] = visitsBy;
+      const opinionBy: JsonObject = {};
+      for (const [name, value] of state.opinionBy) {
+        opinionBy[name] = value;
+      }
+      npcJson["opinion_by"] = opinionBy;
       npcJson["dialogue_topics_done"] = [...state.dialogueTopicsDone];
       npcJson["dialogue_opinion_seen"] = [...state.dialogueOpinionSeen];
       npcsJson[npc.name] = npcJson;
@@ -3903,6 +3941,14 @@ export class Town {
         for (const [name, count] of Object.entries(
             npcJson["dialogue_visits_by"] as JsonObject)) {
           state.dialogueVisitsBy.set(name, Town.asInt(count, "dialogue_visits_by"));
+        }
+      }
+      if ("opinion_by" in npcJson
+          && typeof npcJson["opinion_by"] === "object"
+          && npcJson["opinion_by"] !== null) {
+        for (const [name, value] of Object.entries(
+            npcJson["opinion_by"] as JsonObject)) {
+          state.opinionBy.set(name, Town.asInt(value, "opinion_by"));
         }
       }
       if (Array.isArray(npcJson["dialogue_topics_done"])) {
