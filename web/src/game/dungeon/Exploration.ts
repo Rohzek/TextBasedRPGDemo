@@ -86,6 +86,9 @@ export class Exploration {
    * Null in isolated tests: quest/Skye hooks simply stay quiet.
    */
   private townField: Town | null = null;
+  /** Multiplayer (0.9.0): party room sync, set by Game when hosting. */
+  onPartySync: ((rooms: import("../../multiplayer/PartyWorld.js").DungeonRoomInfo[],
+    currentRoomId: number, floor: number) => void) | null = null;
 
   constructor(
     io: GameIO,
@@ -193,6 +196,27 @@ export class Exploration {
         : null,
     );
     this.io.setCharacterSnapshot?.(characterSnapshot(this.character));
+    if (this.onPartySync !== null) {
+      const rooms = this.dungeonField.rooms.map((r) => ({
+        roomId: r.id,
+        floor: this.dungeonField.floor,
+        title: r.kind === Room.Kind.START ? "Dungeon Entrance"
+          : r.boss ? "Boss Room" : "Dungeon Room",
+        description: r.darkUnlit()
+          ? "Pitch dark. Shapes, smells, and the party breathing."
+          : (r.description || "A dungeon room."),
+        exits: [...r.exits].flatMap((direction) => {
+          const next = this.dungeonField.neighbor(r, direction);
+          return next === null ? [] : [{
+            direction: direction.label,
+            toRoomId: next.id,
+            toTitle: next.visited ? "a room you know" : "unexplored dark",
+          }];
+        }),
+        enemyName: r.hasLiveEnemy() ? r.enemyName : null,
+      }));
+      this.onPartySync(rooms, this.currentRoomId, this.dungeonField.floor);
+    }
   }
 
   private autosave(): void {
