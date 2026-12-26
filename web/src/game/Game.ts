@@ -49,6 +49,7 @@ import { DynamicText } from "../util/DynamicText.js";
 import type { ClickableItem, ContextChoice, GameIO } from "../util/GameIO.js";
 import { printsActionOptions, printsCharacterHeader } from "../util/GameIO.js";
 import { Settings } from "../util/Settings.js";
+import { isStandalone } from "../util/Standalone.js";
 import { MapView } from "./MapView.js";
 import { Rng } from "../util/Rng.js";
 import { playerRoll, registerPlayerRollIo } from "../util/DiceRoll.js";
@@ -734,6 +735,23 @@ export class Game {
 			void prepareNarrator();
 		}
 	}
+	/**
+	 * Title menu actions. Standalone has no quit: quitting there
+	 * landed on a dead screen (no site home to return to, app
+	 * still open), so the window's close button is the exit and
+	 * the menu does not offer a button that does nothing.
+	 */
+	private titleActions(): string[] {
+		const actions = ["new", "load", "host party", "join party",
+			"manage saves", "settings"];
+		if (!isStandalone()) actions.push("quit");
+		return actions;
+	}
+
+	private titleOptionsText(): string {
+		return "[" + this.titleActions().join(" / ") + "]";
+	}
+
 	private async titleScreen(): Promise<boolean> {
 		this.clearPanels();
 		this.io.clearScreen();
@@ -744,11 +762,11 @@ export class Game {
 		{
 			await Typewriter.Type("Saved characters: " + this.saveNames());
 		}
-		await this.printActionOptions("[new / load / host party / join party / manage saves / settings / quit]");
+		await this.printActionOptions(this.titleOptionsText());
 		while (true)
 		{
 			this.clearPanels();
-			const titleActions = ["new", "load", "host party", "join party", "manage saves", "settings", "quit"];
+			const titleActions = this.titleActions();
 			if (this.town().needsFeatureUpdate()) titleActions.splice(2, 0, "update town features");
 			this.setActions(titleActions);
 			let input: string | null = await this.readLine();
@@ -759,6 +777,12 @@ export class Game {
 			let choice: string = input.trim().toLowerCase();
 			if (choice === "quit" || choice === "exit" || choice === "q")
 			{
+				if (isStandalone())
+				{
+					await Typewriter.Type("Close the window to exit the game.",
+						Style.COMMAND);
+					continue;
+				}
 				return false;
 			}
 			if (choice === "update town features" && this.town().needsFeatureUpdate())
@@ -794,8 +818,8 @@ export class Game {
 				{
 					await Typewriter.Type("Saved characters: " + this.saveNames());
 				}
-				await this.printActionOptions("[new / load / host party / join party / manage saves / settings / quit]");
-		this.setActions(["new", "load", "host party", "join party", "manage saves", "settings", "quit"]);
+				await this.printActionOptions(this.titleOptionsText());
+		this.setActions(this.titleActions());
 				continue;
 			}
 			if (choice === "manage saves" || choice === "manage"
@@ -812,8 +836,8 @@ export class Game {
 				{
 					await Typewriter.Type("Saved characters: " + this.saveNames());
 				}
-				await this.printActionOptions("[new / load / host party / join party / manage saves / settings / quit]");
-		this.setActions(["new", "load", "host party", "join party", "manage saves", "settings", "quit"]);
+				await this.printActionOptions(this.titleOptionsText());
+		this.setActions(this.titleActions());
 				continue;
 			}
 			if (choice === "host party" || choice === "host")
@@ -856,7 +880,7 @@ export class Game {
 					await this.narratorGate();
 					return true;
 				}
-				await Typewriter.Type("No save by that name. [new / load / host party / join party / manage saves / settings / quit]");
+				await Typewriter.Type("No save by that name. " + this.titleOptionsText());
 				continue;
 			}
 			if (await this.loadByName(input.trim()))
@@ -866,7 +890,7 @@ export class Game {
 			}
 			await Typewriter.Type("Type 'new' to create a character, 'load' to load one, "
 					+ "'host party' / 'join party' for multiplayer (experimental), "
-					+ "'manage saves' to delete saves, 'settings', or 'quit'.");
+					+ "'manage saves' to delete saves" + (isStandalone() ? ", or 'settings'." : ", 'settings', or 'quit'."));
 		}
 	}
 
