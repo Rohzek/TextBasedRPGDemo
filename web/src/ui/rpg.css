@@ -2784,3 +2784,135 @@ body[data-screen="game"] #install-wrap {
 	background: rgba(0, 229, 255, 0.22); box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
 }
 .dice-button:disabled { opacity: 0.55; cursor: default; }
+
+/* -- Main menu -------------------------------------------------------
+   Real title screen (ui/MainMenu.ts + ui/TerminalIO.ts): one of
+   three Velior paintings, picked at random on startup, with the
+   menu over it. Occupies the stage/actions/input grid rows so
+   the toolbar (export/import/sync) stays visible and usable.
+   Backdrop URLs are relative to rpg.css (dist root), so they
+   resolve under /rpg/assets/ on the web and assets/ in the
+   standalone bundle alike. */
+#main-menu {
+	grid-column: 1;
+	grid-row: 2 / 6;
+	position: relative;
+	z-index: 20;
+	min-height: 0;
+	border-radius: var(--radius);
+	overflow: hidden;
+	background-color: var(--bg);
+	background-size: cover;
+	background-position: center;
+}
+#main-menu[hidden] { display: none; }
+#main-menu.menu-bg-hill { background-image: url("assets/menu-hill.webp"); }
+#main-menu.menu-bg-street { background-image: url("assets/menu-street.webp"); }
+#main-menu.menu-bg-valley { background-image: url("assets/menu-valley.webp"); }
+/* Readability scrim: darker at the edges, painting still shows. */
+#main-menu::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background:
+		radial-gradient(ellipse at center, rgba(5, 7, 15, 0.18) 0%,
+			rgba(5, 7, 15, 0.55) 72%, rgba(5, 7, 15, 0.82) 100%),
+		linear-gradient(rgba(5, 7, 15, 0.35), rgba(5, 7, 15, 0.15) 40%,
+			rgba(5, 7, 15, 0.45));
+	pointer-events: none;
+}
+.menu-panel {
+	position: relative;
+	height: 100%;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.55rem;
+	padding: 1.2rem 1rem;
+	text-align: center;
+}
+.menu-title {
+	margin: 0;
+	font-size: clamp(1.9rem, 6vw, 3.4rem);
+	letter-spacing: 0.04em;
+	color: #fff;
+	text-shadow: 0 0 18px rgba(0, 229, 255, 0.65),
+		0 0 42px rgba(255, 46, 166, 0.4), 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+.menu-version {
+	color: var(--cyan);
+	font-size: 0.85rem;
+	letter-spacing: 0.18em;
+	text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+	margin-bottom: 0.7rem;
+}
+.menu-heading {
+	margin: 0 0 0.2rem;
+	color: #fff;
+	font-size: 1.15rem;
+	text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+}
+.menu-buttons {
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+	width: min(22rem, 92%);
+}
+.menu-button {
+	appearance: none;
+	font: inherit;
+	cursor: pointer;
+	touch-action: manipulation;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.1rem;
+	min-height: 3.1rem;
+	padding: 0.55rem 1rem;
+	border-radius: var(--radius);
+	border: 1px solid rgba(0, 229, 255, 0.45);
+	background: rgba(10, 14, 29, 0.72);
+	color: var(--text);
+	backdrop-filter: blur(3px);
+	transition: background 120ms ease, box-shadow 120ms ease,
+		border-color 120ms ease;
+}
+.menu-button-label { font-weight: 800; font-size: 1.05rem; }
+.menu-button-detail { font-size: 0.78rem; color: var(--muted); }
+.menu-button:hover:not(:disabled),
+.menu-button:focus-visible {
+	background: rgba(0, 229, 255, 0.16);
+	border-color: var(--cyan);
+	box-shadow: 0 0 16px rgba(0, 229, 255, 0.35);
+	outline: none;
+}
+.menu-button:disabled { opacity: 0.45; cursor: default; }
+.menu-button-secondary {
+	min-height: 2.4rem;
+	padding: 0.35rem 0.8rem;
+	border-color: rgba(143, 163, 196, 0.4);
+	background: rgba(10, 14, 29, 0.55);
+}
+.menu-button-secondary .menu-button-label {
+	font-weight: 600;
+	font-size: 0.92rem;
+	color: var(--muted);
+}
+.menu-narrator-status {
+	margin-top: 0.8rem;
+	max-width: min(34rem, 94%);
+	font-size: 0.8rem;
+	color: var(--cyan);
+	text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+@media (max-height: 34rem) {
+	.menu-panel { justify-content: flex-start; padding-top: 0.7rem; }
+	.menu-title { font-size: clamp(1.5rem, 5vw, 2.2rem); }
+	.menu-version { margin-bottom: 0.3rem; }
+	.menu-button { min-height: 2.6rem; padding: 0.4rem 0.8rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.menu-button { transition: none; }
+}

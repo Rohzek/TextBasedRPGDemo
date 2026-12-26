@@ -81,7 +81,7 @@ test("create character (seeded, classic) -> town -> save and quit -> farewell", 
 	assert.match(text, /Testa/);
 	assert.match(text, /Thanks for playing!/);
 	assert.deepEqual(Storage.current.characterNames(), ["Testa"]);
-	assert.ok(io.actionsSeen.some(actions => actions.join("/") === "new/load/host party/join party/manage saves/settings/quit"),
+	assert.ok(io.actionsSeen.some(actions => actions.join("/") === "continue/new/multiplayer/host party/join party/load/manage saves/settings/quit"),
 		"title menu buttons were offered");
 });
 
