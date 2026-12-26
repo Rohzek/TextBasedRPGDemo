@@ -1107,7 +1107,8 @@ export function screenModeFor(
 	previous: ScreenMode,
 ): ScreenMode {
 	const set = new Set(actions.map((a) => a.trim().toLowerCase()));
-	if (set.has("new") && set.has("load")) {
+	if ((set.has("new") && set.has("load"))
+		|| (set.has("continue") && set.has("multiplayer"))) {
 		return "title";
 	}
 	if (hasSnapshot || set.size > 0) {
