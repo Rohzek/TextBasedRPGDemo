@@ -45,6 +45,9 @@ import type { PartyCombatant } from "../game/Combat.js";
 
 export type PartyZone = "town" | "dungeon" | "woods";
 
+/** Max time a guest view waits on the host narrator (see viewFor). */
+export const GUEST_NARRATOR_WAIT_MS = 3500;
+
 export interface PartyPosition {
 	zone: PartyZone;
 	/** Town tile id, or dungeon room id as string. */
@@ -262,7 +265,15 @@ export class PartyWorld {
 		}
 		let description = canned;
 		if (Settings.aiNarrator) {
-			description = await narrate({
+			// Never let narration lock guest movement: guest
+			// commands are serialized, and a slow/busy narrator
+			// (host tile + guest view competing for one model)
+			// used to stall every later command for 30-180s.
+			// Wait briefly for the re-voiced text; on timeout use
+			// authored text now (generation continues and caches,
+			// so the next visit gets the narrated version).
+			description = await Promise.race([
+				narrate({
 				key: this.town.name + "|town|" + tile.id
 					+ (full ? "|look" : "|entry") + "|"
 					+ this.town.clock.sceneKey(),
@@ -283,7 +294,10 @@ export class PartyWorld {
 				season: this.town.clock.season(),
 				weather: this.town.clock.weather(),
 				full,
-			});
+				}),
+				new Promise<string>(resolve =>
+					setTimeout(() => resolve(canned), GUEST_NARRATOR_WAIT_MS)),
+			]);
 		}
 		const lines = [description];
 		if (tile.npc && this.town.alive(tile.npc)) {
@@ -382,10 +396,32 @@ export class PartyWorld {
 	/** Queue a guest command; resolves when handled. */
 	handleGuestCommand(guestId: string, command: string,
 			major: boolean): Promise<boolean> {
-		const run = this.queue.then(() =>
-			this.handleGuestCommandNow(guestId, command, major));
-		this.queue = run.then(() => undefined, () => undefined);
-		return run;
+		const run = async (): Promise<boolean> => {
+			try {
+				return await this.handleGuestCommandNow(guestId, command, major);
+			} catch (error) {
+				// A failed command must never silently lock the
+				// guest: tell them, log it on the host, move on.
+				console.error("[party] guest command failed: " + command, error);
+				this.session.sendPrivate(guestId,
+					"That command hit a snag on the host (\"" + command
+					+ "\"). You can keep moving -- try 'look' to see "
+					+ "where you stand.");
+				return true;
+			}
+		};
+		// Vote waits (split / enter dungeon / major actions) run
+		// outside the serialized queue: a 60s vote must not freeze
+		// everyone's movement and shopping behind it.
+		const normalized = command.trim().toLowerCase();
+		if (major || normalized === "split" || normalized === "split party"
+				|| normalized === "enter dungeon"
+				|| normalized === "enter the dungeon") {
+			return run();
+		}
+		const queued = this.queue.then(run);
+		this.queue = queued.then(() => undefined, () => undefined);
+		return queued;
 	}
 
 	private async handleGuestCommandNow(guestId: string, raw: string,
