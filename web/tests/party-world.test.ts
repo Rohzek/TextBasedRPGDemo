@@ -235,3 +235,49 @@ test("guest talk builds per-character opinion, host opinion untouched", async ()
   const reloaded = Town.fromJson(h.town.toJson());
   assert.equal(reloaded.opinionFor(TownNpc.ROSE, "Amy"), 2);
 });
+
+test("movement lock: a pending vote does not block guest commands", async () => {
+  const h = harness();
+  const guestId = await h.join("Amy");
+  h.world.dungeonRooms = new Map([
+    [1, { roomId: 1, floor: 1, title: "Dungeon Entrance",
+      description: "Stairs.", enemyName: null, exits: [] }],
+  ]);
+  h.world.syncHostPosition({ zone: "dungeon", tileId: "1", floor: 1 });
+  // Split starts a vote that nobody answers yet...
+  const splitPromise = h.world.handleGuestCommand(guestId, "split", false);
+  await new Promise(r => setTimeout(r, 50));
+  // ...but ordinary commands still run instead of queueing behind it.
+  const look = await Promise.race([
+    h.world.handleGuestCommand(guestId, "where", false),
+    new Promise<string>(r => setTimeout(() => r("blocked"), 1000)),
+  ]);
+  assert.notEqual(look, "blocked");
+  h.session.hostVote(false);
+  await splitPromise;
+});
+
+test("movement lock: a throwing command replies and guest can move after", async () => {
+  const h = harness();
+  const guestId = await h.join("Amy");
+  const world = h.world as any;
+  const realViewFor = world.viewFor.bind(h.world);
+  let failOnce = true;
+  world.viewFor = async (...args: any[]) => {
+    if (failOnce) { failOnce = false; throw new Error("boom"); }
+    return realViewFor(...args);
+  };
+  const gate = TownMap.byId("gate");
+  const [dir, next] = [...TownMap.exits(gate).entries()][0];
+  await h.world.handleGuestCommand(guestId, dir.label, false);
+  const snag = h.sent.filter(s => s.to === guestId
+    && JSON.stringify(s.message).includes("hit a snag"));
+  assert.equal(snag.length, 1);
+  // Next move works: the queue is not poisoned.
+  world.viewFor = realViewFor;
+  const back = [...TownMap.exits(next).entries()]
+    .find(([, t]) => t.id === "gate");
+  assert.ok(back);
+  await h.world.handleGuestCommand(guestId, back[0].label, false);
+  assert.equal(h.world.positions.get(guestId)?.tileId, "gate");
+});

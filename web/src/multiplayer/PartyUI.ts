@@ -110,6 +110,14 @@ export async function hostPartyFlow(ui: PartyUIHost): Promise<boolean> {
 
 	const transport = new HostTransport();
 	transport.onGuestChannel = (_guestId, channel) => session.acceptGuest(channel);
+	transport.onGuestJoining = (_guestId, guestName) => {
+		void ui.print("[Party] " + guestName + " is joining...");
+	};
+	transport.onGuestFailed = (_guestId, guestName) => {
+		void ui.print("[Party] " + guestName + "'s connection failed "
+			+ "before it opened (usually a router/NAT issue). They can "
+			+ "try again, or use a manual invite code.");
+	};
 	transport.onError = (message) => { void ui.print("[Party] " + message); };
 	try {
 		const code = await transport.start(hostCharacter.name);
@@ -122,7 +130,21 @@ export async function hostPartyFlow(ui: PartyUIHost): Promise<boolean> {
 		} catch { /* non-browser front end */ }
 		await ui.print("Friends pick 'join party' on the title screen and "
 			+ "enter the code. The room stays open while you play; guests "
-			+ "can join in town. Heading into " + ui.townName() + "...");
+			+ "can join in town.");
+		// Pause on the invite screen so the code can actually be
+		// read/copied before town text scrolls it away.
+		if (await ui.copyText?.(formatRoomCode(code))) {
+			await ui.print("Invite code copied to your clipboard.");
+		}
+		while (true) {
+			ui.setActions(["copy invite code", "continue"]);
+			const choice = await ui.readLine();
+			if (choice?.trim().toLowerCase() !== "copy invite code") break;
+			await ui.print(await ui.copyText?.(formatRoomCode(code))
+				? "Invite code copied."
+				: "Copy failed -- the code is " + formatRoomCode(code) + ".");
+		}
+		await ui.print("Heading into " + ui.townName() + "...");
 		return true;
 	} catch (error) {
 		await ui.print("Signaling backend unreachable ("

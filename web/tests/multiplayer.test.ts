@@ -12,6 +12,8 @@ import type { PlayerView } from "../src/multiplayer/Protocol.js";
 import { GuestPartySession, HostPartySession } from "../src/multiplayer/PartySession.js";
 import { SignalingClient } from "../src/multiplayer/Signaling.js";
 import type { PeerChannel } from "../src/multiplayer/Transport.js";
+import { IceCandidateQueue, SignalOrder, freshMessages }
+  from "../src/multiplayer/Transport.js";
 
 // 0.8.0-alpha multiplayer prototype: party/vote/downed state
 // machine, wire protocol validation, manual invite codes,
@@ -472,4 +474,46 @@ describe("protocol v2", () => {
     assert.deepEqual(left, ["guest-2", "guest-1"]);
     assert.equal(host.guestCount(), 0);
   });
+});
+
+
+test("join hardening: early ICE queued, deduped, flushed in order", async () => {
+  const applied: string[] = [];
+  const queue = new IceCandidateQueue(async (c) => {
+    applied.push(String(c.candidate));
+  });
+  await queue.add({ candidate: "a" });
+  await queue.add({ candidate: "b" });
+  await queue.add({ candidate: "a" }); // duplicate delivery
+  assert.deepEqual(applied, []);
+  assert.equal(queue.queuedCount, 2);
+  await queue.markRemoteReady();
+  assert.deepEqual(applied, ["a", "b"]);
+  await queue.add({ candidate: "c" }); // after ready: immediate
+  assert.deepEqual(applied, ["a", "b", "c"]);
+});
+
+test("join hardening: outbound signals keep order despite latency", async () => {
+  const order = new SignalOrder();
+  const sent: string[] = [];
+  const slow = order.run(async () => {
+    await new Promise(r => setTimeout(r, 20));
+    sent.push("offer");
+  });
+  const fast = order.run(async () => { sent.push("ice"); });
+  await Promise.all([slow, fast]);
+  assert.deepEqual(sent, ["offer", "ice"]);
+  // A failed send does not poison the chain.
+  await assert.rejects(order.run(async () => { throw new Error("x"); }));
+  await order.run(async () => { sent.push("answer"); });
+  assert.deepEqual(sent, ["offer", "ice", "answer"]);
+});
+
+test("join hardening: freshMessages dedupes and orders by seq", () => {
+  const msg = (seq: number) => ({ seq, from: "g", kind: "ice" as const,
+    payload: "" });
+  assert.deepEqual(
+    freshMessages([msg(3), msg(1), msg(3), msg(2)], 1).map(m => m.seq),
+    [2, 3]);
+  assert.deepEqual(freshMessages([msg(1)], 1), []);
 });
