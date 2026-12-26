@@ -15,9 +15,13 @@ import { formatRoomCode, inviteLink, normalizeRoomCode } from "./Protocol.js";
 import type { GuestCharacter } from "./Protocol.js";
 import { GuestTransport, HostTransport, ManualGuestPeer, ManualHostPeer, webRtcAvailable } from "./Transport.js";
 import { isStandalone } from "../util/Standalone.js";
+import { Style } from "../util/Style.js";
 
 export interface PartyUIHost {
-	print(text: string): Promise<void>;
+	/** Print a line; style defaults to party magenta (Style.NPC). */
+	print(text: string, style?: Style): Promise<void>;
+	/** Clear the terminal for a fresh scene (guest view refresh). */
+	clearScreen?(): void;
 	readLine(): Promise<string | null>;
 	setActions(actions: string[]): void;
 	/** Copy text to clipboard; false if unavailable. */
@@ -204,7 +208,7 @@ export async function joinPartyFlow(ui: PartyUIHost): Promise<boolean> {
 			+ "available here. Solo play is unaffected.");
 		return false;
 	}
-	await ui.print("=== Join a party (experimental) ===");
+	await ui.print("=== Join a party (experimental) ===", Style.TITLE);
 	await ui.print("You visit the host's world with your character and "
 		+ "walk it yourself: your own tiles, shops, and combat turns. "
 		+ "The host's browser runs everything, and what happens to your "
@@ -230,21 +234,45 @@ export async function joinPartyFlow(ui: PartyUIHost): Promise<boolean> {
 	const text = entered.trim() === "" && fromUrl !== null ? fromUrl : entered.trim();
 
 	let session: GuestPartySession;
+	// The view currently on screen, so a duplicate view (host
+	// resync, follower pull-in) does not print the same square
+	// twice. Any other line landing after it re-arms the refresh.
+	let viewSignature = "";
+	let viewOnScreen = false;
 	const hooks = {
-		print: (line: string) => { void ui.print(line); },
+		print: (line: string, style?: Style) => {
+			viewOnScreen = false;
+			void ui.print(line, style);
+		},
+		onMap: (map: unknown) => { ui.setMap?.(map); },
 		onView: (view: import("./Protocol.js").PlayerView) => {
-			void ui.print("\n=== " + view.title + " ===");
-			void ui.print(view.description);
-			if (view.exits.length > 0) {
-				void ui.print("Exits: " + view.exits.map(e =>
-					e.direction + " to " + e.to).join(", ") + ".");
-			}
+			const signature = [view.zone, view.tileId, view.title,
+				view.description,
+				view.exits.map(e => e.direction + ">" + e.to).join(","),
+				view.present.join(",")].join("|");
 			ui.setMap?.(view.map);
 			ui.setActions(view.actions);
+			if (signature === viewSignature && viewOnScreen) return;
+			viewSignature = signature;
+			viewOnScreen = true;
+			// Scene refresh, like solo play: clear the old square
+			// (and any queued backlog) instead of appending the
+			// new description under everything since joining.
+			ui.clearScreen?.();
+			// clearScreen retires prompt buttons; restore this
+			// view's actions after it.
+			ui.setActions(view.actions);
+			void ui.print(view.title, Style.TITLE);
+			void ui.print(view.description, Style.DEFAULT);
+			if (view.exits.length > 0) {
+				void ui.print("Exits: " + view.exits.map(e =>
+					e.direction + " to " + e.to).join(", ") + ".", Style.EXIT);
+			}
 		},
 		onWriteback: (characterJson: string, _note: string) => {
 			const ok = ui.writebackCharacter?.(characterJson) ?? false;
-			if (!ok) void ui.print("[Party] Could not save your character home!");
+			if (!ok) void ui.print("[Party] Could not save your character home!",
+				Style.WARNING);
 		},
 		onYourTurn: (_prompt: string, options: string[]) => {
 			ui.setActions(options);
@@ -321,6 +349,19 @@ export async function joinPartyFlow(ui: PartyUIHost): Promise<boolean> {
 		}
 		if (lower === "vote yes" || lower === "vote no") {
 			session.vote(lower === "vote yes");
+			continue;
+		}
+		if (lower === "say") {
+			// The 'say' action button lands here: ask for the
+			// message instead of sending a bare 'say' the host
+			// engine does not know.
+			await ui.print("Say what to the party?", Style.COMMAND);
+			ui.setActions(["cancel"]);
+			const spoken = await ui.readLine();
+			if (spoken !== null && spoken.trim() !== ""
+					&& spoken.trim().toLowerCase() !== "cancel") {
+				session.chat(spoken.trim());
+			}
 			continue;
 		}
 		if (lower.startsWith("say ")) {
