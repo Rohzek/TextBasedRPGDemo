@@ -18,6 +18,8 @@ npm run build   # typechecks, bundles to dist/rpg.js, copies index.html + rpg.cs
 npm test        # node:test suite (engine parity + UI pure logic)
 ```
 
+Multiplayer prototype (0.8.0-alpha): see [MULTIPLAYER.md](MULTIPLAYER.md).
+
 Serve the four files in `dist/` (`index.html`, `rpg.js`, `rpg.css`,
 `ErikasHandwriting.woff2`) together, always from the same build:
 the stamped `?v=` URLs in `index.html`/`rpg.css` are what stop a
