@@ -131,10 +131,14 @@ test("guest arrives with own position and view; moves independently", async () =
   const view2 = await h.world.viewFor(guestId);
   assert.ok(view2);
   assert.ok(!view2.present.includes("Hosty"));
-  // Map carries party markers for both players.
+  // Map marks the host (merged into a cell label or a party
+  // marker cell) and never stacks cells on one coordinate; the
+  // viewer's own current cell is not buried by a marker.
   const map = view2.map as any;
-  const markers = map.cells.filter((c: any) => c.kind === "party");
-  assert.equal(markers.length, 2);
+  assert.ok(map.cells.some((c: any) => /Hosty/.test(c.label ?? "")));
+  const coords = map.cells.map((c: any) => c.x + "," + c.y);
+  assert.equal(new Set(coords).size, coords.length);
+  assert.equal(map.cells.filter((c: any) => c.current === true).length, 1);
 });
 
 test("shared shop is serialized: last item sells once, opinion per character", async () => {
