@@ -65,7 +65,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("error while building Text Based RPG");
+        .expect("error while building Coin, Grave & Dungeon");
     app.run(|_app, event| {
         if let tauri::RunEvent::Exit = event {
             narrator_native::shutdown();
