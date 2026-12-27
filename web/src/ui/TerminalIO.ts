@@ -876,7 +876,7 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 
 		const title = document.createElement("h1");
 		title.className = "menu-title";
-		title.textContent = "Text Based RPG";
+		title.textContent = "Coin, Grave & Dungeon";
 		const version = document.createElement("div");
 		version.className = "menu-version";
 		version.textContent = state.version;
@@ -2572,11 +2572,11 @@ export function parseSaveBundle(json: string): Record<string, string> {
 		throw new Error("That file is not valid JSON, so it cannot be a save bundle.");
 	}
 	if (typeof parsed !== "object" || parsed === null) {
-		throw new Error("That file is not a TextBasedRPGDemo save bundle.");
+		throw new Error("That file is not a Coin, Grave & Dungeon save bundle.");
 	}
 	const bundle = parsed as { app?: unknown; saves?: unknown };
 	if (bundle.app !== "text-based-rpg" || typeof bundle.saves !== "object" || bundle.saves === null) {
-		throw new Error("That file is not a TextBasedRPGDemo save bundle.");
+		throw new Error("That file is not a Coin, Grave & Dungeon save bundle.");
 	}
 	const entries: Record<string, string> = {};
 	for (const [key, value] of Object.entries(bundle.saves)) {
