@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Text Based RPG",
+  "productName": "Coin, Grave & Dungeon",
   "version": "0.7.1",
   "identifier": "com.rohzek.textbasedrpg",
   "build": {
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "Text Based RPG",
+        "title": "Coin, Grave & Dungeon",
         "width": 1280,
         "height": 800
       }
