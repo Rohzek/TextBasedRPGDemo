@@ -114,7 +114,7 @@ jobs:
           Copy-Item portable/text-based-rpg.exe release-stage/
           Copy-Item portable/bin release-stage/bin -Recurse
           @"
-          TextBasedRPGDemo standalone (Windows portable) $tag
+          Coin, Grave & Dungeon standalone (Windows portable) $tag
 
           1. Download this zip AND Llama-3.2-3B-Instruct-Q4_K_M.gguf from
              the same release.
@@ -201,6 +201,6 @@ jobs:
             gh release upload $tag @assets --clobber
             gh release edit $tag --notes-file release-notes.md @pre
           } else {
-            gh release create $tag @assets --title "TextBasedRPGDemo $tag (standalone Windows)" --notes-file release-notes.md @pre
+            gh release create $tag @assets --title "Coin, Grave & Dungeon $tag (standalone Windows)" --notes-file release-notes.md @pre
           }
           if ($LASTEXITCODE -ne 0) { throw "gh release failed for $tag" }
