@@ -181,8 +181,8 @@ describe("save bundles", () => {
 
 	test("rejects non-JSON and foreign bundles", () => {
 		assert.throws(() => parseSaveBundle("not json"), /not valid JSON/);
-		assert.throws(() => parseSaveBundle("{\"app\":\"other\",\"saves\":{}}"), /not a TextBasedRPGDemo save bundle/);
-		assert.throws(() => parseSaveBundle("42"), /not a TextBasedRPGDemo save bundle/);
+		assert.throws(() => parseSaveBundle("{\"app\":\"other\",\"saves\":{}}"), /not a Coin, Grave & Dungeon save bundle/);
+		assert.throws(() => parseSaveBundle("42"), /not a Coin, Grave & Dungeon save bundle/);
 	});
 
 	test("rejects non-rpg: keys and non-string values", () => {
