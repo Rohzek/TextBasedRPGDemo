@@ -2,6 +2,8 @@ import { GameIO, printsActionOptions } from "../util/GameIO.js";
 import { Settings } from "../util/Settings.js";
 import { Style } from "../util/Style.js";
 import { Typewriter } from "../util/Typewriter.js";
+import { isStandalone } from "../util/Standalone.js";
+import { settingsMenuPage } from "../ui/MenuPage.js";
 
 /**
  * In-game settings screen: text speed, dynamic text, units, color,
@@ -36,6 +38,87 @@ export class SettingsMenu {
       || choice.startsWith("dice popup") || choice.startsWith("dice color");
   }
 
+  /** Narrator line, truthful per platform: standalone bundles
+   * the model (nothing downloads); web downloads it once. */
+  static narratorLine(): string {
+    return "AI narrator (experimental): "
+      + (Settings.aiNarrator ? "on" : "off")
+      + (isStandalone()
+        ? " (bundled local model; nothing to download; mistakes can happen, authored text is fallback)"
+        : " (opt-in; downloads ~1.8 GB model to your device once, runs locally; mistakes can happen, authored text is fallback)");
+  }
+
+  private static showPage(io: GameIO): void {
+    io.setMenuPage?.(settingsMenuPage({
+      speedName: Settings.speedName(),
+      typeSpeed: Settings.typeSpeed,
+      measurements: Settings.measurements,
+      color: Settings.color,
+      dynamicText: Settings.dynamicText,
+      showMap: Settings.showMap,
+      aiNarrator: Settings.aiNarrator,
+      dicePopup: Settings.dicePopup,
+      diceColor: Settings.diceColor,
+      diceColors: Settings.DICE_COLORS,
+      standalone: isStandalone(),
+    }));
+  }
+
+  /** Graphical settings page; same commands, clean menu. */
+  private static async openGraphical(
+      io: GameIO, initialCommand: string | null): Promise<boolean> {
+    if (initialCommand != null
+        && initialCommand.trim().toLowerCase() !== "settings"
+        && initialCommand.trim().toLowerCase() !== "options") {
+      await SettingsMenu.apply(initialCommand.trim().toLowerCase());
+    }
+    try {
+      while (true) {
+        SettingsMenu.showPage(io);
+        const input = await io.readLine();
+        if (input == null) return false;
+        const choice = input.trim().toLowerCase();
+        if (choice === "back" || choice === "leave"
+            || choice === "done" || choice === "exit"
+            || choice === "quit" || choice === "") {
+          return true;
+        }
+        if (choice === "narrator on" || choice === "ai narrator on") {
+          if (isStandalone()) {
+            // Bundled model: enabling downloads nothing.
+            Settings.aiNarrator = true;
+            Settings.Save();
+            continue;
+          }
+          io.setMenuPage?.({
+            title: "AI Narrator (experimental)",
+            escapeCommand: "no",
+            info: ["This downloads the Llama 3.2 3B model (~1.8 GB) "
+              + "to your device once and runs it locally in your "
+              + "browser. It re-voices room descriptions; the game "
+              + "stays in charge of facts and authored text is the "
+              + "fallback. Mistakes can happen."],
+            sections: [{ heading: "", buttons: [
+              { label: "Download and Enable", command: "yes" },
+            ] }],
+            footerButtons: [{ label: "No, Keep It Off",
+              command: "no", secondary: true }],
+          });
+          const ans = await io.readLine();
+          if (ans == null) return false;
+          if (["yes", "y"].includes(ans.trim().toLowerCase())) {
+            Settings.aiNarrator = true;
+            Settings.Save();
+          }
+          continue;
+        }
+        await SettingsMenu.apply(choice);
+      }
+    } finally {
+      io.setMenuPage?.(null);
+    }
+  }
+
   /**
    * Open the settings screen. An initial command like "speed fast"
    * or "text speed instant" applies first, then the screen shows.
@@ -44,6 +127,9 @@ export class SettingsMenu {
   static async open(io: GameIO, initialCommand: string | null): Promise<boolean> {
     // A screen like the shops: start cleared, not on the scene.
     io.clearScreen();
+    if (io.setMenuPage !== undefined) {
+      return SettingsMenu.openGraphical(io, initialCommand);
+    }
     if (initialCommand != null) {
       await SettingsMenu.apply(initialCommand.trim().toLowerCase());
     }
@@ -57,7 +143,7 @@ export class SettingsMenu {
         + " (VT terminals only; NO_COLOR still wins)");
       await Typewriter.Type("Dynamic text: " + (Settings.dynamicText ? "on" : "off")
         + " (known places describe faster; first visits at base speed)");
-      await Typewriter.Type("AI narrator (experimental): " + (Settings.aiNarrator ? "on" : "off") + " (opt-in; downloads ~1.8 GB model to your device once, runs locally; mistakes can happen, authored text is fallback)");
+      await Typewriter.Type(SettingsMenu.narratorLine());
       await Typewriter.Type("Dice popup: " + (Settings.dicePopup ? "on" : "off")
         + " (click to roll your own dice; color: " + Settings.diceColor
         + " -- dice color " + Settings.DICE_COLORS.join("/") + ")");
@@ -84,6 +170,11 @@ export class SettingsMenu {
         return true;
       }
       if (choice === "narrator on" || choice === "ai narrator on") {
+        if (isStandalone()) {
+          Settings.aiNarrator = true; Settings.Save();
+          await Typewriter.Type("AI narrator on. The bundled local model loads on your next description.", Style.COMMAND);
+          continue;
+        }
         await Typewriter.Type("Experimental AI narrator: this downloads the Llama 3.2 3B model (~1.8 GB) to your device once and runs it locally in your browser. It re-voices room descriptions; the game stays in charge of facts and authored text is the fallback. Mistakes can happen. Download and enable? [yes / no]", Style.WARNING);
         io.setActions?.(["yes", "no"]);
         const ans = await io.readLine();
@@ -157,7 +248,7 @@ export class SettingsMenu {
           Style.WARNING);
         return true;
       }
-      await Typewriter.Type("AI narrator (experimental): " + (Settings.aiNarrator ? "on" : "off") + " (opt-in; downloads ~1.8 GB model to your device once, runs locally; mistakes can happen, authored text is fallback)");
+      await Typewriter.Type(SettingsMenu.narratorLine());
       await Typewriter.Type("Map: " + (Settings.showMap ? "on" : "off") + ".",
         Style.COMMAND);
       return true;
