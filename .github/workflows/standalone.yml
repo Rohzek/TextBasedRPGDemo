@@ -22,7 +22,7 @@ on:
     tags: ['v*']
   # Verify workflow changes themselves with a full build (no release).
   pull_request:
-    paths: ['.github/workflows/standalone.yml']
+    paths: ['.github/workflows/standalone.yml', 'src-tauri/**', 'build-standalone.ps1']
 permissions:
   contents: write
 jobs:
@@ -80,13 +80,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force portable | Out-Null
-          Copy-Item src-tauri/target/release/text-based-rpg.exe portable/
+          Copy-Item src-tauri/target/release/coin-grave-dungeon.exe portable/
           Copy-Item src-tauri/models portable/models -Recurse
           Copy-Item src-tauri/bin portable/bin -Recurse
           Get-ChildItem portable -Recurse | Measure-Object Length -Sum
       - uses: actions/upload-artifact@v4
         with:
-          name: text-based-rpg-windows-portable
+          name: coin-grave-dungeon-windows-portable
           path: portable/
           compression-level: 0
       # --- GitHub Release publishing -------------------------------------
@@ -111,7 +111,7 @@ jobs:
           New-Item -ItemType Directory -Force release-stage/models | Out-Null
           'Put Llama-3.2-3B-Instruct-Q4_K_M.gguf (from the same GitHub Release) in this folder.' |
             Out-File release-stage/models/PUT-MODEL-HERE.txt -Encoding utf8
-          Copy-Item portable/text-based-rpg.exe release-stage/
+          Copy-Item portable/coin-grave-dungeon.exe release-stage/
           Copy-Item portable/bin release-stage/bin -Recurse
           @"
           Coin, Grave & Dungeon standalone (Windows portable) $tag
@@ -119,8 +119,8 @@ jobs:
           1. Download this zip AND Llama-3.2-3B-Instruct-Q4_K_M.gguf from
              the same release.
           2. Unzip anywhere, then put the .gguf file inside the models\
-             folder next to text-based-rpg.exe.
-          3. Run text-based-rpg.exe. No installer, no account needed.
+             folder next to coin-grave-dungeon.exe.
+          3. Run coin-grave-dungeon.exe. No installer, no account needed.
 
           The AI narrator defaults ON in standalone and runs locally on
           your NVIDIA GPU via llama.cpp (CUDA). Without the model file
@@ -131,7 +131,7 @@ jobs:
           https://www.llama.com/llama3_2/license/
           llama.cpp is MIT licensed: https://github.com/ggml-org/llama.cpp
           "@ | Out-File release-stage/README.txt -Encoding utf8
-          $zip = "release-assets/text-based-rpg-$tag-windows-portable.zip"
+          $zip = "release-assets/coin-grave-dungeon-$tag-windows-portable.zip"
           Compress-Archive release-stage/* $zip
           Copy-Item portable/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf release-assets/
           # Fail loudly rather than at upload time if an asset ever
@@ -173,13 +173,13 @@ jobs:
           GitHub caps release assets at 2 GiB, so the build ships in two
           pieces:
 
-          1. ``text-based-rpg-$tag-windows-portable.zip`` - the game and
+          1. ``coin-grave-dungeon-$tag-windows-portable.zip`` - the game and
              llama.cpp. Unzip anywhere.
           2. ``Llama-3.2-3B-Instruct-Q4_K_M.gguf`` - the narrator model
              (~2 GB). Put it in the ``models\`` folder next to
-             ``text-based-rpg.exe``.
+             ``coin-grave-dungeon.exe``.
 
-          Then run ``text-based-rpg.exe``. No installer. Saves are local;
+          Then run ``coin-grave-dungeon.exe``. No installer. Saves are local;
           use export/import to carry a character to or from the web
           version. ``SHA256SUMS.txt`` has checksums for both downloads.
 
