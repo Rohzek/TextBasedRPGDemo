@@ -665,13 +665,18 @@ export class Game {
 	}
 
 	public async StartGame(): Promise<void> {
-		await Typewriter.Type("Hello, and welcome to " + RPGGame.GAME_NAME);
-		await Typewriter.Type(RPGGame.GAME_NAME + " is a fantasy RPG dungeon crawler.");
-		// The title screen clears immediately; let the welcome be read.
-		if (!await this.pauseAndClear())
+		if (this.io.setMainMenu === undefined)
 		{
-			return;
+			await Typewriter.Type("Hello, and welcome to " + RPGGame.GAME_NAME);
+			await Typewriter.Type(RPGGame.GAME_NAME + " is a fantasy RPG dungeon crawler.");
+			// The title screen clears immediately; let the welcome be read.
+			if (!await this.pauseAndClear())
+			{
+				return;
+			}
 		}
+		// With a graphical main menu, the menu itself is the
+		// welcome: no text gate in front of the front door.
 		while (true)
 		{
 			if (!await this.titleScreen())
@@ -736,13 +741,16 @@ export class Game {
 		}
 	}
 	/**
-	 * Title menu actions. Standalone has no quit: quitting there
-	 * landed on a dead screen (no site home to return to, app
-	 * still open), so the window's close button is the exit and
-	 * the menu does not offer a button that does nothing.
+	 * Title menu actions (typed commands; the graphical main menu
+	 * submits these same strings). Standalone has no quit:
+	 * quitting there landed on a dead screen (no site home to
+	 * return to, app still open), so the window's close button is
+	 * the exit and the menu does not offer a button that does
+	 * nothing.
 	 */
 	private titleActions(): string[] {
-		const actions = ["new", "load", "host party", "join party",
+		const actions = ["continue", "new", "multiplayer",
+			"host party", "join party", "load",
 			"manage saves", "settings"];
 		if (!isStandalone()) actions.push("quit");
 		return actions;
@@ -752,10 +760,37 @@ export class Game {
 		return "[" + this.titleActions().join(" / ") + "]";
 	}
 
-	private async titleScreen(): Promise<boolean> {
+	/** Quiet one-line narrator status for the main menu, or null. */
+	private narratorStatusLine(): string | null {
+		if (!Settings.aiNarrator) return null;
+		const st = narratorStatus();
+		const pct = st.state === "preparing"
+			? " (" + Math.round(st.progress * 100) + "%)" : "";
+		return "AI narrator (experimental): " + st.state + pct
+			+ " -- " + st.message;
+	}
+
+	/**
+	 * Show the title: graphical main menu when the front end
+	 * offers one, the classic text title otherwise. Called at
+	 * the top of every title-loop pass, so returning from
+	 * settings / manage saves / a party flow lands back on a
+	 * fresh menu with current saves and narrator status.
+	 */
+	private async showTitle(): Promise<void> {
 		this.clearPanels();
 		this.io.clearScreen();
 		this.io.setTitle("RPG " + RPGGame.VERSION);
+		if (this.io.setMainMenu !== undefined) {
+			this.io.setMainMenu({
+				version: RPGGame.VERSION,
+				savedCharacters: [...this.saves],
+				narratorStatus: this.narratorStatusLine(),
+				standalone: isStandalone(),
+				townFeatureUpdate: this.town().needsFeatureUpdate(),
+			});
+			return;
+		}
 		await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
 		await this.printNarratorStatus();
 		if (this.saves.length !== 0)
@@ -763,15 +798,24 @@ export class Game {
 			await Typewriter.Type("Saved characters: " + this.saveNames());
 		}
 		await this.printActionOptions(this.titleOptionsText());
+	}
+
+	/** Hide the graphical menu before a submenu or the game. */
+	private hideMainMenu(): void {
+		this.io.setMainMenu?.(null);
+	}
+
+	private async titleScreen(): Promise<boolean> {
 		while (true)
 		{
-			this.clearPanels();
+			await this.showTitle();
 			const titleActions = this.titleActions();
 			if (this.town().needsFeatureUpdate()) titleActions.splice(2, 0, "update town features");
 			this.setActions(titleActions);
 			let input: string | null = await this.readLine();
 			if (input === null)
 			{
+				this.hideMainMenu();
 				return false;
 			}
 			let choice: string = input.trim().toLowerCase();
@@ -779,14 +823,18 @@ export class Game {
 			{
 				if (isStandalone())
 				{
+					this.hideMainMenu();
 					await Typewriter.Type("Close the window to exit the game.",
 						Style.COMMAND);
+					await this.pauseAndClear();
 					continue;
 				}
+				this.hideMainMenu();
 				return false;
 			}
 			if (choice === "update town features" && this.town().needsFeatureUpdate())
 			{
+				this.hideMainMenu();
 				await Typewriter.Type(Town.FEATURE_UPDATE_TEXT, Style.NPC);
 				this.setActions(["yes update town", "cancel"]);
 				let confirm: string | null = await this.readLine();
@@ -802,70 +850,88 @@ export class Game {
 			}
 			if (choice === "new" || choice === "new character" || choice === "create")
 			{
+				this.hideMainMenu();
 				await this.narratorGate();
 				return await this.GenerateCharacter();
 			}
+			if (choice === "continue")
+			{
+				if (this.saves.length === 0)
+				{
+					this.hideMainMenu();
+					await Typewriter.Type("No saved characters yet. Type 'new' to create one.");
+					await this.pauseAndClear();
+					continue;
+				}
+				if (this.saves.length === 1
+					&& await this.loadByName(this.saves[0]))
+				{
+					this.hideMainMenu();
+					await this.narratorGate();
+					return true;
+				}
+				// Several saves: fall through to the picker below.
+				choice = "load";
+			}
+			if (choice === "multiplayer")
+			{
+				this.hideMainMenu();
+				await Typewriter.Type("Multiplayer (experimental): 'host party' to host with an invite code, 'join party' to join a friend.", Style.COMMAND);
+				this.setActions(["host party", "join party", "back"]);
+				let sub: string | null = await this.readLine();
+				if (sub === null)
+				{
+					return false;
+				}
+				choice = sub.trim().toLowerCase();
+				if (choice === "back" || choice === "cancel")
+				{
+					continue;
+				}
+				// host/join handled by their branches below; the
+				// menu is already hidden for them.
+			}
 			if (SettingsMenu.isSettingsCommand(choice))
 			{
+				this.hideMainMenu();
 				if (!await SettingsMenu.open(this.io, choice))
 				{
 					return false;
 				}
-				this.io.clearScreen();
-				await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
-		await this.printNarratorStatus();
-				if (this.saves.length !== 0)
-				{
-					await Typewriter.Type("Saved characters: " + this.saveNames());
-				}
-				await this.printActionOptions(this.titleOptionsText());
-		this.setActions(this.titleActions());
 				continue;
 			}
 			if (choice === "manage saves" || choice === "manage"
 					|| choice === "saves")
 			{
+				this.hideMainMenu();
 				if (!await this.manageSavesMenu())
 				{
 					return false;
 				}
-				this.io.clearScreen();
-				await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
-		await this.printNarratorStatus();
-				if (this.saves.length !== 0)
-				{
-					await Typewriter.Type("Saved characters: " + this.saveNames());
-				}
-				await this.printActionOptions(this.titleOptionsText());
-		this.setActions(this.titleActions());
 				continue;
 			}
 			if (choice === "host party" || choice === "host")
 			{
+				this.hideMainMenu();
 				if (await hostPartyFlow(this.partyUIHost()))
 				{
 					return true;
 				}
-				this.io.clearScreen();
-				await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
 				continue;
 			}
 			if (choice === "join party" || choice === "join")
 			{
+				this.hideMainMenu();
 				await joinPartyFlow(this.partyUIHost());
-				this.io.clearScreen();
-				await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
-				if (this.saves.length !== 0)
-				{
-					await Typewriter.Type("Saved characters: " + this.saveNames());
-				}
 				continue;
 			}
 			if (choice === "load")
 			{
+				this.hideMainMenu();
 				if (this.saves.length === 0)
 				{
 					await Typewriter.Type("No saved characters yet. Type 'new' to create one.");
+					await this.pauseAndClear();
 					continue;
 				}
 				await Typewriter.Type("Which character? " + this.saveNames());
@@ -875,22 +941,30 @@ export class Game {
 				{
 					return false;
 				}
-				if (await this.loadByName(name.trim()))
+				if (name.trim().toLowerCase() !== "back"
+					&& await this.loadByName(name.trim()))
 				{
 					await this.narratorGate();
 					return true;
 				}
-				await Typewriter.Type("No save by that name. " + this.titleOptionsText());
+				if (name.trim().toLowerCase() !== "back")
+				{
+					await Typewriter.Type("No save by that name.");
+					await this.pauseAndClear();
+				}
 				continue;
 			}
 			if (await this.loadByName(input.trim()))
 			{
+				this.hideMainMenu();
 				await this.narratorGate();
 				return true;
 			}
-			await Typewriter.Type("Type 'new' to create a character, 'load' to load one, "
-					+ "'host party' / 'join party' for multiplayer (experimental), "
+			this.hideMainMenu();
+			await Typewriter.Type("Type 'continue' to keep playing, 'new' to create a character, "
+					+ "'multiplayer' to host or join a party (experimental), "
 					+ "'manage saves' to delete saves" + (isStandalone() ? ", or 'settings'." : ", 'settings', or 'quit'."));
+			await this.pauseAndClear();
 		}
 	}
 

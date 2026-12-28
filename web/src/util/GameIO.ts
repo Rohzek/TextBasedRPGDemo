@@ -164,6 +164,31 @@ export interface GameIO
 	 * and rolls resolve instantly as before.
 	 */
 	rollDice?(request: DiceRequest): Promise<DiceResult>;
+
+	/**
+	 * Optional real main-menu screen (web/standalone): the engine
+	 * hands the front end the title state and the front end renders
+	 * a proper menu (art, Continue / New / Multiplayer / Settings)
+	 * whose buttons submit the same typed commands the text title
+	 * always accepted ("new", a character name, "host party",
+	 * "join party", "settings", "manage saves", "quit"). Null
+	 * hides it when leaving the title for a submenu or the game.
+	 * Front ends without it omit this and get the text title.
+	 */
+	setMainMenu?(state: MainMenuState | null): void;
+}
+
+/** Title-screen state for a graphical main menu (see GameIO). */
+export interface MainMenuState {
+	version: string;
+	/** Saved character names, in save order. */
+	savedCharacters: string[];
+	/** Quiet narrator status line, or null when narrator is off. */
+	narratorStatus: string | null;
+	/** Standalone has no quit button (window close is the exit). */
+	standalone: boolean;
+	/** Town feature update is waiting on the title screen. */
+	townFeatureUpdate: boolean;
 }
 
 /** One rolled die set: individual faces plus modified total. */

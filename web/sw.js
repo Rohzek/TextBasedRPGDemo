@@ -18,7 +18,7 @@
  * Bump CACHE_VERSION when this file's precache list or strategy
  * changes; old caches are deleted on activate.
  */
-const CACHE_VERSION = "rpg-v1";
+const CACHE_VERSION = "rpg-v2";
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 
@@ -30,6 +30,9 @@ const PRECACHE = [
 	"./icons/icon-512.png",
 	"./icons/icon-maskable-512.png",
 	"./icons/apple-touch-icon.png",
+	"./assets/menu-hill.webp",
+	"./assets/menu-street.webp",
+	"./assets/menu-valley.webp",
 ];
 
 self.addEventListener("install", (event) => {

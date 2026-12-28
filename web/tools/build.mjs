@@ -83,5 +83,10 @@ if (existsSync(join(web, "icons"))) {
     cpSync(join(web, "icons", f), join(web, "dist", "icons", f));
 }
 cpSync(join(web, "src/ui/rpg.css"), join(web, "dist/rpg.css"));
+if (existsSync(join(web, "assets"))) {
+  mkdirSync(join(web, "dist", "assets"), { recursive: true });
+  for (const f of readdirSync(join(web, "assets")).filter((f) => f.endsWith(".webp")))
+    cpSync(join(web, "assets", f), join(web, "dist", "assets", f));
+}
 cpSync(join(web, "src/ui/ErikasHandwriting.woff2"), join(web, "dist/ErikasHandwriting.woff2"));
 runNode("Build stamp", join(web, "tools/stamp-build.mjs"), []);
