@@ -1,10 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod narrator_native;
 
+use tauri::{Manager, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
 fn narrator_prepare() -> bool { narrator_native::prepare() }
+
+/// Main-menu Quit in standalone: kill llama-server first, then
+/// exit. The window close button runs the same cleanup, but an
+/// explicit Quit does not depend on close-event delivery.
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    narrator_native::shutdown();
+    app.exit(0);
+}
 
 #[tauri::command]
 fn narrator_generate(system: String, user: String) -> Option<String> {
@@ -51,16 +61,28 @@ async fn open_file_dialog(app: tauri::AppHandle) -> Option<String> {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // Do not rely on config/product-name fallback for the
+            // visible title (it showed the old "Text Based RPG").
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_title("Coin, Grave & Dungeon");
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            quit_app,
             narrator_prepare,
             narrator_generate,
             save_file_dialog,
             open_file_dialog
         ])
         .on_window_event(|_window, event| {
-            // Closing the window is the standalone exit (the main
-            // menu offers no quit): take llama-server with us.
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
+            // Closing the window is an exit too: take
+            // llama-server with us.
+            if matches!(event,
+                WindowEvent::CloseRequested { .. }
+                | WindowEvent::Destroyed)
+            {
                 narrator_native::shutdown();
             }
         })
