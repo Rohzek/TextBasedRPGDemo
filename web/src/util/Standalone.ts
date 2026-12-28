@@ -32,3 +32,16 @@ export function isStandalone(): boolean
 	const g = globalThis as Record<string, unknown>;
 	return "__TAURI_INTERNALS__" in g || "__TAURI__" in g;
 }
+
+/** Ask the native shell to clean up (llama-server) and exit. */
+export async function quitStandalone(): Promise<boolean>
+{
+	const invoke = nativeInvoke();
+	if (invoke === null) return false;
+	try {
+		await invoke("quit_app");
+		return true;
+	} catch {
+		return false;
+	}
+}
