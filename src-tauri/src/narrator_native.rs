@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 18080;
 static SERVER: Mutex<Option<Child>> = Mutex::new(None);
+#[cfg(windows)]
+static JOB: Mutex<Option<isize>> = Mutex::new(None);
 
 fn exe_dir() -> PathBuf {
     std::env::current_exe()
@@ -166,6 +168,129 @@ pub fn healthy() -> bool {
         .unwrap_or(false)
 }
 
+
+/// Windows job object with KILL_ON_JOB_CLOSE: llama-server is
+/// assigned to a job whose only handle we hold, so Windows kills
+/// it when this process exits for ANY reason (close button,
+/// Quit, crash, Task Manager) -- cleanup code never has to run.
+/// This is the fix for the orphaned server Erika kept finding;
+/// relying on CloseRequested + Child::kill alone left one behind
+/// whenever the child was adopted from an earlier run or the
+/// close path did not run.
+#[cfg(windows)]
+mod job {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+
+    type Handle = *mut c_void;
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimit {
+        per_process_user_time: i64,
+        per_job_user_time: i64,
+        limit_flags: u32,
+        minimum_working_set: usize,
+        maximum_working_set: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_ops: u64, write_ops: u64, other_ops: u64,
+        read_bytes: u64, write_bytes: u64, other_bytes: u64,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimit {
+        basic: BasicLimit,
+        io: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory: usize,
+        peak_job_memory: usize,
+    }
+    extern "system" {
+        fn CreateJobObjectW(attrs: *mut c_void, name: *const u16) -> Handle;
+        fn SetInformationJobObject(job: Handle, class: i32,
+            info: *mut c_void, len: u32) -> i32;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+
+    /// Create the kill-on-close job and assign `child` to it.
+    /// Returns the job handle as isize for storage, or None.
+    pub fn contain(child: &Child) -> Option<isize> {
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+            if job.is_null() { return None; }
+            let mut info = ExtendedLimit::default();
+            info.basic.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(job,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                &mut info as *mut _ as *mut c_void,
+                std::mem::size_of::<ExtendedLimit>() as u32);
+            if ok == 0 { CloseHandle(job); return None; }
+            let process = child.as_raw_handle() as Handle;
+            if AssignProcessToJobObject(job, process) == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            Some(job as isize)
+        }
+    }
+
+    pub fn close(job: isize) {
+        unsafe { CloseHandle(job as Handle); }
+    }
+}
+
+/// Kill a stale bundled llama-server left by an earlier run
+/// (pre-job-object builds orphaned one; prepare() then adopted
+/// it as "already running" and shutdown had no child to kill,
+/// so it survived every quit). Only processes whose executable
+/// path is exactly our bundled server are touched; a player's
+/// own llama-server elsewhere is left alone.
+#[cfg(windows)]
+fn reap_stale_bundled_server() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let server = find_server();
+    let Ok(server) = std::fs::canonicalize(&server) else { return };
+    let path = server.to_string_lossy()
+        .trim_start_matches(r"\\?\").replace('\'', "''");
+    let script = format!(
+        "Get-CimInstance Win32_Process -Filter \"Name='llama-server.exe'\" \
+         | Where-Object {{ $_.ExecutablePath -eq '{path}' }} \
+         | ForEach-Object {{ $_.ProcessId }}");
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    let Ok(out) = out else { return };
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if let Ok(pid) = line.trim().parse::<u32>() {
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdout(Stdio::null()).stderr(Stdio::null())
+                .status();
+        }
+    }
+    // Give the port a moment to free before respawning.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while healthy() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+#[cfg(not(windows))]
+fn reap_stale_bundled_server() {}
+
 /// Kill the llama-server WE spawned (2026-12-26: exiting the
 /// game left it running in the background holding GPU memory).
 /// A server that was already running before us is not ours and
@@ -173,15 +298,43 @@ pub fn healthy() -> bool {
 pub fn shutdown() {
     if let Ok(mut guard) = SERVER.lock() {
         if let Some(mut child) = guard.take() {
+            // Tree-kill on Windows in case llama-server spawned
+            // helpers; plain kill elsewhere. Closing the job
+            // handle afterwards is the backstop.
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdout(Stdio::null()).stderr(Stdio::null())
+                    .status();
+            }
             let _ = child.kill();
             let _ = child.wait();
+        }
+    }
+    #[cfg(windows)]
+    if let Ok(mut guard) = JOB.lock() {
+        if let Some(job) = guard.take() {
+            job::close(job);
         }
     }
 }
 
 /// Start llama-server if needed. True when it answers /health.
 pub fn prepare() -> bool {
-    if healthy() { return true; }
+    if healthy() {
+        let ours = SERVER.lock().map(|g| g.is_some()).unwrap_or(false);
+        if ours { return true; }
+        // Healthy but not spawned by this run: either a stale
+        // bundled orphan (reap + respawn under the job object)
+        // or the player's own server (reap touches only our
+        // bundled path; if still healthy after, adopt as before).
+        reap_stale_bundled_server();
+        if healthy() { return true; }
+    }
     let Some(model) = find_model() else { return false };
     let server = find_server();
     let mut command = Command::new(&server);
@@ -205,7 +358,16 @@ pub fn prepare() -> bool {
         .stderr(Stdio::null())
         .spawn();
     match child {
-        Ok(c) => { *SERVER.lock().unwrap() = Some(c); }
+        Ok(c) => {
+            #[cfg(windows)]
+            {
+                let contained = job::contain(&c);
+                if let Ok(mut guard) = JOB.lock() {
+                    *guard = contained;
+                }
+            }
+            *SERVER.lock().unwrap() = Some(c);
+        }
         Err(_) => return false,
     }
     let deadline = Instant::now() + Duration::from_secs(120);
