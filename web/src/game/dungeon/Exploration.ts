@@ -841,7 +841,7 @@ export class Exploration {
 
   private async describeRoomBody(room: Room, full: boolean): Promise<void> {
     this.io.setTitle(
-      "RPG " +
+      RPGGame.GAME_NAME + " " +
         RPGGame.VERSION +
         " -- Floor " +
         this.dungeonField.floor +
