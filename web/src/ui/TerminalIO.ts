@@ -7,6 +7,7 @@ import type {
 	ContextChoice as EngineContextChoice,
 	GameIO,
 	MainMenuState,
+	MenuPageState,
 	MapCell,
 	MapState,
 } from "../util/GameIO.js";
@@ -237,6 +238,8 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	private readonly menuBackground: MenuBackground = pickMenuBackground();
 	private mainMenuState: MainMenuState | null = null;
 	private mainMenuView: MainMenuView = "main";
+	/** Graphical sub-menu page (Settings / Manage Saves), if any. */
+	private menuPageState: MenuPageState | null = null;
 
 	/** Serializes prints so lines never interleave mid-typewriter. */
 	private printChain: Promise<void> = Promise.resolve();
@@ -388,6 +391,20 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 		});
 		this.renderControls();
 		this.renderMap();
+		// Escape backs out of graphical menu pages / sub-views
+		// even though focus sits in the (covered) command input.
+		document.addEventListener("keydown", (event) => {
+			if (event.key !== "Escape") return;
+			if (this.menuPageState?.escapeCommand !== undefined) {
+				event.preventDefault();
+				this.submitLine(this.menuPageState.escapeCommand, "tap");
+			} else if (this.mainMenuState !== null
+					&& this.mainMenuView !== "main") {
+				event.preventDefault();
+				this.mainMenuView = "main";
+				this.renderMainMenu(true);
+			}
+		});
 	}
 
 	interactive(): boolean {
@@ -853,7 +870,146 @@ export class TerminalIO implements GameIO, ActionContextGameIO {
 	setMainMenu(state: MainMenuState | null): void {
 		this.mainMenuState = state;
 		this.mainMenuView = "main";
-		this.renderMainMenu(true);
+		if (state !== null) this.menuPageState = null;
+		if (this.menuPageState !== null) {
+			this.renderMenuPage();
+		} else {
+			this.renderMainMenu(true);
+		}
+	}
+
+	/**
+	 * Graphical sub-menu page (Settings / Manage Saves) over the
+	 * same backdrop; buttons submit typed commands. Null hides.
+	 */
+	setMenuPage(state: MenuPageState | null): void {
+		this.menuPageState = state;
+		if (state !== null) this.mainMenuState = null;
+		if (state !== null) {
+			this.renderMenuPage();
+		} else if (this.mainMenuState !== null) {
+			this.renderMainMenu(true);
+		} else {
+			const el = this.mainMenuEl;
+			el.hidden = true;
+			el.textContent = "";
+			el.className = "";
+		}
+	}
+
+	private renderMenuPage(): void {
+		const state = this.menuPageState;
+		const el = this.mainMenuEl;
+		if (state === null) return;
+		el.hidden = false;
+		el.className = "main-menu menu-page " + this.menuBackground.className;
+		el.setAttribute("aria-label", state.title + ". "
+			+ this.menuBackground.label);
+		el.textContent = "";
+
+		const panel = document.createElement("div");
+		panel.className = "menu-panel menu-page-panel";
+		const title = document.createElement("h1");
+		title.className = "menu-title menu-page-title";
+		title.textContent = state.title;
+		panel.appendChild(title);
+
+		if (state.notice) {
+			const notice = document.createElement("div");
+			notice.className = "menu-page-notice";
+			notice.setAttribute("role", "status");
+			notice.textContent = state.notice;
+			panel.appendChild(notice);
+		}
+		for (const line of state.info ?? []) {
+			const info = document.createElement("div");
+			info.className = "menu-page-info";
+			info.textContent = line;
+			panel.appendChild(info);
+		}
+
+		const makeButton = (button: NonNullable<MenuPageState["footerButtons"]>[number]) => {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.className = "menu-button menu-page-button"
+				+ (button.secondary === true ? " menu-button-secondary" : "")
+				+ (button.selected === true ? " menu-page-selected" : "")
+				+ (button.danger === true ? " menu-page-danger" : "");
+			b.disabled = button.disabled === true;
+			if (button.selected === true) {
+				b.setAttribute("aria-pressed", "true");
+			}
+			const label = document.createElement("span");
+			label.className = "menu-button-label";
+			label.textContent = button.label;
+			b.appendChild(label);
+			if (button.detail !== undefined) {
+				const detail = document.createElement("span");
+				detail.className = "menu-button-detail";
+				detail.textContent = button.detail;
+				b.appendChild(detail);
+			}
+			b.addEventListener("click", () => {
+				this.submitLine(button.command, "tap");
+			});
+			return b;
+		};
+
+		for (const section of state.sections) {
+			const wrap = document.createElement("section");
+			wrap.className = "menu-page-section";
+			if (section.heading !== "") {
+				const h = document.createElement("h2");
+				h.className = "menu-page-heading";
+				h.textContent = section.heading;
+				wrap.appendChild(h);
+				if (section.detail !== undefined) {
+					const d = document.createElement("div");
+					d.className = "menu-page-detail";
+					d.textContent = section.detail;
+					wrap.appendChild(d);
+				}
+			}
+			const row = document.createElement("div");
+			row.className = "menu-page-buttons";
+			for (const button of section.buttons) {
+				row.appendChild(makeButton(button));
+			}
+			wrap.appendChild(row);
+			panel.appendChild(wrap);
+		}
+		if ((state.footerButtons ?? []).length > 0) {
+			const footer = document.createElement("nav");
+			footer.className = "menu-buttons menu-page-footer";
+			footer.setAttribute("aria-label", state.title);
+			for (const button of state.footerButtons ?? []) {
+				footer.appendChild(makeButton(button));
+			}
+			panel.appendChild(footer);
+		}
+		// Arrow keys walk every button; Escape goes back/cancels.
+		panel.addEventListener("keydown", (event) => {
+			const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>(
+				".menu-button:not(:disabled)"));
+			const index = buttons.indexOf(
+				document.activeElement as HTMLButtonElement);
+			if (event.key === "ArrowDown" || event.key === "ArrowUp"
+					|| event.key === "ArrowRight" || event.key === "ArrowLeft") {
+				event.preventDefault();
+				const forward = event.key === "ArrowDown"
+					|| event.key === "ArrowRight";
+				const next = forward
+					? buttons[(index + 1) % buttons.length]
+					: buttons[(index - 1 + buttons.length) % buttons.length];
+				next?.focus({ preventScroll: true });
+			} else if (event.key === "Escape"
+					&& state.escapeCommand !== undefined) {
+				event.preventDefault();
+				this.submitLine(state.escapeCommand, "tap");
+			}
+		});
+		el.appendChild(panel);
+		this.focusInput();
 	}
 
 	private renderMainMenu(focus: boolean): void {
