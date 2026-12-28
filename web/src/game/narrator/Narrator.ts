@@ -51,7 +51,16 @@ function cacheSet(key:string,text:string):void{
 export function narratorCacheEntries():[string,string][]{
  loadNarratorCache(); return [...cache.entries()];
 }
-let state:NarratorState="not-started", progress=0, message="not downloaded yet";
+/** Initial status wording, truthful per platform: standalone
+ * bundles the model (never "not downloaded"); only the web
+ * build downloads it. Exported for tests. */
+export function initialNarratorMessage(hasNative:boolean):string{
+ return hasNative
+  ? "bundled local model, not loaded yet"
+  : "not downloaded yet";
+}
+let state:NarratorState="not-started", progress=0,
+ message=initialNarratorMessage(nativeInvoke()!==null);
 const listeners=new Set<(s:NarratorStatus)=>void>();
 export type NarratorWriting="writing"|"used"|"fallback";
 const writingListeners=new Set<(s:NarratorWriting,place:string)=>void>();
@@ -199,7 +208,7 @@ export function prepareNarrator():Promise<boolean>{
  const invoke=nativeInvoke();
  if(invoke){if(nativeReady){setStatus("ready",1,"ready (native)");return Promise.resolve(true);}
   loading??=(async()=>{setStatus("preparing",0,"loading local model (llama.cpp)");const ok=await invoke("narrator_prepare");if(!ok)throw new Error("native narrator unavailable (model or llama-server missing)");setStatus("preparing",0.9,"loading local model into memory");try{await invoke("narrator_generate",{system:"Reply with one word.",user:"Ready?"});}catch{/* warmup only: first real tile still gets the long grace */}nativeReady=true;setStatus("ready",1,"ready (native)");return true;})();
-  return loading.then(()=>true).catch((e:any)=>{console.error("[narrator] native load failed",e);loading=null;setStatus("failed",progress,"native narrator unavailable; authored text will be used");return false;});}
+  return loading.then(()=>true).catch((e:any)=>{console.error("[narrator] native load failed",e);loading=null;setStatus("failed",progress,"bundled model or llama-server not found; authored text will be used");return false;});}
  if(engine){setStatus("ready",1,"ready");return Promise.resolve(true);}
  loading??=(async()=>{
   setStatus("preparing",0,"downloading / loading model");
