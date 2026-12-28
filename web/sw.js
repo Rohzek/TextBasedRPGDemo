@@ -18,7 +18,7 @@
  * Bump CACHE_VERSION when this file's precache list or strategy
  * changes; old caches are deleted on activate.
  */
-const CACHE_VERSION = "rpg-v3";
+const CACHE_VERSION = "rpg-v4";
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 

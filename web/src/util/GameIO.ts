@@ -176,6 +176,15 @@ export interface GameIO
 	 * Front ends without it omit this and get the text title.
 	 */
 	setMainMenu?(state: MainMenuState | null): void;
+
+	/**
+	 * Optional clean graphical sub-menu page (Settings, Manage
+	 * Saves) over the same backdrop as the main menu. Buttons
+	 * submit the exact typed commands the text screens accept.
+	 * Null hides the page. Front ends without it omit this and
+	 * the engine renders the classic text screens instead.
+	 */
+	setMenuPage?(state: MenuPageState | null): void;
 }
 
 /** Title-screen state for a graphical main menu (see GameIO). */
@@ -228,3 +237,36 @@ export interface MapCell { x: number; y: number; label?: string; icon?: string; 
 
 /** Discovered-only map for the town or the current dungeon floor. */
 export interface MapState { kind: 'town'|'dungeon'|'woods'; title: string; cells: MapCell[]; }
+
+/** One button on a graphical sub-menu page (see GameIO). */
+export interface MenuPageButton {
+	label: string;
+	/** Typed command submitted on click. */
+	command: string;
+	detail?: string;
+	disabled?: boolean;
+	/** Current value of a setting (highlighted). */
+	selected?: boolean;
+	secondary?: boolean;
+	/** Destructive confirmation (red). */
+	danger?: boolean;
+}
+
+export interface MenuPageSection {
+	heading: string;
+	detail?: string;
+	buttons: MenuPageButton[];
+}
+
+/** Graphical sub-menu page state (see GameIO.setMenuPage). */
+export interface MenuPageState {
+	title: string;
+	/** Plain information lines above the sections. */
+	info?: string[];
+	/** Result of the last action, shown above the sections. */
+	notice?: string | null;
+	sections: MenuPageSection[];
+	footerButtons?: MenuPageButton[];
+	/** Command Escape submits (usually "back" / "cancel"). */
+	escapeCommand?: string;
+}

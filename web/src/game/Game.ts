@@ -45,6 +45,11 @@ import { narrate, narratorStatus, onNarratorStatus, prepareNarrator, npcFact, NA
 import type { TownDescriptionState } from "./Descriptions.js";
 import { Examine } from "./Examine.js";
 import { SettingsMenu } from "./SettingsMenu.js";
+import {
+	confirmMenuPage,
+	manageSavesMenuPage,
+	pickMenuPage,
+} from "../ui/MenuPage.js";
 import { DynamicText } from "../util/DynamicText.js";
 import type { ClickableItem, ContextChoice, GameIO } from "../util/GameIO.js";
 import { printsActionOptions, printsCharacterHeader } from "../util/GameIO.js";
@@ -722,8 +727,12 @@ export class Game {
 				const bar = "[" + "\u2588".repeat(filled) + "\u2591".repeat(20 - filled) + "] "
 					+ Math.round(Math.min(1, Math.max(0, progress)) * 100) + "%";
 				this.io.clearScreen();
-				void Typewriter.TypeInstant("AI narrator (experimental): downloading / loading model\n\n"
-					+ bar + "\n\nOne-time download; later visits load from cache.", Style.COMMAND);
+				void Typewriter.TypeInstant((isStandalone()
+					? "AI narrator (experimental): loading local model\n\n"
+					: "AI narrator (experimental): downloading / loading model\n\n")
+					+ bar + (isStandalone()
+					? "\n\nLoading the bundled local model."
+					: "\n\nOne-time download; later visits load from cache."), Style.COMMAND);
 			};
 			last = Math.floor(narratorStatus().progress * 20);
 			drawBar(narratorStatus().progress);
@@ -778,6 +787,14 @@ export class Game {
 	 * fresh menu with current saves and narrator status.
 	 */
 	private async showTitle(): Promise<void> {
+		// Standalone bundles the model: start loading it behind
+		// the menu so the status line tells the truth (preparing
+		// -> ready (native), or unavailable if the model file is
+		// missing) instead of sitting at the web "not downloaded
+		// yet" until the first description.
+		if (isStandalone() && Settings.aiNarrator) {
+			void prepareNarrator();
+		}
 		this.clearPanels();
 		this.io.clearScreen();
 		this.io.setTitle("RPG " + RPGGame.VERSION);
@@ -977,8 +994,182 @@ export class Game {
 	// offer the same menu over browser storage.
 	// ------------------------------------------------------------------
 
+	/**
+	 * Graphical Manage Saves: clean menu page, pick pages, and
+	 * explicit danger-button confirmations (two deliberate
+	 * clicks, warning stated in full). Same storage operations
+	 * and warnings as the text menu below. False only on EOF.
+	 */
+	private async manageSavesGraphical(): Promise<boolean> {
+		const storage: SaveStorage = Storage.current;
+		let notice: string | null = null;
+		try {
+			while (true) {
+				this.clearPanels();
+				this.io.setMenuPage?.(manageSavesMenuPage({
+					characters: storage.characterNames(),
+					runs: storage.charactersWithRuns(),
+					townExists: storage.townExists(),
+					npcRegistryCount: storage.npcRegistryCount(),
+					notice,
+				}));
+				notice = null;
+				const input = await this.readLine();
+				if (input === null) return false;
+				const choice = input.trim().toLowerCase();
+				if (choice === "back" || choice === "cancel"
+						|| choice === "done") {
+					return true;
+				}
+				if (choice.startsWith("delete")) {
+					const names = storage.characterNames();
+					if (names.length === 0) {
+						notice = "No characters to delete.";
+						continue;
+					}
+					this.io.setMenuPage?.(pickMenuPage(
+						"Delete Which Character?", names));
+					const pick = await this.readLine();
+					if (pick === null) return false;
+					const name = names.find((n) =>
+						n.toLowerCase() === pick.trim().toLowerCase());
+					if (name === undefined) {
+						notice = "Cancelled. Nothing deleted.";
+						continue;
+					}
+					this.io.setMenuPage?.(confirmMenuPage(
+						"Delete " + name + "?",
+						"WARNING: this permanently deletes " + name
+							+ " -- the character, everything they carry, "
+							+ "and any dungeon run in progress. The town "
+							+ "(bank, inn storage, Rose's stock) is NOT "
+							+ "affected. This cannot be undone.",
+						"Permanently Delete " + name, "confirm delete"));
+					const confirm = await this.readLine();
+					if (confirm === null) return false;
+					if (confirm.trim().toLowerCase() !== "confirm delete") {
+						notice = "Cancelled. " + name + " is safe.";
+						continue;
+					}
+					const deleted = storage.deleteCharacter(name);
+					this.saves = this.saves.filter((save) =>
+						save.toLowerCase() !== name.toLowerCase());
+					notice = deleted ? name + " deleted."
+						: "Could not delete " + name + ".";
+				} else if (choice.includes("npc")
+						|| choice.includes("registry")) {
+					const count = storage.npcRegistryCount();
+					if (count === 0) {
+						notice = "NPC registry is empty -- no sheets to clear.";
+						continue;
+					}
+					this.io.setMenuPage?.(confirmMenuPage(
+						"Clear NPC Registry?",
+						"WARNING: this deletes every NPC sheet in npcs/ ("
+							+ count + " NPC(s)). Dungeon NPCs will be "
+							+ "forgotten and never return; their opinions "
+							+ "and history are gone. Town NPC sheets are "
+							+ "recreated from town.json on next town "
+							+ "load/save -- clearing the registry does NOT "
+							+ "reset the town, its stock, bank, or inn "
+							+ "storage. Characters and runs are NOT "
+							+ "affected. This cannot be undone.",
+						"Clear NPC Registry", "confirm clear npc registry"));
+					const confirm = await this.readLine();
+					if (confirm === null) return false;
+					notice = confirm.trim().toLowerCase()
+							=== "confirm clear npc registry"
+						? "Cleared " + storage.clearNpcRegistry()
+							+ " NPC sheet(s)."
+						: "Cancelled. Everyone remembers everything, as usual.";
+				} else if (choice.startsWith("clear")) {
+					const runs = storage.charactersWithRuns();
+					if (runs.length === 0) {
+						notice = "No dungeon runs in progress to clear.";
+						continue;
+					}
+					const options = [...runs, "ALL runs"];
+					this.io.setMenuPage?.(pickMenuPage(
+						"Clear Which Dungeon Run?", options));
+					const pickInput = await this.readLine();
+					if (pickInput === null) return false;
+					const pick = options.find((n) =>
+						n.toLowerCase() === pickInput.trim().toLowerCase());
+					if (pick === undefined) {
+						notice = "Cancelled. Nothing cleared.";
+						continue;
+					}
+					const all = pick === "ALL runs";
+					this.io.setMenuPage?.(confirmMenuPage(
+						"Clear Dungeon Run?",
+						"WARNING: this clears "
+							+ (all ? "every dungeon run in progress"
+								: pick + "'s dungeon run")
+							+ ". The character(s) stay, exactly as last "
+							+ "saved in town, but everything found since "
+							+ "entering the dungeon is lost. This cannot "
+							+ "be undone.",
+						all ? "Clear Every Run" : "Clear " + pick + "'s Run",
+						"confirm clear dungeon"));
+					const confirm = await this.readLine();
+					if (confirm === null) return false;
+					if (confirm.trim().toLowerCase()
+							!== "confirm clear dungeon") {
+						notice = "Cancelled. Nothing cleared.";
+						continue;
+					}
+					notice = all
+						? "Cleared " + storage.clearAllRuns()
+							+ " dungeon run(s)."
+						: storage.clearRun(pick)
+							? pick + "'s run cleared."
+							: "No run found for " + pick + ".";
+				} else if (choice.startsWith("reset")) {
+					if (!storage.townExists()) {
+						notice = "No town save yet -- nothing to reset.";
+						continue;
+					}
+					this.io.setMenuPage?.(confirmMenuPage(
+						"Reset Town?",
+						"WARNING: this resets the persistent town "
+							+ "completely. Rose's stock and till, Elior's "
+							+ "bank account and balance, Erika's inn "
+							+ "storage, NPC opinions, loot pools, town "
+							+ "history, and graveyard memorials all reset "
+							+ "-- and any NPC who died comes back. "
+							+ "Characters and dungeon runs are NOT "
+							+ "affected. This cannot be undone.",
+						"Reset Town", "confirm reset town"));
+					const confirm = await this.readLine();
+					if (confirm === null) return false;
+					if (confirm.trim().toLowerCase()
+							!== "confirm reset town") {
+						notice = "Cancelled. The town remembers "
+							+ "everything, as usual.";
+						continue;
+					}
+					const reset = storage.resetTown();
+					this.townCache = null;
+					this.greetedCharacter = "";
+					notice = reset
+						? "Town reset. Rose, Elior, and Erika are... "
+							+ "themselves again."
+						: "Could not reset the town.";
+				} else {
+					notice = "Try: delete character, clear dungeon, "
+						+ "reset town, clear npc registry, or back.";
+				}
+			}
+		} finally {
+			this.io.setMenuPage?.(null);
+		}
+	}
+
 	/** False only on EOF (exit the game). */
 	private async manageSavesMenu(): Promise<boolean> {
+		if (this.io.setMenuPage !== undefined) {
+			return this.manageSavesGraphical();
+		}
 		let storage: SaveStorage = Storage.current;
 		while (true)
 		{
