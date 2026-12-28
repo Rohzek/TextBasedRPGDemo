@@ -15,8 +15,8 @@ import { Storage } from "./util/savegame/SaveStorage.js";
  * calls main(); there is no process/argv in the browser.
  */
 export class RPGGame {
-	public static readonly GAME_NAME = "RPG";
-	public static readonly VERSION = "0.10.1-alpha";
+	public static readonly GAME_NAME = "Coin, Grave & Dungeon";
+	public static readonly VERSION = "0.10.2-alpha";
 
 	private static currentIO: GameIO | null = null;
 
@@ -48,7 +48,7 @@ export class RPGGame {
 		}
 
 		const io = RPGGame.io();
-		io.setTitle("RPG " + RPGGame.VERSION);
+		io.setTitle(RPGGame.GAME_NAME + " " + RPGGame.VERSION);
 		Settings.Check();
 
 		const saves = Storage.current.characterNames();

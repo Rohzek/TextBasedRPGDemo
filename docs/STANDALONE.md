@@ -60,7 +60,7 @@ GitHub caps each release asset at 2 GiB and the portable folder is
 ~3.5 GB, so a release carries two downloads: the portable zip (exe +
 llama.cpp + empty `models/`) and the GGUF model itself, plus
 `SHA256SUMS.txt`. Players unzip, drop the `.gguf` into `models\`, and
-run `text-based-rpg.exe`. Release notes and the zip's README carry
+run `coin-grave-dungeon.exe`. Release notes and the zip's README carry
 the "Built with Llama" attribution and license link.
 
 ## Saves

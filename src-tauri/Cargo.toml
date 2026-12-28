@@ -1,7 +1,11 @@
 [package]
-name = "text-based-rpg"
-version = "0.7.1"
+name = "coin-grave-dungeon"
+version = "0.10.2"
 edition = "2021"
+
+[[bin]]
+name = "coin-grave-dungeon"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

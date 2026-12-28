@@ -71,11 +71,11 @@ test("multiplayer view submits the classic party commands", () => {
 	assert.equal(buttons[2].view, "main");
 });
 
-test("standalone menu has no quit; town update appears when waiting", () => {
+test("standalone menu has quit; town update appears when waiting", () => {
 	const buttons = mainMenuButtons(
 		state({ standalone: true, townFeatureUpdate: true }), "main");
 	const labels = buttons.map((b) => b.label);
-	assert.ok(!labels.includes("Quit"));
+	assert.ok(labels.includes("Quit"));
 	assert.ok(labels.includes("Update Town Features"));
 	assert.equal(
 		buttons.find((b) => b.label === "Update Town Features")?.command,

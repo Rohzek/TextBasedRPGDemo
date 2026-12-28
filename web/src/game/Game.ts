@@ -54,7 +54,7 @@ import { DynamicText } from "../util/DynamicText.js";
 import type { ClickableItem, ContextChoice, GameIO } from "../util/GameIO.js";
 import { printsActionOptions, printsCharacterHeader } from "../util/GameIO.js";
 import { Settings } from "../util/Settings.js";
-import { isStandalone } from "../util/Standalone.js";
+import { isStandalone, quitStandalone } from "../util/Standalone.js";
 import { MapView } from "./MapView.js";
 import { Rng } from "../util/Rng.js";
 import { playerRoll, registerPlayerRollIo } from "../util/DiceRoll.js";
@@ -751,18 +751,13 @@ export class Game {
 	}
 	/**
 	 * Title menu actions (typed commands; the graphical main menu
-	 * submits these same strings). Standalone has no quit:
-	 * quitting there landed on a dead screen (no site home to
-	 * return to, app still open), so the window's close button is
-	 * the exit and the menu does not offer a button that does
-	 * nothing.
+	 * submits these same strings). Quit works everywhere: web
+	 * returns home, standalone runs native cleanup and exits.
 	 */
 	private titleActions(): string[] {
-		const actions = ["continue", "new", "multiplayer",
+		return ["continue", "new", "multiplayer",
 			"host party", "join party", "load",
-			"manage saves", "settings"];
-		if (!isStandalone()) actions.push("quit");
-		return actions;
+			"manage saves", "settings", "quit"];
 	}
 
 	private titleOptionsText(): string {
@@ -797,7 +792,7 @@ export class Game {
 		}
 		this.clearPanels();
 		this.io.clearScreen();
-		this.io.setTitle("RPG " + RPGGame.VERSION);
+		this.io.setTitle(RPGGame.GAME_NAME + " " + RPGGame.VERSION);
 		if (this.io.setMainMenu !== undefined) {
 			this.io.setMainMenu({
 				version: RPGGame.VERSION,
@@ -980,7 +975,7 @@ export class Game {
 			this.hideMainMenu();
 			await Typewriter.Type("Type 'continue' to keep playing, 'new' to create a character, "
 					+ "'multiplayer' to host or join a party (experimental), "
-					+ "'manage saves' to delete saves" + (isStandalone() ? ", or 'settings'." : ", 'settings', or 'quit'."));
+					+ "'manage saves' to delete saves, 'settings', or 'quit'.");
 			await this.pauseAndClear();
 		}
 	}
@@ -1871,7 +1866,7 @@ export class Game {
 			return;
 		}
 		this.setClickable("", null);
-		this.io.setTitle("RPG " + RPGGame.VERSION + " -- " + this.town().name + ": " + tile.name + " -- "
+		this.io.setTitle(RPGGame.GAME_NAME + " " + RPGGame.VERSION + " -- " + this.town().name + ": " + tile.name + " -- "
 				+ this.character.name + " HP: " + this.character.health.current + "/"
 				+ this.character.health.max);
 		await Typewriter.Type("\n=== " + tile.name + " -- " + this.town().name + " ===", Style.TITLE);
@@ -2147,7 +2142,7 @@ export class Game {
 	 */
 	private async describeInnRoom(full: boolean): Promise<void> {
 		let tile: TownMap.Tile = TownMap.INN_ROOM;
-		this.io.setTitle("RPG " + RPGGame.VERSION + " -- " + this.town().name + ": " + tile.name
+		this.io.setTitle(RPGGame.GAME_NAME + " " + RPGGame.VERSION + " -- " + this.town().name + ": " + tile.name
 				+ " -- " + this.character.name + " HP: " + this.character.health.current
 				+ "/" + this.character.health.max);
 		await Typewriter.Type("\n=== " + tile.name + " -- " + this.town().name + " ===", Style.TITLE);

@@ -12,7 +12,7 @@ import {
 } from "./ui/TerminalIO.js";
 import { setSyncStatus, showSyncConflict, syncActionsSlot } from "./ui/SyncUI.js";
 import { initPwaChrome } from "./ui/PwaUI.js";
-import { isStandalone, nativeInvoke } from "./util/Standalone.js";
+import { isStandalone, nativeInvoke, quitStandalone } from "./util/Standalone.js";
 import type { SyncStatusTone } from "./ui/SyncUI.js";
 import {
 	AccountSync,
@@ -101,8 +101,8 @@ async function start(): Promise<void> {
 		// (or at least the local backup snapshot) before the
 		// in-memory account save is navigated away from.
 		await sync.flushOnUnload();
-		// Standalone has no site home to return to; stay put.
-		if (!isStandalone())
+		if (isStandalone()) await quitStandalone();
+		else
 		{
 			window.location.assign("../");
 		}

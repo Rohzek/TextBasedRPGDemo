@@ -92,9 +92,9 @@ export function mainMenuButtons(
 	}
 	buttons.push({ label: "Manage Saves", command: "manage saves",
 		secondary: true });
-	if (!state.standalone) {
-		buttons.push({ label: "Quit", command: "quit", secondary: true });
-	}
+	// Quit everywhere: web returns home, standalone invokes the
+	// native quit command so llama-server cleanup runs first.
+	buttons.push({ label: "Quit", command: "quit", secondary: true });
 	return buttons;
 }
 

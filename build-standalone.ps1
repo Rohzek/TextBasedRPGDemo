@@ -86,7 +86,7 @@ Invoke-Step "Generating Tauri icons" { cargo tauri icon web\icons\icon-512.png }
 # NSIS caps at 2 GB and the model alone is ~2 GB: portable folder instead.
 Invoke-Step "Building Tauri app" { cargo tauri build --no-bundle }
 New-Item -ItemType Directory -Force portable | Out-Null
-Copy-Item src-tauri\target\release\text-based-rpg.exe portable\ -Force
+Copy-Item src-tauri\target\release\coin-grave-dungeon.exe portable\ -Force
 Copy-Item src-tauri\models portable\models -Recurse -Force
 Copy-Item src-tauri\bin portable\bin -Recurse -Force
-Write-Host "Portable build: portable\text-based-rpg.exe (models + llama-server beside it)"
+Write-Host "Portable build: portable\coin-grave-dungeon.exe (models + llama-server beside it)"

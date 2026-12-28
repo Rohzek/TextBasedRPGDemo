@@ -75,7 +75,7 @@ test("create character (seeded, classic) -> town -> save and quit -> farewell", 
 		"quit at title: web navigates home");
 
 	const text = io.transcript();
-	assert.match(text, /Hello, and welcome to RPG/);
+	assert.match(text, /Hello, and welcome to Coin, Grave & Dungeon/);
 	assert.match(text, /=== Coin, Grave & Dungeon /);
 	assert.match(text, /Character Information:/);
 	assert.match(text, /Testa/);
