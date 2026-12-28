@@ -50,6 +50,10 @@ body {
 }
 
 html {
+	/* Fluid scale: maximized / fullscreen windows grow the
+	   whole UI (rem-based panels, map column, type) instead of
+	   letterboxing a fixed-size layout. Phones keep 16px. */
+	font-size: clamp(16px, 0.55vw + 0.55vh, 22px);
 	/* Paint the root the page colour too: any sliver the body
 	   does not cover (overscroll, standalone viewport quirks)
 	   shows Night City navy, never a raw black band. */
@@ -83,8 +87,7 @@ body {
 	height: 100dvh;
 	overflow: hidden;
 	overscroll-behavior: none;
-	max-width: 74rem;
-	margin-inline: auto;
+	width: 100%;
 	padding: max(0.5rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right))
 		max(0.5rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
 	gap: 0.5rem;
@@ -208,11 +211,8 @@ body.keyboard-open {
 	display: none;
 }
 
-@media (min-width: 48.01rem) {
-	body:has(#map-panel:not([hidden])) {
-		max-width: 88rem;
-	}
-}
+/* No max-width cap: the stage fills the window at any size;
+   the fluid root font above keeps proportions sane. */
 
 /* -- Account sync hooks (ui/SyncUI.ts) -------------------------------- */
 
@@ -2906,6 +2906,97 @@ body[data-screen="game"] #install-wrap {
 	font-size: 0.8rem;
 	color: var(--cyan);
 	text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+/* -- Sub-menu pages (Settings / Manage Saves) ---------------------
+   Same backdrop, wider panel, grouped choice rows. Current
+   values glow cyan; destructive confirmations are red. */
+.menu-page-panel {
+	justify-content: flex-start;
+	width: min(46rem, 100%);
+	margin-inline: auto;
+}
+.menu-page-title { font-size: clamp(1.7rem, 5vw, 2.6rem); }
+.menu-page-notice {
+	max-width: min(38rem, 94%);
+	color: var(--gold);
+	font-size: 0.92rem;
+	text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+.menu-page-info {
+	max-width: min(38rem, 94%);
+	color: var(--text);
+	font-size: 0.95rem;
+	line-height: 1.45;
+	text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+.menu-page-section {
+	width: min(38rem, 96%);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.3rem;
+}
+.menu-page-heading {
+	margin: 0.35rem 0 0;
+	color: #fff;
+	font-size: 1rem;
+	letter-spacing: 0.06em;
+	text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+}
+.menu-page-detail {
+	color: var(--muted);
+	font-size: 0.8rem;
+	max-width: 34rem;
+	text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+.menu-page-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 0.45rem;
+	width: 100%;
+}
+.menu-page-button {
+	flex: 1 1 7rem;
+	max-width: 12rem;
+	min-height: 2.7rem;
+}
+.menu-page-section .menu-page-buttons:only-child .menu-page-button,
+.menu-page-buttons .menu-page-button:only-child {
+	flex-basis: 16rem;
+	max-width: 22rem;
+}
+.menu-page-selected {
+	border-color: var(--cyan);
+	background: rgba(0, 229, 255, 0.22);
+	box-shadow: 0 0 14px rgba(0, 229, 255, 0.4);
+	color: #fff;
+}
+.menu-page-danger {
+	border-color: rgba(255, 56, 96, 0.75);
+	background: rgba(255, 56, 96, 0.14);
+}
+.menu-page-danger:hover:not(:disabled),
+.menu-page-danger:focus-visible {
+	background: rgba(255, 56, 96, 0.26);
+	border-color: var(--red);
+	box-shadow: 0 0 16px rgba(255, 56, 96, 0.4);
+}
+.menu-page-footer { margin-top: 0.6rem; }
+.menu-page-footer .menu-page-button { flex: none; min-width: 12rem; }
+/* Wide windows: settings sections in two columns, no scroll. */
+@media (min-width: 64rem) {
+	.menu-page-panel {
+		flex-direction: row;
+		flex-wrap: wrap;
+		justify-content: center;
+		align-content: flex-start;
+		width: min(72rem, 100%);
+	}
+	.menu-page-title, .menu-page-notice, .menu-page-info,
+	.menu-page-footer { width: 100%; text-align: center; }
+	.menu-page-footer { align-items: center; }
+	.menu-page-section { width: calc(50% - 0.8rem); }
 }
 @media (max-height: 34rem) {
 	.menu-panel { justify-content: flex-start; padding-top: 0.7rem; }
