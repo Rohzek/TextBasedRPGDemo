@@ -239,7 +239,7 @@ function wireToolbar(seed: string | null, sync: AccountSync): () => void {
 			say("No local backup snapshot is kept on this browser yet.");
 			return;
 		}
-		void downloadBundle(backup.entries, "text-based-rpg-backup.json")
+		void downloadBundle(backup.entries, "coin-grave-dungeon-backup.json")
 			.then((saved) => say(saved
 				? "Local backup exported. Import that file to recover "
 					+ "the last synced save kept on this browser."
@@ -277,7 +277,7 @@ function wireToolbar(seed: string | null, sync: AccountSync): () => void {
 			return;
 		}
 		const saved = await downloadBundle(entries,
-			"text-based-rpg-saves.json");
+			"coin-grave-dungeon-saves.json");
 		if (!saved) {
 			say("Export cancelled; nothing was written.");
 			return;

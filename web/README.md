@@ -1,4 +1,4 @@
-# TextBasedRPGDemo — web version
+# Coin, Grave & Dungeon — web version
 
 > **2026-12-23:** `main` is web-only. The Java version is frozen on the
 > `java_version` branch; this document is kept as architecture/save-format
@@ -50,7 +50,7 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 
 Because saves are per-browser `localStorage`, the toolbar has:
 
-- **Export saves** — downloads `text-based-rpg-saves.json`, a bundle
+- **Export saves** — downloads `coin-grave-dungeon-saves.json`, a bundle
   of every `rpg:` entry (characters, runs, town, NPCs, settings).
 - **Import saves** — pick a bundle file; after a confirmation it
   replaces all current `rpg:` entries and reloads. Files that are not

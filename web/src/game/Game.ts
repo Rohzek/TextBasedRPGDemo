@@ -791,7 +791,7 @@ export class Game {
 			});
 			return;
 		}
-		await Typewriter.Type("\n=== Text Based RPG " + RPGGame.VERSION + " ===", Style.TITLE);
+		await Typewriter.Type("\n=== Coin, Grave & Dungeon " + RPGGame.VERSION + " ===", Style.TITLE);
 		await this.printNarratorStatus();
 		if (this.saves.length !== 0)
 		{

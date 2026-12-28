@@ -1,4 +1,4 @@
-# TextBasedRPGDemo
+# Coin, Grave & Dungeon
 
 A text-based fantasy RPG dungeon crawler, originally written in Java around
 2018, lost, rediscovered on an old Raspberry Pi, and decompiled back to life.
