@@ -194,7 +194,7 @@ export interface MainMenuState {
 	savedCharacters: string[];
 	/** Quiet narrator status line, or null when narrator is off. */
 	narratorStatus: string | null;
-	/** Standalone has no quit button (window close is the exit). */
+	/** Quit is offered everywhere; standalone exits natively. */
 	standalone: boolean;
 	/** Town feature update is waiting on the title screen. */
 	townFeatureUpdate: boolean;
